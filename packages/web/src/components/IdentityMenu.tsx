@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./identity-menu.css";
 import { attestedEmail, faceMark } from "@isocan/core";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import type { Actor } from "@isocan/core";

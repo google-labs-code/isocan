@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./help-panel.css";
 import { useEffect } from "react";
 import { SHORTCUT_GROUPS, markShortcuts, shortcutsIn, type CommandMetadata } from "@isocan/core";
 import { useUiStore } from "../stores/uiStore.ts";

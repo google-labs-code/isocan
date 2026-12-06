@@ -354,3 +354,45 @@ html[data-morph="playing"] .fullscreen-stage { opacity: 0; }
 .fullscreen-autoadvance-seconds::-webkit-inner-spin-button,
 .fullscreen-autoadvance-seconds::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .fullscreen-autoadvance-unit { font-size: 12px; color: var(--ink-soft); }
+
+/* ---------- full screen (moved from styles.css) ---------- */
+.fullscreen {
+  position: fixed; inset: 0; z-index: var(--z-fullscreen);
+  background: var(--ground);
+  display: flex; flex-direction: column;
+}
+.fs-bar {
+  position: absolute; top: var(--edge); left: var(--edge); right: var(--edge);
+  z-index: 1; display: flex; align-items: center; gap: 10px;
+  pointer-events: none;
+  transition: opacity 0.35s ease;
+}
+.fs-bar > * { pointer-events: auto; }
+.fs-cluster {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  padding: 5px 10px;
+}
+.fullscreen.resting .fs-bar { opacity: 0; pointer-events: none; }
+.fullscreen.resting .fs-bar > * { pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .fs-bar { transition: none; } }
+.fullscreen > .fullscreen-stage { position: absolute; inset: 0; }
+.fullscreen-title {
+  display: flex; align-items: baseline; gap: 7px; min-width: 0; flex: 1;
+}
+.fullscreen-title .kind-icon { align-self: center; }
+.fullscreen-title b { font-size: 13px; font-weight: 600; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fullscreen-title i { font-style: normal; font-size: 11px; color: var(--ink-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: none; }
+.fullscreen-back {
+  flex: none; font: inherit; font-size: 12px; font-weight: 600; line-height: 1;
+  padding: 6px 11px; border-radius: 7px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--chip); color: var(--ink);
+}
+.fullscreen-back:hover { border-color: var(--accent); color: var(--accent-text); }
+.fullscreen-stage {
+  flex: 1; min-height: 0; position: relative; overflow: auto;
+  view-transition-name: slide;
+  touch-action: pan-y;
+}
+.fullscreen-stage > * { width: 100%; height: 100%; }

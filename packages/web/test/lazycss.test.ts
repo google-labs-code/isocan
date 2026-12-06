@@ -78,8 +78,12 @@ import { classesOf, eagerWebFiles, namedBy, sources } from "./cssuse.ts";
  * existing entry doors (ContextMenu, HelpModal, ShareModal, GroupModal, etc.)
  * to trim the entry JS bundle below baseline, which moved their existing
  * `styles.css` rules into the lazy-only count until those sheets split out.
+ * 366 became 182 on 6 Dec 2026: Wave B moved FullScreen, ShareDialog,
+ * IdentityMenu, ReactionBar, FilesPanel, SprintChip, HelpPanel, GatePanel/Grant,
+ * PersonasPanel, GroupContext, and CanvasEditor rules into co-located lazy CSS
+ * sheets beside their already-lazy components.
  */
-const CEILING = 366;
+const CEILING = 182;
 
 const eagerFiles = eagerWebFiles();
 const isLazyWeb = (file: string) => file.startsWith("packages/web/src/") && !eagerFiles.has(file);

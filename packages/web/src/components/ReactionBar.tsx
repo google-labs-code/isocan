@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./reaction-bar.css";
 import { useState } from "react";
 import type { Item } from "@isocan/core";
 import { reactionGroups } from "@isocan/core";
