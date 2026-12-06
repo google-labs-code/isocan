@@ -40,7 +40,7 @@
  */
 import { JUDGMENT_MAX_BYTES, itemColour } from "@isocan/core";
 import { JEV_MODEL, chosenOption, type JevAnswer, type JevQuestion, type JevRequest, type JevResponse } from "@isocan/core/jev";
-import { LIVE_TOOLS, canvasSnapshotText, type SnapshotItem } from "./live.ts";
+import { LIVE_TOOLS, canvasSnapshotText, type SnapshotItem } from "@isocan/core/voice-live";
 
 // ---------- the vocabulary
 

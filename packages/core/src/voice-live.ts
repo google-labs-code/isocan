@@ -15,12 +15,6 @@
  */
 
 /**
- * COPY of packages/voice-agent/src/live.ts — duplicated deliberately (Paul, 16 Sep 2026) so the
- * talk module carries no dependency on the harness package. The harness
- * file remains the owner; when either changes, reconcile the two by hand —
- * `test/copies.test.ts` fails until the two agree byte for byte.
- */
-/**
  * **The Live API's provider face, browser-safe** — the one spelling of the
  * model setup, the tool surface and the call planner.
  *
@@ -35,22 +29,13 @@
  * daemon, no fetch. The harness re-exports it all so its existing callers
  * and tests do not move.
  */
-import {
-  BROWSER_MIME,
-  DEFAULT_COMMAND_CATALOGUE,
-  DRAWING_MIME,
-  drawingProperties,
-  drawingSvg,
-  inkBounds,
-  isBesideSide,
-  itemColour,
-  modelFor,
-  normalizeSiteUrl,
-  siteLabel,
-  type BesideSide,
-  type CommandMetadata,
-  type InkStroke,
-} from "@isocan/core";
+import { BROWSER_MIME, normalizeSiteUrl, siteLabel } from "./browseritem.ts";
+import { drawingProperties, itemColour } from "./colour.ts";
+import { DEFAULT_COMMAND_CATALOGUE } from "./command-catalogue.ts";
+import type { CommandMetadata } from "./commands.ts";
+import { DRAWING_MIME, drawingSvg, inkBounds, type InkStroke } from "./drawing.ts";
+import { modelFor } from "./models.ts";
+import { isBesideSide, type BesideSide } from "./placement.ts";
 
 
 /* ---- VOICE_RULES ---- */
