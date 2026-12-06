@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./personas-panel.css";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Actor } from "@isocan/core";
 import { goalLine, personaWarnings } from "@isocan/core";

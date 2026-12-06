@@ -48,3 +48,11 @@
 .share-invited .surface-what { flex: 1 1 100%; }
 .share-row-controls { display: flex; gap: 6px; margin-left: auto; align-items: center; }
 .share-row-controls .share-rung { width: auto; font-size: 12px; }
+.share-every {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: var(--radius);
+  background: var(--glass-chip); border: 1px solid var(--glass-border); font-size: 12.5px;
+}
+.share-every .share-link-mode { padding-left: 0; }
+.share-from-space { opacity: 0.6; }
+.share-wider { color: var(--accent-text); }
+.share-back { padding: 0 6px; margin-right: 4px; font-size: 14px; line-height: 1; }

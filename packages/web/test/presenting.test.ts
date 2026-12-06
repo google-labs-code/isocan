@@ -31,7 +31,7 @@ const view = readFileSync(
   fileURLToPath(new URL("../src/components/FullScreen.tsx", import.meta.url)),
   "utf8",
 );
-const css = readFileSync(fileURLToPath(new URL("../src/styles.css", import.meta.url)), "utf8");
+const css = readFileSync(fileURLToPath(new URL("../src/components/presentation.css", import.meta.url)), "utf8");
 
 describe("full screen presents", () => {
   it("still walks the canvas with the arrows it always did", () => {
