@@ -254,7 +254,8 @@ const MONTHS = [
 /** `email:olu@example.com` → `olu@example.com`. The sentence is read by
  * somebody who is about to write an email, so the normalized shape the desk
  * stores is not the shape it goes out in. */
-function addressOf(attribute: string): string {
+/** Strip the `email:` attribute prefix so notices display a bare address. */
+export function addressOf(attribute: string): string {
   return attribute.replace(/^email:/, "");
 }
 

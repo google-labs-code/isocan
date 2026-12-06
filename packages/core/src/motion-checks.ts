@@ -28,7 +28,7 @@
  * the CLI prints them; a warning is advice to whoever wrote the spec, and a
  * person may mean exactly what it flags.
  */
-import { motionEngine, type MotionBox, type MotionChannelName, type MotionSpec } from "./motion-engine.ts";
+import { motionEngine, type MotionBox, type MotionChannelName, type MotionLayer, type MotionSpec } from "./motion-engine.ts";
 import { MOTION_BEAT } from "./motion-recipes.ts";
 
 /** One broken principle, named by `code`, about one target, in a sentence. */
@@ -51,11 +51,16 @@ const IDLE_CEILING = { rotate: 6, scale: 0.05, opacity: 0.2, draw: 0.2, move: 0.
 const JUMP = { rotate: 20, scale: 0.25, opacity: 0.5, draw: 0.5, move: 0.2 } as const;
 
 /** The box a target lives in, in its own units: a layer's viewBox, or a part's coarse box. */
-function boxOf(spec: MotionSpec, target: string): MotionBox | undefined {
-  const [layerId, part] = target.split("/");
-  const layer = spec.layers.find((l) => l.id === layerId);
+export function motionTargetBox(layers: readonly MotionLayer[], target: string): MotionBox | undefined {
+  const [layerId, part, extra] = target.split("/");
+  if (extra !== undefined) return undefined;
+  const layer = layers.find((l) => l.id === layerId);
   if (!layer) return undefined;
   return part === undefined ? layer.viewBox : layer.parts[part];
+}
+
+function boxOf(spec: MotionSpec, target: string): MotionBox | undefined {
+  return motionTargetBox(spec.layers, target);
 }
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
