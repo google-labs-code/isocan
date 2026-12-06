@@ -52,7 +52,7 @@ describe("the experiment", () => {
   it("looking at pictures is a second row, shown only under Semantic Zoom, offered only where the home's model takes pictures", () => {
     const row = EXPERIMENTS.find((one) => one.id === "semantic.zoom.vision");
     expect(row).toMatchObject({ name: "Semantic Zoom: look at pictures", under: "semantic.zoom", needsPictures: true });
-    const menu = read("components/IdentityMenu.tsx");
+    const menu = read("components/SettingsControls.tsx");
     expect(menu).toContain("EXPERIMENTS.filter((entry) => !entry.under || experiments.includes(entry.under))");
     expect(menu).toContain("fetchTextPictures()");
     expect(read("lib/api.ts")).toContain(`request<TextPictures>("GET", ${JSON.stringify(TEXT_PICTURES_ROUTE)})`);
@@ -92,13 +92,17 @@ describe("off costs nothing", () => {
     expect(item).toContain("const gist = textLegible ? null : gistEntry?.node;");
     expect(item).toMatch(/gist \?\? <span className="text-mark"/);
     // A group's or an area's card shows only where the zoom says its members cannot be read.
-    expect(item).toContain("zoomDecisions(item, width, height, s.viewport.scale, held, gistEntry?.px)");
+    expect(item).toContain("zoomDecisions(item, width, height, s.scale, held, gistEntry?.px)");
     expect(item).toContain("{gisted && gistEntry!.node}");
   });
 
   it("keeps the experiment list's sentences out of the first visit: only Settings imports it", () => {
     const importers = files(".").filter((file) => /from "(\.\.?\/)+(lib\/)?experiments\.ts"/.test(read(file)));
     expect(importers).toEqual([
+      path.join("components", "SettingsControls.tsx"),
+    ]);
+    const controlsImporters = files(".").filter((file) => /from "(\.\.?\/)+SettingsControls\.tsx"/.test(read(file)));
+    expect(controlsImporters).toEqual([
       path.join("components", "IdentityMenu.tsx"),
       path.join("components", "shell", "SettingsShell.tsx"),
     ]);

@@ -547,7 +547,7 @@ export const TEXT_COLUMN: Record<TextStyle, number> = {
  * A multiple rather than four more hand-set numbers: the ladder above already
  * decided how these steps relate, and a second table would drift from it.
  */
-export const TEXT_COLUMN_MAX = Object.fromEntries(
+export const TEXT_COLUMN_MAX = /* @__PURE__ */ Object.fromEntries(
   TEXT_STYLES.map((style) => [style, TEXT_COLUMN[style] * 2]),
 ) as Record<TextStyle, number>;
 

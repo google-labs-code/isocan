@@ -42,17 +42,16 @@ import { mintTestBadge as webBadge } from "../packages/web/test/badge.ts";
  * So this file is the one place a declared copy is held, and it holds two
  * kinds:
  *
- * - **Byte copies** (`live.ts`): everything after the header that says it is
- *   a copy must equal the owner.
  * - **Behavioural copies** (`audio.ts`, the per-package test badge): the two
  *   files have legitimately different text — the talk module's playback
  *   carries an analyser the harness page does not — so both sides are RUN on
  *   the same inputs and must answer the same. That is the property the copy
  *   promised, and the one the `Resampler` broke.
  *
- * The pure DSP the two audio files shared (meter, resampler) is no longer
- * copied at all: it lives in `@isocan/core/voice-dsp` and both import it.
- * What is left in the pair is the browser I/O, which core cannot carry.
+ * The pure DSP (`voice-dsp`) and browser-safe Live provider face (`voice-live`)
+ * are no longer copied at all: both live in `@isocan/core/*` and both voice
+ * surfaces import them directly. What is left in the pair is the browser I/O,
+ * which core cannot carry.
  *
  * The first `describe` is the forcing function: a new `COPY of <path>` header
  * anywhere under `packages/` fails here until it has a case below.
@@ -63,7 +62,6 @@ const read = (rel: string) => readFileSync(path.join(root, rel), "utf8");
 /** Every declared copy, and how it is held. The owner is the file a
  *  reconciliation flows from. */
 const DECLARED = [
-  { owner: "packages/voice-agent/src/live.ts", copy: "packages/modules/talk/src/live.ts", held: "bytes" },
   { owner: "packages/voice-agent/src/voiceAudio.ts", copy: "packages/modules/talk/src/audio.ts", held: "behaviour" },
 ] as const;
 
@@ -81,47 +79,6 @@ describe("the declared copies are all held here", () => {
       if (m) declared.push(`${m[1]} -> ${file}`);
     }
     expect(declared.sort()).toEqual(DECLARED.map((d) => `${d.owner} -> ${d.copy}`).sort());
-  });
-});
-
-describe("the talk module's copy of the live provider face", () => {
-  const { owner: OWNER, copy: COPY } = DECLARED[0];
-
-  /** The copy's licence to differ: one block, at the top (after any licence
-   *  header), saying it is a copy. Everything else must match the owner byte
-   *  for byte. */
-  function withoutCopyHeader(copy: string): string {
-    let open = copy.indexOf("/**");
-    let close = copy.indexOf("*/", open);
-    expect(open, `${COPY} should open with a block comment`).toBe(0);
-    let header = copy.slice(open, close + 2);
-    if (!header.includes(`COPY of ${OWNER}`)) {
-      expect(header, `${COPY} leading comment should be a licence or COPY header`).toContain(
-        "Licensed under the Apache License",
-      );
-      const nextOpen = copy.indexOf("/**", close + 2);
-      expect(nextOpen, `${COPY} should carry a COPY header block after its licence comment`).toBeGreaterThan(close);
-      expect(copy.slice(close + 2, nextOpen), `${COPY} should put no code before its COPY header`).toMatch(/^\s*$/);
-      open = nextOpen;
-      close = copy.indexOf("*/", open);
-      header = copy.slice(open, close + 2);
-    }
-    expect(header).toContain(`COPY of ${OWNER}`);
-    return copy.slice(0, open) + copy.slice(close + 2).replace(/^\n+/, "");
-  }
-
-  it("is the harness's file exactly, apart from the header that says it is a copy", () => {
-    expect(withoutCopyHeader(read(COPY))).toBe(read(OWNER));
-  });
-
-  it("would notice a change made to one and not the other", () => {
-    // Falsification: the assertion above is only worth having if an edit to
-    // either file breaks it.
-    expect(withoutCopyHeader(read(COPY))).not.toBe(read(OWNER) + "// a change made to one file only\n");
-  });
-
-  it("still says which file is the owner, so a reconciliation has a direction", () => {
-    expect(read(COPY)).toContain("The harness\n * file remains the owner");
   });
 });
 

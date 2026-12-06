@@ -1,6 +1,7 @@
-/**
- * ShareDialog styles (lazy chunk). Moved from styles.css.
- */
+/* ---------- ShareDialog ----------
+   Moved out of styles.css so ShareDialog's rules ship with its lazy chunk. */
+
+.share-popover { width: 340px; }
 .share-menu { display: flex; flex-direction: column; gap: 10px; }
 .share-head { font-size: 13px; font-weight: 600; }
 .share-address { display: flex; gap: 6px; }

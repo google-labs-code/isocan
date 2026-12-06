@@ -14,10 +14,20 @@
  * limitations under the License.
  */
 
-import type { ComponentType } from "react";
+import { Suspense, lazy, type ComponentType } from "react";
 import type { ModuleAction, RendererFacts, UnderlayFacts, WebModule } from "@isocan/core";
 import { mindmap, mapOf, mapsOn, tidyMap } from "./core.ts";
-import { MapEdges } from "./edges.tsx";
+
+const LazyMapEdges = lazy(() => import("./edges.tsx").then((m) => ({ default: m.MapEdges })));
+
+function MapEdges(facts: UnderlayFacts) {
+  if (mapsOn(facts.canvas).length === 0) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyMapEdges {...facts} />
+    </Suspense>
+  );
+}
 
 /**
  * **Tidy the map the selection is in, or the only one there is.**

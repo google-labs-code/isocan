@@ -254,7 +254,8 @@ const MONTHS = [
 /** `email:olu@example.com` → `olu@example.com`. The sentence is read by
  * somebody who is about to write an email, so the normalized shape the desk
  * stores is not the shape it goes out in. */
-function addressOf(attribute: string): string {
+/** Strip the `email:` attribute prefix so notices display a bare address. */
+export function addressOf(attribute: string): string {
   return attribute.replace(/^email:/, "");
 }
 
@@ -277,7 +278,7 @@ export const OPERATOR_LOOK_ROUTE = "/api/operator/canvases/:id/look";
  * opening its own copy. So it is a second, small read beside the list, empty
  * on nearly every home, and the list keeps its shape.
  */
-export const TAKEDOWNS_ROUTE = "/api/takedowns";
+export { TAKEDOWNS_CANVAS_PARAM, TAKEDOWNS_ROUTE } from "./errors.ts";
 
 /**
  * What `GET {@link TAKEDOWNS_ROUTE}` answers.
@@ -299,8 +300,7 @@ export interface TakedownsResponse {
   takedowns: TakedownNotice[];
 }
 
-/** `GET /api/takedowns?canvas=<id>` — one canvas, for anybody who asks. */
-export const TAKEDOWNS_CANVAS_PARAM = "canvas";
+
 
 /**
  * **How long a look lasts** — an hour (design, "The look": *the door honours

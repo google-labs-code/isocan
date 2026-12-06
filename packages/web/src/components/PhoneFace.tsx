@@ -27,7 +27,7 @@ import { useCanEdit } from "../lib/capability.ts";
 import { MainThreadBody } from "./MainThreadPanel.tsx";
 import { MessageReferenceCards } from "./MessageReferenceCards.tsx";
 import { AgentRowView } from "./AgentRow.tsx";
-import { ContextPanel } from "./LazyContextPanel.tsx";
+import { ContextPanel } from "./LazyPanels.tsx";
 import { VersionContent } from "./ItemView.tsx";
 import { CanvasViewport } from "./CanvasViewport.tsx";
 import { itemThread } from "./CommentLayer.tsx";

@@ -74,12 +74,16 @@ describe("the map's lines", () => {
       fileURLToPath(new URL("../../../web/src/components/CanvasViewport.tsx", import.meta.url)),
       "utf8",
     );
-    const world = viewport.slice(viewport.indexOf('className={`world'), viewport.indexOf("{items.map("));
-    expect(viewport.indexOf("<ModuleUnderlays ")).toBeGreaterThan(viewport.indexOf('className={`world'));
+    const worldAt = viewport.indexOf('className={`world');
+    const itemsAt = viewport.indexOf("<ItemList ");
+    const underlaysAt = viewport.indexOf("<ModuleUnderlays ");
+    const world = viewport.slice(worldAt, itemsAt);
+    expect(underlaysAt).toBeGreaterThan(worldAt);
     expect(world, "and it is inside .world").toBeTruthy();
     // Before the items: a node is chromeless text, and a line over it strikes
     // through the words.
-    expect(viewport.indexOf("<ModuleUnderlays ")).toBeLessThan(viewport.indexOf("{items.map("));
+    expect(underlaysAt).toBeLessThan(itemsAt);
+    expect(viewport).toContain("<ItemSlot ");
   });
 
   it("draws from the canvas it is handed, so a line is wherever the shell says the node is", () => {

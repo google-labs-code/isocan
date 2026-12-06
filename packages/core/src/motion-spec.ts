@@ -35,7 +35,7 @@
  */
 import type { MotionBox, MotionChannel, MotionChannelName, MotionLayer, MotionMove, MotionPivot, MotionSpec } from "./motion-engine.ts";
 import { MOTION_PIVOTS, pivotOn } from "./motion-recipes.ts";
-import { validateMotionSpec } from "./motion-checks.ts";
+import { motionTargetBox as boxOf, validateMotionSpec } from "./motion-checks.ts";
 
 /** A named pivot: `base`, `center`, `top`, `left` or `right`. */
 export type MotionPivotName = (typeof MOTION_PIVOTS)[number];
@@ -58,14 +58,6 @@ export interface MotionAuthoredSpec {
 /** Every target a spec may name for these layers: each layer, and each of its named `<g id>` parts. */
 export function motionTargets(layers: readonly Pick<MotionLayer, "id" | "parts">[]): string[] {
   return layers.flatMap((l) => [l.id, ...Object.keys(l.parts).map((p) => `${l.id}/${p}`)]);
-}
-
-function boxOf(layers: readonly MotionLayer[], target: string): MotionBox | undefined {
-  const [layerId, part, extra] = target.split("/");
-  if (extra !== undefined) return undefined;
-  const layer = layers.find((l) => l.id === layerId);
-  if (!layer) return undefined;
-  return part === undefined ? layer.viewBox : layer.parts[part];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

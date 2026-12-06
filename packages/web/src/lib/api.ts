@@ -857,7 +857,7 @@ export async function readBoundFile(canvasId: string, path: string): Promise<Arr
   return res.arrayBuffer();
 }
 
-export interface PickListing {
+interface PickListing {
   dir: string;
   up: string | null;
   entries: Array<{ name: string; path: string; bound: boolean; claim?: DirClaim }>;

@@ -44,7 +44,7 @@
  */
 
 import type { EndReach } from "./ended.ts";
-import { TAKEDOWN_REASONS, takedownDate, type TakedownReason } from "./takedown.ts";
+import { addressOf, TAKEDOWN_REASONS, takedownDate, type TakedownReason } from "./takedown.ts";
 import { normalizeAttribute } from "./grants.ts";
 
 // Preserve the existing module export while clients load only the wire word.
@@ -376,10 +376,6 @@ export function subjectShown(row: Pick<HomeRefusal, "subject" | "kind">): string
 
 /** `email:olu@example.com` → `olu@example.com`: the reader is about to write
  * an email. */
-function addressOf(attribute: string): string {
-  return attribute.replace(/^email:/, "");
-}
-
 // ---- what the operator's verb sends and is answered ----
 
 /** What `isocan operator refuse` sends. One shape for both directions: a
