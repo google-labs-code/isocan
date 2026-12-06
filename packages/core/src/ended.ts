@@ -59,19 +59,9 @@ import { takedownDate, TAKEDOWN_REASONS, type TakedownReason } from "./takedown.
  * everywhere at once, and sending them to an owner who did nothing would be
  * the wrong sentence.
  */
-export const ENDED = "ended";
+export { BADGE_ENDED, ENDED } from "./errors.ts";
 
-/**
- * **The 401 a dead badge meets**, distinct from `bad-badge`.
- *
- * `bad-badge` means *this home does not know that badge* — a wiped home, or a
- * credential from somewhere else — and its remedy is to throw the badge away
- * and knock again. An ended badge is one this home knows perfectly well and
- * has a record about, and the difference is the whole message: *this surface
- * was ended, on this date, by this hand*. The `reason` beside the code is
- * `holder` or `operator`, and the body carries the notice whole.
- */
-export const BADGE_ENDED = "badge-ended";
+
 
 /** Who ended it. The two values the CLI's re-badge branches on — read off
  * `BadgeEnd.by`, which is why the alias itself is not exported. */

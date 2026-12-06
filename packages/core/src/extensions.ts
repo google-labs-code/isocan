@@ -559,7 +559,7 @@ type PanelMessageRead =
       error: string;
     };
 
-const HOME_OR_BIRTH_OP_TYPES: ReadonlySet<OperationType> = new Set([
+const HOME_OR_BIRTH_OP_TYPES: ReadonlySet<OperationType> = /* @__PURE__ */ new Set([
   "actor.claim",
   "actor.setColor",
   "actor.setMark",

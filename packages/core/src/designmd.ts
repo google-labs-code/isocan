@@ -138,7 +138,7 @@ interface Line {
   n: number;
 }
 
-const UNSAFE_KEYS = new Set(["__proto__", "prototype", "constructor"]);
+const UNSAFE_KEYS = /* @__PURE__ */ new Set(["__proto__", "prototype", "constructor"]);
 const parsedProblems = new WeakMap<object, string[]>();
 
 /** Reject values JSON would silently drop, execute, or change. Shared by the

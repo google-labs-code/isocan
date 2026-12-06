@@ -25,7 +25,7 @@
  * default: the failure mode of guessing wrong the other way is a corpus
  * that counts a bot's receipts as somebody asking.
  */
-export const PERSON_HARNESSES: ReadonlySet<string> = new Set(["web", "home", "cli", "person"]);
+export const PERSON_HARNESSES: ReadonlySet<string> = /* @__PURE__ */ new Set(["web", "home", "cli", "person"]);
 
 /**
  * Is this harness an agent's? Anything not a known person's harness is — empty or missing
