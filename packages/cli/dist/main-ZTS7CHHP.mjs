@@ -32267,7 +32267,7 @@ if (agentHelpAt >= 0) {
     ...CLI_MODULES.map((m) => ({ name: m.core.name, guide: m.guide })),
     ...runtimeModules.flatMap((m) => m.guide ? [{ name: m.name, guide: m.guide }] : [])
   ];
-  void import("./agent-guide-BLU6JV3O.mjs").then(({ agentHelp }) => {
+  void import("./agent-guide-SYCSR2TK.mjs").then(({ agentHelp }) => {
     const answer = agentHelp(topic, modules);
     process.stdout.write(answer.out);
     process.stderr.write(answer.err);
