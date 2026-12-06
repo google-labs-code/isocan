@@ -40,7 +40,7 @@
  * stops.
  */
 
-import { takedownDate, TAKEDOWN_REASONS, type TakedownReason } from "./takedown.ts";
+import { addressOf, takedownDate, TAKEDOWN_REASONS, type TakedownReason } from "./takedown.ts";
 
 /**
  * **The close reason, and the `reason` beside `not-admitted` on a woken
@@ -173,10 +173,6 @@ export function endedSentence(end: {
 
 /** `email:olu@example.com` → `olu@example.com`, as the takedown sentence
  * does: the reader is about to write an email. */
-function addressOf(attribute: string): string {
-  return attribute.replace(/^email:/, "");
-}
-
 // ---- what the operator's verb sends and is answered ----
 
 /**
