@@ -11,11 +11,11 @@ import "./chunk-JYOOXWJZ.mjs";
 // scripts/motion-render.mjs
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
-var { DaemonClient } = await import("./src-DZYALE2J.mjs");
-var { classifyAutomaticSource } = await import("./context-reader-P5EONZIG.mjs");
-var { paths } = await import("./src-GQ6VQUMJ.mjs");
-var { BADGE_COOKIE, canvasPath, canvasUrl } = await import("./src-PJHYUG4B.mjs");
-var { personalCaptureOwner } = await import("./personal-capture-6TAKWJMW.mjs");
+var { DaemonClient } = await import("./src-JX7SQ2OX.mjs");
+var { classifyAutomaticSource } = await import("./context-reader-XKNW2UII.mjs");
+var { paths } = await import("./src-ZLJXB3N6.mjs");
+var { BADGE_COOKIE, canvasPath, canvasUrl } = await import("./src-R6OZVLDS.mjs");
+var { personalCaptureOwner } = await import("./personal-capture-GA2E3ENM.mjs");
 var argv = process.argv.slice(2);
 var arg = (name) => {
   const i = argv.indexOf(name);

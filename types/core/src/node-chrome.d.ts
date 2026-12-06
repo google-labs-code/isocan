@@ -79,6 +79,23 @@ export type ResponsiveZoomBand = 0.5 | 1 | 1.5;
 export declare function quantizeResponsiveZoomBand(zoom: number): ResponsiveZoomBand;
 /** True outside `0.8..1.2` zoom when cards lock `naturalHeight` with `overflow: hidden` (OS1 ADR 0339). */
 export declare function shouldLockNaturalHeight(zoom: number): boolean;
+/**
+ * Attribute marking in-node markdown footers and strips that participate in
+ * ADR 0339 / ADR 0352 D6 responsive zoom scaling (`50%..200%`).
+ */
+export declare const RESPONSIVE_NODE_CHROME_ATTR = "data-responsive-node-chrome";
+/**
+ * Compute the inverse-compensated typography/chrome scale for in-node document
+ * footers and inline strips (`50%..200%` zoom, OS1 ADR 0352 D6).
+ *
+ * Uses the quantized zoom band (`0.5 | 1 | 1.5`) so panning/zooming never
+ * triggers per-frame layout thrash while keeping footers legible when zoomed out.
+ */
+export declare function computeResponsiveChromeScale(zoom: number): {
+    readonly band: ResponsiveZoomBand;
+    readonly fontScale: number;
+    readonly compact: boolean;
+};
 /** Clamped responsive inner viewport width (`360..1440` px) for zoomed dashboard/site frames (OS1 ADR 0339). */
 export declare function computeResponsiveInterfaceViewport(cardWidth: number, zoom: number, opts?: {
     minWidth?: number;

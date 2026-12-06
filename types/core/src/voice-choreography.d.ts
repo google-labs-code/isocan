@@ -259,4 +259,71 @@ export declare class LiveSendScheduler {
     dispose(): void;
     private drain;
 }
+/**
+ * Ephemeral live note-taking mode (OS1 ADR 0354 D5).
+ *
+ * Kept strictly in client/presence state — NEVER persisted as a `scribe`
+ * property on canvas items so finalized notes remain shareable documents
+ * without false `[thinking note]` graph tags.
+ */
+export type LiveNoteMode = "off" | "node_dictation" | "listen" | "write_together";
+/** Turn-scoped grants that temporarily lift silence during `listen` or `node_dictation`. */
+export type LiveNoteGrantKind = "address" | "trigger_ack" | "quiet_check_in";
+/** Pure state for a unified LiveNoteMode session. */
+export interface LiveNoteSessionState {
+    readonly mode: LiveNoteMode;
+    readonly targetItemId: string | null;
+    readonly addressGrant: boolean;
+    readonly triggerAckGrant: boolean;
+    readonly quietCheckInGrant: boolean;
+    /** True once the one-shot 30s silence check-in has fired for the current listen run. */
+    readonly quietCheckInUsed: boolean;
+}
+/** Create an initial idle `LiveNoteSessionState`. */
+export declare function createLiveNoteState(): LiveNoteSessionState;
+/** Transition `LiveNoteMode`, resetting per-run grants when leaving or switching modes. */
+export declare function setLiveNoteMode(state: LiveNoteSessionState, mode: LiveNoteMode, targetItemId?: string | null): LiveNoteSessionState;
+/** Open a turn-scoped grant (for example, direct agent address or one-shot quiet check-in). */
+export declare function openLiveNoteGrant(state: LiveNoteSessionState, kind: LiveNoteGrantKind): LiveNoteSessionState;
+/** Close a specific grant or all active turn-scoped grants on turn completion. */
+export declare function closeLiveNoteGrant(state: LiveNoteSessionState, kind?: LiveNoteGrantKind): LiveNoteSessionState;
+/** True when any turn-scoped speaking grant is currently open (OS1 ADR 0354 D8). */
+export declare function hasOpenLiveNoteGrant(state: LiveNoteSessionState): boolean;
+/**
+ * Single unified silence predicate across all voice gates (audio output,
+ * watchdog, tool dispatch, and transcript emission — OS1 ADR 0354 D8).
+ */
+export declare function isLiveNoteSilenced(state: LiveNoteSessionState): boolean;
+/**
+ * Pure rhetorical-question guard (OS1 ADR 0354 D8): returns true when a
+ * question spoken while thinking out loud is self-directed rather than asking
+ * the agent to break silence.
+ */
+export declare function isRhetoricalQuestion(utterance: string): boolean;
+/** True when an utterance explicitly ends a `listen` or `node_dictation` run. */
+export declare function isListenStopCue(utterance: string): boolean;
+/**
+ * Whole-turn commit gate for `write_together` mode (OS1 ADR 0354 D11, `1f7e1e92`):
+ * accepts explicit and polite commit questions ("Want to put that down?") while
+ * rejecting negated phrasing ("don't write that down yet").
+ */
+export declare function isWriteTogetherCommitCue(utterance: string): boolean;
+/** Result of checking distilled bullets against the raw spoken transcript. */
+export interface ListenFidelityResult {
+    readonly ok: boolean;
+    readonly missingNumbers: readonly string[];
+    readonly negationPolarityChanged: boolean;
+}
+/**
+ * Faithfulness validator for distilled Listen-mode notes (OS1 ADR 0354 D7):
+ * verifies that numeric tokens (digits, amounts, dates) and negation polarity
+ * (`not`, `no`, `never`, `none`, `don't`, `won't`, `can't`, `without`) are not
+ * silently dropped or flipped during distillation.
+ */
+export declare function validateListenFidelity(source: string, distilled: string): ListenFidelityResult;
+/**
+ * Zero-word-loss raw bullet fallback when distillation times out, fails, or
+ * fails `validateListenFidelity` (OS1 ADR 0354 D7).
+ */
+export declare function fallbackRawBullets(transcript: string): string;
 export {};

@@ -109,3 +109,9 @@ export declare function extractCarefulWaitingToolCall(step: Record<string, unkno
  * - permits relative canvas paths, `#fragments`, and allowlisted schemes; returns `""` otherwise.
  */
 export declare function sanitizeMarkdownUrl(rawUrl: string, key?: string): string;
+/**
+ * Strict Google Workspace URL validator (OS1 ADR 0339 Amendment F1 & ADR 0336):
+ * requires `https:`, host strictly `docs.google.com` or `drive.google.com`,
+ * and zero embedded userinfo (`username`/`password`).
+ */
+export declare function isStrictGoogleWorkspaceUrl(rawUrl: string): boolean;
