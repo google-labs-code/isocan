@@ -525,11 +525,17 @@
  * while the 28–29 Nov OpenStitch sync added 0 bytes to the entry chunk.
  * Accepted under the 5 Oct rule: measured 749,667 + 5,000 headroom, rounded up
  * to the hundred (`754,700`).
+ *
+ * **754,700 → 760,400 on 5 Dec 2026**, on Dion's yes: after the repo move
+ * (#653), the OpenStitch series port (#656) and the design-docs weave (#654),
+ * the measured entry chunk on main is 755,333 bytes (+633 past 754,700).
+ * Accepted under the 5 Oct rule: measured 755,333 + 5,000 headroom, rounded up
+ * to the hundred (`760,400`). GOAL, JUMP and the persona's 747,000 target stay.
  */
 
 /** The last number somebody agreed to. Raised in the ANSWER to a finding, with
  *  the reason in that answer — not quietly in a diff. */
-export const CEILING = 754_700;
+export const CEILING = 760_400;
 
 /**
  * **Run as a program it prints that number**, so the performance persona's
