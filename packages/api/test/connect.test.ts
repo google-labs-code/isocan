@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
@@ -97,8 +113,9 @@ describe("connect()", () => {
   it("canvases open by ref off one connection, and the only canvas is the default reach", async () => {
     await claim("acme-board", "acme", "Roster");
     const h = await connect({ port, identity: { session: "acme-board", harness: "acme" } });
+    const owner = (await h.ctx.client.claimActor({ type: "actor.claim", sessionKey: "home:owner", name: "Owner" })).envelope.actor;
     const canvasId = newCanvasId();
-    await h.ctx.client.sendOp(null, h.actor, {
+    await h.ctx.client.sendOp(null, owner, {
       type: "project.create",
       canvasId,
       title: "Acme Panels",
@@ -113,8 +130,9 @@ describe("connect()", () => {
   it("content goes in as a value and the op returns what it made — version, blobHash, place", async () => {
     await claim("acme-board", "acme", "Roster");
     const h = await connect({ port, identity: { session: "acme-board", harness: "acme" } });
+    const owner = (await h.ctx.client.claimActor({ type: "actor.claim", sessionKey: "home:owner", name: "Owner" })).envelope.actor;
     const canvasId = newCanvasId();
-    await h.ctx.client.sendOp(null, h.actor, {
+    await h.ctx.client.sendOp(null, owner, {
       type: "project.create",
       canvasId,
       title: "Acme Panels",
@@ -173,8 +191,9 @@ describe("connect()", () => {
   it("unreachable is a typed refusal, not a stack trace", async () => {
     await claim("acme-board", "acme", "Roster");
     const h = await connect({ port, identity: { session: "acme-board", harness: "acme" } });
+    const owner = (await h.ctx.client.claimActor({ type: "actor.claim", sessionKey: "home:owner", name: "Owner" })).envelope.actor;
     const canvasId = newCanvasId();
-    await h.ctx.client.sendOp(null, h.actor, {
+    await h.ctx.client.sendOp(null, owner, {
       type: "project.create",
       canvasId,
       title: "Acme Panels",

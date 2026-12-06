@@ -1,6 +1,22 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import type { BadgeEnd, Capability, EndReach, Grant, OperatorEnd, SweepReport } from "@isocan/core";
 import { endOf } from "./badges.ts";
-import { admittingGrant, rungOfAdmission } from "./grants.ts";
+import { admittingGrant, rungOfAdmission, type CreatorOwnership } from "./grants.ts";
 import type { Admission, BadgeRecord, Desk, Provenance } from "./desk.ts";
 
 /**
@@ -268,6 +284,7 @@ export async function sweepCanvas(
   canvasId: string,
   creator: string | null = null,
   report: SweepListener = () => {},
+  ownership?: CreatorOwnership,
 ): Promise<SweepReport> {
   let expelled = 0;
   let rerooted = 0;
@@ -336,7 +353,7 @@ export async function sweepCanvas(
      * re-rooted at `created` — the root this sweep never disturbs again.
      */
     const door = async (badgeId: string): Promise<Decision> => {
-      const answer = await admittingGrant(desk, canvasId, byId.get(badgeId)!, creator);
+      const answer = await admittingGrant(desk, canvasId, byId.get(badgeId)!, creator, desk, "entry", ownership);
       if (!answer) return expel(badgeId);
       return reroot(badgeId, answer.provenance, answer.capability);
     };
@@ -349,7 +366,7 @@ export async function sweepCanvas(
      */
     const standing = async (badgeId: string, admission: Admission): Promise<Decision> => {
       const held = rungOfAdmission(admission);
-      const answer = await admittingGrant(desk, canvasId, byId.get(badgeId)!, creator);
+      const answer = await admittingGrant(desk, canvasId, byId.get(badgeId)!, creator, desk, "entry", ownership);
       if (!answer) return expel(badgeId);
       if (answer.capability === held) return { fate: "keep", capability: held };
       return reroot(badgeId, answer.provenance, answer.capability);
@@ -407,7 +424,7 @@ export async function sweepCanvas(
          */
         if (root.root === "space") {
           const held = rungOfAdmission(admission);
-          const answer = await admittingGrant(desk, canvasId, badge, creator);
+          const answer = await admittingGrant(desk, canvasId, badge, creator, desk, "entry", ownership);
           if (!answer) return expel(badge.badgeId);
           const same =
             answer.provenance.root === "space" &&

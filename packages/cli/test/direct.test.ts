@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { promises as fs } from "node:fs";
 import http from "node:http";
@@ -119,6 +135,12 @@ async function hasStore(): Promise<boolean> {
 
 describe("declaring the mode", () => {
   it("ISOCAN_DIRECT=<url> works the canvas with no daemon and no replica", async () => {
+    const person = await isocan(["identity", "--home", "--name", "Nico"], {
+      ISOCAN_DIRECT: homeUrl,
+      CLAUDE_CODE_SESSION_ID: "",
+    });
+    expect(person.code, person.stderr).toBe(0);
+
     // `--name` without `--session`: naming the agent, not binding the
     // directory. `identity --session` in a fresh directory would CREATE a
     // canvas, and this test is about the one it makes on purpose.
@@ -375,6 +397,11 @@ describe("files, with nowhere to keep them", () => {
    * test in this file still passed.
    */
   it("uploads, downloads and re-versions a file with no local store", async () => {
+    const person = await isocan(["identity", "--home", "--name", "Nico"], {
+      ISOCAN_DIRECT: homeUrl,
+      CLAUDE_CODE_SESSION_ID: "",
+    });
+    expect(person.code, person.stderr).toBe(0);
     await isocan(["identity", "--name", "Sonia", "--session"], { ISOCAN_DIRECT: homeUrl });
     const svg = (size: number) =>
       `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"></svg>`;

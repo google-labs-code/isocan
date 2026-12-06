@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,9 +34,10 @@ it("keeps two stdio sessions attributed, addressed, cancellable and durable acro
   const address = daemon.app.server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   const routes = new DaemonClient(`http://127.0.0.1:${port}`, home);
-  const ambient = (await routes.claimActor({ type: "actor.claim", sessionKey: "test:ambient", name: "Acme Owner" })).envelope.actor;
+  const ambient = (await routes.claimActor({ type: "actor.claim", sessionKey: "test:ambient", name: "Acme Agent" })).envelope.actor;
+  const owner = (await routes.claimActor({ type: "actor.claim", sessionKey: "home:owner", name: "Acme Owner" })).envelope.actor;
   const canvas = newCanvasId();
-  await routes.sendOp(null, ambient, { type: "project.create", canvasId: canvas, title: "Acme collaboration", groupMode: "groups" });
+  await routes.sendOp(null, owner, { type: "project.create", canvasId: canvas, title: "Acme collaboration", groupMode: "groups" });
   const handle = new CanvasHandle({ client: routes, actor: ambient, home, homeOf: async () => null } as unknown as Ctx, (await routes.snapshot(canvas)).project);
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
   for (const key of harnessVars) delete env[key];

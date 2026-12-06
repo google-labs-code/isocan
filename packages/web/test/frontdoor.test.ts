@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { beforeEach, describe, expect, it } from "vitest";
 import { promises as fs, readFileSync } from "node:fs";
 import path from "node:path";
@@ -41,7 +57,7 @@ const priya = { id: "usr_priya", name: "Priya" };
 const REPO = fileURLToPath(new URL("../../..", import.meta.url));
 
 /** The one outbound link the front page is allowed, named once. */
-const GITHUB = "https://github.com/dglazkov/isocan";
+const GITHUB = "https://github.com/google-labs-code/isocan";
 
 /**
  * The verbs the CLI actually registers, read out of its source — the same

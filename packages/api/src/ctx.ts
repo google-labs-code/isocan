@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Actor, HomesResponse, Canvas, SourceRequestContext, SourceAccessResponse } from "@isocan/core";
@@ -9,6 +25,7 @@ import {
   requireIdentity,
   resolveExplicitIdentity,
   resolveIdentity,
+  resolveOwnerActor,
   reclaimIdentity,
   retireStrandedIdentities,
   type ExplicitIdentity,
@@ -792,7 +809,8 @@ function refuseOfflineBirth(binding: DirBinding): void {
  */
 async function materializeBinding(ctx: Ctx, binding: DirBinding): Promise<Canvas> {
   const title = binding.title ?? path.basename(binding.root);
-  await ctx.client.sendOp(null, ctx.actor, {
+  const owner = await resolveOwnerActor(ctx.client, ctx.home, ctx.actor);
+  await ctx.client.sendOp(null, owner, {
     type: "project.create",
     canvasId: binding.canvasId,
     title,
@@ -827,9 +845,10 @@ async function bindFresh(ctx: Ctx): Promise<Canvas | null> {
   // byte what it was.
   const birth = ctx.birthHome;
   const markerHome = birth ?? (ctx.client.direct ? ctx.client.base : null);
+  const owner = await resolveOwnerActor(ctx.client, ctx.home, ctx.actor);
   await ctx.client.sendOp(
     null,
-    ctx.actor,
+    owner,
     { type: "project.create", canvasId, title },
     undefined,
     birth ?? undefined,
@@ -889,9 +908,10 @@ export async function ensureDirBinding(
     // marker's id could be minted a second time locally.
     refuseOfflineBirth(binding);
     const title = binding.title ?? path.basename(binding.root);
+    const owner = await resolveOwnerActor(client, home, actor);
     await client.sendOp(
       null,
-      actor,
+      owner,
       { type: "project.create", canvasId: binding.canvasId, title },
       undefined,
       birthHome ?? undefined,
@@ -907,9 +927,10 @@ export async function ensureDirBinding(
   if (!root) return null;
   const canvasId = newCanvasId();
   const title = path.basename(root);
+  const owner = await resolveOwnerActor(client, home, actor);
   await client.sendOp(
     null,
-    actor,
+    owner,
     { type: "project.create", canvasId, title },
     undefined,
     birthHome ?? undefined,

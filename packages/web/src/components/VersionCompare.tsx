@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Actor, Item, ItemVersion } from "@isocan/core";
@@ -63,6 +79,8 @@ function VersionCompare({ canvasId, actor, itemId, from, to, source, onClose }: 
   const item = useCanvasStore((s) => s.canvas?.items[itemId]);
   const items = useCanvasStore((s) => s.canvas?.items);
   const [mode, setMode] = useState<"versions" | "source">(source || (item && item.versions.length < 2 && parentOf(item)) ? "source" : "versions");
+  /** In-place A/B flicker compare (`F` toggles before/after in the same spot — Stitch openstitch-arena). */
+  const [flicker, setFlicker] = useState<"off" | "before" | "after">("off");
 
   // Which two versions, of which items.
   const initial = useMemo(() => {
@@ -144,6 +162,13 @@ function VersionCompare({ canvasId, actor, itemId, from, to, source, onClose }: 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
+      else if (e.key === "f" || e.key === "F") {
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        e.preventDefault();
+        setFlicker((cur) => (cur === "off" ? "after" : cur === "after" ? "before" : "after"));
+      }
       else if (e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "j") { e.preventDefault(); go(step + 1); }
       else if (e.key === "ArrowLeft" || e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); go(step <= 1 ? count : step - 1); }
     };
@@ -185,6 +210,19 @@ function VersionCompare({ canvasId, actor, itemId, from, to, source, onClose }: 
           </div>
         )}
         <span className="spacer" />
+        {ready && compared && compared.diff.kind !== "text" && (
+          <div className="vc-mode" role="group" aria-label="Compare layout">
+            <button className={`btn${flicker === "off" ? " on" : ""}`} aria-pressed={flicker === "off"} onClick={() => setFlicker("off")}>Side by side</button>
+            <button
+              className={`btn${flicker !== "off" ? " on" : ""}`}
+              aria-pressed={flicker !== "off"}
+              title="Flicker before/after in place (F)"
+              onClick={() => setFlicker((cur) => (cur === "off" ? "after" : cur === "after" ? "before" : "after"))}
+            >
+              {flicker === "off" ? "Flicker (F)" : `Flicker: ${flicker === "before" ? "Before" : "After"} (F)`}
+            </button>
+          </div>
+        )}
         {canWrite && ready && mode === "versions" && (
           <>
             {[ready.before, ready.after].filter((s, i, all) => s.version.id !== item.currentVersionId && all.findIndex((o) => o.version.id === s.version.id) === i).map((s) => (
@@ -216,6 +254,10 @@ function VersionCompare({ canvasId, actor, itemId, from, to, source, onClose }: 
           <div className="vc-panes">
             {compared.diff.kind === "text" && compared.diff.rows ? (
               <TextPanes rows={compared.diff.rows} step={step} before={label(ready.before)} after={label(ready.after)} />
+            ) : flicker === "before" ? (
+              <Pane caption={label(ready.before)} face={compared.before} docW={docW} docH={docH} frame={(f) => (frames.current[0] = f)} />
+            ) : flicker === "after" ? (
+              <Pane caption={label(ready.after)} face={compared.after} docW={docW} docH={docH} frame={(f) => (frames.current[1] = f)} />
             ) : (
               <>
                 <Pane caption={label(ready.before)} face={compared.before} docW={docW} docH={docH} frame={(f) => (frames.current[0] = f)} />

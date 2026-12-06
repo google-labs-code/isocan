@@ -1,6 +1,23 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { useEffect, useState } from "react";
 import type { Actor, AttestOffer, Canvas, Capability, Grant, GrantSubject, GroupView, Space, SpaceLinkResponse, SweepReport } from "@isocan/core";
 import { atLeast, canListGrant, isListedGrant, canvasUrl, capabilityOf, capabilityWord, ownsCanvas, ownsSpace, collectCanvasActors, grantSubjectOf, groupIdOf, groupSubject, isBar, LINK, revokedSentence, roster, faceMark, RUNGS, sameGroupName } from "@isocan/core";
+import { hasLocalWorkbenchContent } from "@isocan/core/careful";
 import type { PresenceSession, RowState } from "@isocan/core";
 import { useCanEdit } from "../lib/capability.ts";
 import { useAnswerable } from "../lib/answerable.ts";
@@ -499,6 +516,18 @@ export function ShareDialog({
     >
       <div className="share-head">Share this canvas</div>
 
+      {hasLocalWorkbenchContent(canvas?.items).hasLocal && (
+        <div
+          className="identity-warning share-local-warning"
+          role="status"
+          data-testid="share-local-workbench-warning"
+        >
+          This canvas includes local workstation/workbench content ({hasLocalWorkbenchContent(canvas?.items).count}{" "}
+          {hasLocalWorkbenchContent(canvas?.items).count === 1 ? "item" : "items"}). Review what is visible before
+          turning on sharing.
+        </div>
+      )}
+
       {/* The whole invitation. */}
       <div className="share-address">
         <input
@@ -596,6 +625,7 @@ export function ShareDialog({
       {record && (
         <p className="share-owner">
           Made by {made ? "you" : ownerName}
+          {!owned && canEdit && ownerNote ? ` — ${ownerNote}.` : ""}
         </p>
       )}
 

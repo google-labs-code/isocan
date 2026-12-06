@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import { spawn } from "node:child_process";
@@ -2189,7 +2205,7 @@ describe("the projects this session can work on", () => {
       expect(canvasId).toMatch(/^prj_/);
 
       // The home lists it, and its own log holds its birth — the same
-      // `project.create` `isocan canvas create` sends, sent as this agent.
+      // `project.create` `isocan canvas create` sends, owned by the person.
       const canvases = (await (await fetch(`${base}/api/projects`, { headers: badge.headers })).json()) as {
         id: string;
         title: string;
@@ -2197,7 +2213,7 @@ describe("the projects this session can work on", () => {
       expect(canvases.find((c) => c.id === canvasId)?.title).toBe("Launch plan");
       const born = (await log([canvasId])).find((e) => e.type === "project.create");
       expect(born, "a new canvas's log starts with its own birth").toBeDefined();
-      expect(born!.actor).not.toBe(seeder.id);
+      expect(born!.actor).toBe(person.id);
 
       // Created, not entered: the session is still on the canvas it was on,
       // because nothing was switched and the answer says so.
@@ -2494,10 +2510,7 @@ describe("the name the enrolment summons", () => {
    * copies of fifty lines of setup would drift.
    */
   async function enrolledAndRenamed() {
-    const named = await isocan(["identity", "--name", "Person", "--as", "usr_person", "--session"], {
-      ISOCAN_SESSION_ID: "person",
-      ISOCAN_HARNESS: "isocan",
-    });
+    const named = await isocan(["identity", "--name", "Person", "--home"]);
     expect(named.code, named.stderr).toBe(0);
     // `--canvas prj_1`: the point-anywhere form, so the enrolment lands in the
     // room the harness stands in rather than in the one a bare temp cwd would
@@ -3928,10 +3941,7 @@ describe("the harness as the rc's adapter", () => {
     // is what `isocan rc` resolves the adapter from.
     // The CLI's own badge has to hold the person before it may enrol anyone:
     // the badge this test mints is not the badge the spawned CLI carries.
-    const named = await isocan(["identity", "--name", "Person", "--as", "usr_person", "--session"], {
-      ISOCAN_SESSION_ID: "person",
-      ISOCAN_HARNESS: "isocan",
-    });
+    const named = await isocan(["identity", "--name", "Person", "--home"]);
     expect(named.code, named.stderr).toBe(0);
     const enrolled = await isocan(["rc", "add", "Voice", "--harness", "voice"]);
     expect(enrolled.code, enrolled.stderr).toBe(0);

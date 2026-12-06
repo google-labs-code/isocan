@@ -1,18 +1,56 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { isEmbedded, isEmbeddedChatHidden } from "@isocan/core";
 import { useUiStore } from "../stores/uiStore.ts";
 import { RAIL_PAN_MS, panForDockChange } from "./railpan.ts";
 import { dockStateNow } from "./stage.ts";
 
+const EMBED_SEARCH_KEY = "isocan:embedSearch";
+
 /**
- * The query string this window was LOADED with, read on first ask and kept.
+ * The query string this window was LOADED with, captured eagerly at boot and
+ * persisted in `sessionStorage` while framed (`window.parent !== window`).
  * Being framed is a fact about how the host opened the window, not about the
- * route: the app's own navigation (`/i/<item>`, `/w`) drops the query, and
- * the Chat dock must not come back — nor the host bridge go quiet — the
- * moment somebody opens an item full screen inside the pane.
+ * route: landing on Home (`/?embed=1&chat=0`), clicking a canvas tab,
+ * opening an item full screen (`/i/<item>`), or bouncing through an SSO
+ * redirect drops the query, and the Chat dock must not come back — nor the
+ * host bridge go quiet — inside a framing pane.
  */
-let loadedSearch: string | undefined;
+function captureEmbedSearch(): string {
+  if (typeof window === "undefined") return "";
+  const live = window.location?.search ?? "";
+  if (isEmbedded(live)) {
+    try {
+      window.sessionStorage?.setItem(EMBED_SEARCH_KEY, live);
+    } catch { /* private mode */ }
+    return live;
+  }
+  if (window.parent && window.parent !== window) {
+    try {
+      const saved = window.sessionStorage?.getItem(EMBED_SEARCH_KEY);
+      if (saved && isEmbedded(saved)) return saved;
+    } catch { /* private mode */ }
+  }
+  return live;
+}
+
+let loadedSearch: string | undefined = captureEmbedSearch();
 function searchAtLoad(): string {
-  loadedSearch ??= typeof window !== "undefined" ? window.location.search : "";
+  if (!loadedSearch) loadedSearch = captureEmbedSearch();
   return loadedSearch;
 }
 

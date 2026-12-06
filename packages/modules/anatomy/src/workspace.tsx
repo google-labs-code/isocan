@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { Dialog } from "./dialog.tsx";
 import { RecoveryDialog } from "./recovery-dialog.tsx";
 import { AnalysisRequests } from "./requests-pane.tsx";
@@ -15,6 +31,7 @@ import { InspectorPane } from "./inspector-pane.tsx";
 import ReactMarkdown from "react-markdown";
 import type { CanvasContents, Item, WorkspaceFacts } from "@isocan/core";
 import { newId } from "@isocan/core";
+import { sanitizeMarkdownUrl } from "@isocan/core/careful";
 import {
   AXES,
   AXIS_LABELS,
@@ -1195,7 +1212,7 @@ function Overview({
               )}
             </section>
             {project.brief ? (
-              <ReactMarkdown>{project.brief}</ReactMarkdown>
+              <ReactMarkdown urlTransform={sanitizeMarkdownUrl}>{project.brief}</ReactMarkdown>
             ) : (
               <p className="anatomy-muted">
                 Add a narrative overview to explain how the project's concepts

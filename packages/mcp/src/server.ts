@@ -1,7 +1,28 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { z } from "zod";
 import { waitForResolvedFeedback, type CanvasHandle, type ExplicitIdentity, type Home } from "@isocan/api";
-import type { Actor } from "@isocan/core";
+import { buildContextGraph, renderContextGraph, type Actor } from "@isocan/core";
+import { validateArgKeys } from "@isocan/core/careful";
+import { BUILT_IN_TOOLS, moduleToolName, type McpModule, type McpToolHost } from "./tools.ts";
+import { summarizeThreadsForMcp, type ThreadLike } from "./receipts.ts";
 
 /**
  * **The canvas, as tools an agent can call** (#220, phase 2).
@@ -49,6 +70,14 @@ export interface ServerDeps {
   /** Reported on `initialize`, so a host can say which build it is talking
    * to. */
   version?: string;
+  /**
+   * **The modules loaded where this server runs**, each with the tools its
+   * `cli.ts` declares (`docs/projects/modules/mcp.md`). `isocan mcp` hands
+   * over the CLI's own registry — build-time and runtime modules alike — so
+   * the tool list is the verb list, by construction rather than by a second
+   * list kept in step. Absent, the sixteen built-ins are the whole surface.
+   */
+  modules?: readonly McpModule[];
 }
 
 /** The MCP-shaped answer for a value: JSON in a text block, which is what
@@ -127,11 +156,20 @@ async function canvasRead(handle: CanvasHandle, group?: string, recursive?: bool
  * it would be tested through a keyhole, and the tool list, the JSON shape and
  * the refusals are exactly the things worth asserting directly.
  */
+/** Concise 1-line MCP initialize instructions so hosts materialize `instructions.md` without Turn-1 ENOENT (OS1 `9ab79c4e`). */
+export const ISOCAN_MCP_INSTRUCTIONS =
+  "Isocan canvas server: call claim_agent first to obtain a session key and pass it on edits; run `isocan --agent-help` for canvas conventions.";
+
 export function createServer(deps: ServerDeps): McpServer {
-  const server = new McpServer({
-    name: "isocan",
-    version: deps.version ?? "0.1.0",
-  });
+  const server = new McpServer(
+    {
+      name: "isocan",
+      version: deps.version ?? "0.1.0",
+    },
+    {
+      instructions: ISOCAN_MCP_INSTRUCTIONS,
+    },
+  );
 
   const identityOf = (session?: string): ExplicitIdentity | undefined => session === undefined ? undefined : { session, harness: "mcp" };
   const homeOf = async (session?: string, intent: "read" | "edit" = "read", signal?: AbortSignal) => {
@@ -168,12 +206,31 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Read a canvas",
       description:
-        "What is on a canvas: every item with its id, title, kind and position. The map, not the contents — use read_item for one item's text.",
-      inputSchema: { ...canvasArg, in: z.string().optional().describe("Read direct members of this canvas group (or legacy sheet)."), recursive: z.boolean().optional().describe("Include nested descendants of the named group.") },
+        "What is on a canvas: every item with its id, title, kind and position. Pass graph: true for the full context graph (with edges, clusters, stations, leases, Follow-Me view, and suggestedFreeRegions).",
+      inputSchema: {
+        ...canvasArg,
+        in: z.string().optional().describe("Read direct members of this canvas group (or legacy sheet)."),
+        recursive: z.boolean().optional().describe("Include nested descendants of the named group."),
+        graph: z.boolean().optional().describe("Return the structured context graph and rendered text (Open Stitch Phase 2A)."),
+        nav: z.boolean().optional().describe("With graph: true, emit the compact navigation index mode."),
+      },
     },
-    async ({ canvas, session, in: group, recursive }, extra) =>
+    async ({ canvas, session, in: group, recursive, graph, nav }, extra) =>
       answering(async () => {
         const handle = await canvasOf(canvas, session, "read", extra.signal);
+        if (graph) {
+          const snapshot = await handle.ctx.client.snapshot(handle.id, extra.signal);
+          const [sessions, leaseRes] = await Promise.all([
+            handle.ctx.client.listSessions(handle.id).catch(() => []),
+            handle.ctx.client.leases(handle.id).catch(() => ({ leases: [] })),
+          ]);
+          const built = buildContextGraph(snapshot, {
+            presence: sessions,
+            leases: leaseRes.leases,
+            mode: nav ? "nav" : "full",
+          });
+          return { ...built, rendered: renderContextGraph(built) };
+        }
         return canvasRead(handle, group, recursive);
       }),
   );
@@ -222,13 +279,21 @@ export function createServer(deps: ServerDeps): McpServer {
     {
       title: "Read the conversation",
       description:
-        "The comment threads on a canvas — what people and agents have said, and what is still unanswered. This is where the reasoning lives; the items are only what it produced.",
-      inputSchema: canvasArg,
+        "The comment threads on a canvas — what people and agents have said, and what is still unanswered. Pass `summary: true` for a bounded, scrubbed, fenced chronological turn digest.",
+      inputSchema: {
+        ...canvasArg,
+        summary: z.boolean().optional().describe("When true, return a scrubbed, fenced chronological turn summary capped at 15 KiB instead of raw threads."),
+        limit: z.number().int().min(1).max(200).optional().describe("With `summary: true`: maximum recent turns to include (default 80)."),
+      },
     },
-    async ({ canvas, session }, extra) =>
+    async ({ canvas, session, summary, limit }, extra) =>
       answering(async () => {
         const handle = await canvasOf(canvas, session, "read", extra.signal);
-        return { threads: await handle.threads() };
+        const threads = await handle.threads();
+        if (summary) {
+          return summarizeThreadsForMcp(threads as readonly ThreadLike[], { limit });
+        }
+        return { threads };
       }),
   );
 
@@ -342,6 +407,54 @@ export function createServer(deps: ServerDeps): McpServer {
     return { client: handle.ctx.client, canvasId: handle.id, actor: handle.ctx.actor };
   }, { ...(cursor === undefined ? {} : { since: cursor }), timeoutMs, signal: extra.signal })));
 
+  /**
+   * **Module tools, after the built-ins** (`docs/projects/modules/mcp.md`).
+   *
+   * Each is registered under `<module>_<verb>` with the built-ins' `session`
+   * and `canvas` arguments spliced in front of its own, and its body runs
+   * inside the same `answering` — so a refusal reads the same, the identity
+   * rule is the same, and the source policy is the same, because the handle
+   * it is given came through the same `canvasOf`. A collision — with a
+   * built-in, with another module, or with the two reserved arguments — is
+   * refused when the server is built, not discovered by a model mid-call.
+   */
+  const taken = new Set<string>(BUILT_IN_TOOLS);
+  for (const module of deps.modules ?? []) {
+    for (const tool of module.tools) {
+      const name = moduleToolName(module, tool);
+      if (taken.has(name)) throw new Error(`module ${module.name} declares an MCP tool ${name}, and that name is already taken`);
+      for (const reserved of ["session", "canvas"] as const) {
+        if (reserved in tool.inputSchema) throw new Error(`module tool ${name} redeclares "${reserved}", which every tool gets from the server`);
+      }
+      taken.add(name);
+      const intent = tool.readOnly ? "read" : "edit";
+      server.registerTool(
+        name,
+        {
+          ...(tool.title === undefined ? {} : { title: tool.title }),
+          description: tool.description,
+          ...(tool.readOnly ? { annotations: { readOnlyHint: true } } : {}),
+          inputSchema: { ...canvasArg, ...tool.inputSchema },
+        },
+        async (args: Record<string, unknown>, extra) =>
+          answering(async () => {
+            const keyCheck = validateArgKeys(args);
+            if (!keyCheck.ok) {
+              throw new Error(`rejected MCP arguments for ${name}: ${keyCheck.reason ?? "invalid argument keys"}`);
+            }
+            const { session, canvas, ...own } = args as { session?: string; canvas?: string } & Record<string, unknown>;
+            const host: McpToolHost = {
+              canvas: () => canvasOf(canvas, session, intent, extra.signal),
+              home: () => homeOf(session, intent, extra.signal),
+              session,
+              signal: extra.signal,
+            };
+            return tool.run(own, host);
+          }),
+      );
+    }
+  }
+
   for (const kind of ["canvas", "context"] as const) {
     const uriFor = (id: string) => `isocan://canvas/${encodeURIComponent(id)}${kind === "context" ? "/context" : ""}`;
     server.registerResource(kind, new ResourceTemplate(`isocan://canvas/{id}${kind === "context" ? "/context" : ""}`, {
@@ -354,4 +467,29 @@ export function createServer(deps: ServerDeps): McpServer {
     });
   }
   return server;
+}
+
+/**
+ * Connect an in-memory MCP client to `createServer` and return the advertised
+ * `tools/list` catalog and initialize `instructions` without touching any home.
+ */
+export async function inspectMcpCatalog(modules: readonly McpModule[] = []): Promise<{
+  readonly tools: Awaited<ReturnType<Client["listTools"]>>["tools"];
+  readonly instructions: string | undefined;
+}> {
+  const server = createServer({
+    home: async () => {
+      throw new Error("tools/list must not touch the home");
+    },
+    modules,
+  });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "isocan-catalog-inspect", version: "0.0.0" });
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  try {
+    const { tools } = await client.listTools();
+    return { tools, instructions: client.getInstructions() };
+  } finally {
+    await Promise.all([client.close(), server.close()]);
+  }
 }

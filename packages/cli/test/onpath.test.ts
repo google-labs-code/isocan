@@ -1,9 +1,25 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { describe, expect, it } from "vitest";
 import path from "node:path";
 import { findOnPath, rootOfBin, transientDir } from "../src/onpath.ts";
 
 /**
- * The bug this file exists for (#48): `npx github:dglazkov/isocan#release
+ * The bug this file exists for (#48): `npx github:google-labs-code/isocan#release
  * setup` reported "cli already on PATH" and installed nothing, because npx
  * puts its own cache directory on PATH and `which isocan` found the copy that
  * was running. The next command, in a shell without that directory, got

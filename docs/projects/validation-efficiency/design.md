@@ -79,7 +79,7 @@ The smallest manual path has two distinct checkpoints:
    a claim to have observed a future runner. Unknown original or requested
    runtime refuses; never fill an unknown with a guessed version.
 2. After explicit operator approval, a single-job rerun may be requested with
-   `gh run rerun <run-id> --job <failed-job-id> --repo dglazkov/isocan`.
+   `gh run rerun <run-id> --job <failed-job-id> --repo google-labs-code/isocan`.
    This implementation never invokes that command. Retain attempt 2 and its
    new diagnostic alongside attempt 1. Verify its actual runtime, head,
    lock, setup and manifest against the requested inputs, and inspect every
@@ -93,7 +93,7 @@ retry admission, or attest the complete gate. A pinned `.nvmrc` is not an
 observed runtime. An eligibility proposal is not evidence that actual
 execution matched it. No retry is automatic, and this phase does not change
 existing mandatory checks or grant reuse authority. The reviewed complete
-evidence producer and reuse policy remain Plates phase 114; additional
+evidence producer and reuse policy remain a later phase (114); additional
 hosted execution machinery needs an explicit scope decision.
 
 ## Verification and rollback

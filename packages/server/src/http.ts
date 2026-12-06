@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { DesignRepairClientError } from "./design-repair-capability.ts";
 import { supportsDesignRepairs } from "@isocan/core";
 import { DesignDecisionClientError, designDecisionOperation } from "./design-decision-capability.ts";
@@ -13,13 +29,17 @@ import { CanvasGoneAtHomeError, collectInbox, sequenceInbox } from "./inbox.ts";
 import type { JudgmentOptions } from "./judgment.ts";
 import type { SummaryOptions } from "./summaries.ts";
 import type { TextOptions } from "./text.ts";
-import type { ImageOptions } from "./image.ts";
-import type { LiveTokenOptions } from "./live-token.ts";
+import type { ModuleSeams } from "./module-routes.ts";
+import type { JobManager } from "./jobs.ts";
 import { registerModelRoutes } from "./model-routes.ts";
 import { registerKeyRoutes, type KeyRouteOptions } from "./key-routes.ts";
+import type { UserKeyStore } from "./user-keys.ts";
+import type { UserModelSettingsStore } from "./user-model-settings.ts";
 import { judgeWorkerPolicy, registerModelFileRoutes } from "./model-files.ts";
 import { textAttention, contributions } from "@isocan/core";
-import { CLIENT_FEATURES_HEADER, supportsCanvasGroups, GroupConflictError, MigrationBoundaryError } from "@isocan/core";
+import { CLIENT_FEATURES_HEADER, supportsCanvasGroups, GroupConflictError, MigrationBoundaryError, PreconditionConflictError } from "@isocan/core";
+import { LeaseManager } from "./leases.ts";
+import { registerLeaseRoutes } from "./lease-routes.ts";
 import { CanvasGroupsClientError, groupOperation, requireGroupClient } from "./canvas-groups.ts";
 import { QuestionnaireClientError, questionnaireOperation, requireQuestionnaireClient } from "./questionnaire-capability.ts";
 import { supportsQuestionnaires } from "@isocan/core";
@@ -145,6 +165,8 @@ import {
   PARK_ADOPTED_CODE,
   parseCommandFile,
   atLeast,
+  AGENT_OWNER,
+  agentOwnerMessage,
   isCapability,
   LINK,
   ownerOf,
@@ -498,15 +520,25 @@ export interface RouteOptions {
   text?: TextOptions;
   /** Semantic Zoom's summaries (`summaries.ts`): the quiet period, the model, the bound and the clock. Absent, the production defaults. */
   summaries?: SummaryOptions;
-  /** The talk module's Gemini Live tokens (`live-token.ts`): its key, rate and
+  /** The talk module's Gemini Live tokens (its `./server` half, mounted by `module-routes.ts`): its key, rate and
    * transport. Absent, the key is `GEMINI_API_KEY`, else `keys.json`, read per call. */
-  liveToken?: LiveTokenOptions;
-  /** The mood board's image model (`image.ts`): its key, model, rate and
-   * transport. Absent, the key is `GEMINI_API_KEY`, else `keys.json`, read per call. */
-  image?: ImageOptions;
+  liveToken?: ModuleSeams;
+  /** The mood board's image model (its `./server` half, mounted by `module-routes.ts`): its key, model, rate,
+   * transport and how `sharp` loads. Absent, the key is `GEMINI_API_KEY`, else `keys.json`, read per call. */
+  image?: ModuleSeams;
+  /** Generic per-module seams keyed by module slug, forwarded to `ServerModuleEntry.seams`. */
+  modules?: Readonly<Record<string, ModuleSeams>>;
   /** The machine-local key routes (`key-routes.ts`): the environment and the
    * provider transport they read. Absent, `process.env` and `fetch`. */
   keys?: KeyRouteOptions;
+  /** Per-user BYOK sealed key store (`user-keys.ts`): serves `/api/me/keys` and overrides home keys per call. */
+  userKeys?: UserKeyStore | null;
+  /** Per-account mirrored model & thinking preferences (`user-model-settings.ts`; OS1 ADR 0329). */
+  userModelSettings?: UserModelSettingsStore | null;
+  /** The home's async job manager (`jobs.ts`, Open Stitch phase 0.2). */
+  jobs?: JobManager;
+  /** Ephemeral 30-second soft node leases (`leases.ts`, Open Stitch phase 2A). */
+  leases?: LeaseManager;
   /**
    * **The local workstation seam** (`Workstation | null`).
    *
@@ -706,6 +738,39 @@ async function buildAttestOffer(
   };
 }
 
+async function ownershipOf(engine: Engine): Promise<{ joined: Record<string, string>; kinds: Record<string, "agent"> }> {
+  const [joined, kinds] = await Promise.all([engine.actorJoins(), engine.actorKinds()]);
+  return { joined, kinds };
+}
+
+async function refuseAgentOwner(
+  engine: Engine,
+  reply: FastifyReply,
+  noun: "space" | "group",
+  actorId: string | undefined,
+): Promise<boolean> {
+  if (!actorId) return false;
+  const { joined, kinds } = await ownershipOf(engine);
+  const resolved = resolveActor(joined, actorId);
+  if (kinds[resolved] !== "agent") return false;
+  const name = actorNameIn(await engine.actorNames(), { id: resolved, name: resolved });
+  reply.status(403).send({ error: agentOwnerMessage(noun, name), code: AGENT_OWNER });
+  return true;
+}
+
+async function snapshotOwnIfLegacyAgent(
+  desk: Desk,
+  engine: Engine,
+  project: { id: string; createdBy: { id: string } },
+  badge: BadgeRecord,
+  held: Capability | null,
+): Promise<Capability | null> {
+  if (held !== null && atLeast(held, "own")) return held;
+  const { joined, kinds } = await ownershipOf(engine);
+  if (kinds[ownerOf(project, joined)] !== "agent") return held;
+  return atLeast(await heldRung(desk, project, badge, null, joined, kinds), "own") ? "own" : held;
+}
+
 export function registerRoutes(
   app: FastifyInstance,
   engine: Engine,
@@ -892,10 +957,13 @@ export function registerRoutes(
     if (err instanceof CanvasGroupsClientError || err instanceof QuestionnaireClientError || err instanceof DesignRequestClientError || err instanceof DesignDecisionClientError || err instanceof DesignRepairClientError) {
       return reply.status(426).send({ error: err.message, code: err.code });
     }
-    if (err instanceof GroupConflictError || err instanceof MigrationBoundaryError || err instanceof SelfLinkError || err instanceof NotAReplicaError) {
+    if (err instanceof GroupConflictError || err instanceof PreconditionConflictError || err instanceof MigrationBoundaryError || err instanceof SelfLinkError || err instanceof NotAReplicaError) {
       return reply.status(409).send({ error: err.message, code: err.code });
     }
     if (err instanceof OpValidationError) {
+      if (err.code === "precondition-conflict") {
+        return reply.status(409).send({ error: err.message, code: err.code });
+      }
       return reply.status(400).send({ error: err.message, code: err.code, ...(err.reason ? { reason: err.reason } : {}) });
     }
     if (err instanceof CanvasNotFoundError) {
@@ -1111,6 +1179,8 @@ export function registerRoutes(
    * `createdBy` — through the registry, so a rename reaches it. */
   const ownerName = async (project: { createdBy: { id: string; name: string } }): Promise<string> =>
     actorNameIn(await engine.actorNames(), project.createdBy);
+
+  const creatorOwnership = () => ownershipOf(engine);
 
   /**
    * The read-only refusal, naming the owner (roles journey 1 step 5: *ask
@@ -1564,7 +1634,7 @@ export function registerRoutes(
       if (held !== null && !atLeast(held, "edit")) {
         const project = metadataOnly ? await store.canvasRecord(canvasId) : (await engine.getSnapshot(canvasId).catch(() => null))?.project;
         if (metadataOnly && !project) throw new CanvasNotFoundError(canvasId);
-        await heldCapability(desk, canvasId, req.badge, project?.createdBy.id ?? null);
+        await heldCapability(desk, canvasId, req.badge, project?.createdBy.id ?? null, await creatorOwnership());
       }
       return;
     }
@@ -1608,7 +1678,7 @@ export function registerRoutes(
       // canvas, which is what an admission costs.
       const project = metadataOnly ? await store.canvasRecord(canvasId) : (await engine.getSnapshot(canvasId).catch(() => null))?.project;
       if (!project) { if (metadataOnly) throw new CanvasNotFoundError(canvasId); return; }
-      const answer = await admittingGrant(desk, canvasId, req.badge, project.createdBy.id);
+      const answer = await admittingGrant(desk, canvasId, req.badge, project.createdBy.id, desk, "entry", await creatorOwnership());
       if (!answer) throw new NotAdmittedError(canvasId);
       provenance = answer.provenance;
       capability = answer.capability;
@@ -1969,7 +2039,7 @@ export function registerRoutes(
         }
         const joins = await engine.actorJoins();
         if (!mayRemoveComment(comment, body.actor.id, false, joins) &&
-            !atLeast(await heldRung(desk, snapshot.project, req.badge!, body.actor.id, joins), "own")) {
+            !atLeast(await heldRung(desk, snapshot.project, req.badge!, body.actor.id, joins, await engine.actorKinds()), "own")) {
           return reply.status(403).send({
             error: `ask ${await ownerName(snapshot.project)}, who owns this canvas — only an owner can remove a message somebody else wrote`,
             code: NOT_OWNER,
@@ -2317,6 +2387,8 @@ export function registerRoutes(
         return found;
       },
     };
+    let cachedOwnership: Promise<{ joined: Record<string, string>; kinds: Record<string, "agent"> }> | null = null;
+    const getOwnership = () => (cachedOwnership ??= creatorOwnership());
     return async (canvas: Canvas): Promise<boolean> => {
       const context = sourceContexts.get(req);
       if (context) {
@@ -2325,7 +2397,7 @@ export function registerRoutes(
       }
       if (admitted.has(canvas.id) || (!admittedOnly && shelf && local)) return true;
       if (admittedOnly) return false;
-      return (await admittingGrant(desk, canvas.id, badge, canvas.createdBy.id, via, local ? "entry" : "discovery")) !== null;
+      return (await admittingGrant(desk, canvas.id, badge, canvas.createdBy.id, via, local ? "entry" : "discovery", await getOwnership())) !== null;
     };
   };
 
@@ -2552,7 +2624,7 @@ export function registerRoutes(
     const home = homes?.for(id) ?? null;
     if (home) return home.setPublicListing(id, grantId, body.listed, await actorNamed(actorId));
     const snapshot = await engine.getSnapshot(id);
-    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins()), "own")) {
+    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins(), await engine.actorKinds()), "own")) {
       return reply.status(403).send({ error: notOwnerMessage(await ownerName(snapshot.project)), code: NOT_OWNER });
     }
     await sourceMutation(req, id);
@@ -2635,7 +2707,7 @@ export function registerRoutes(
      * Checked here rather than in the client, and after the replica forward
      * above, so the home that owns the canvas is the one that answers.
      */
-    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins()), "own")) {
+    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins(), await engine.actorKinds()), "own")) {
       return reply
         .status(403)
         .send({ error: notOwnerMessage(await ownerName(snapshot.project)), code: NOT_OWNER });
@@ -2700,7 +2772,7 @@ export function registerRoutes(
     }
     await desk.putGrant(grant);
     if (live || bars) {
-      const swept = await sweepCanvas(desk, id, snapshot.project.createdBy.id, sweeps.report);
+      const swept = await sweepCanvas(desk, id, snapshot.project.createdBy.id, sweeps.report, await creatorOwnership());
       return { grant, swept } satisfies GrantResponse;
     }
     return { grant } satisfies GrantResponse;
@@ -2764,6 +2836,8 @@ export function registerRoutes(
     project: { createdBy: { id: string } },
   ): Promise<boolean> => {
     if (subject === LINK) return false;
+    const { joined, kinds } = await creatorOwnership();
+    if (kinds[ownerOf(project, joined)] === "agent") return false;
     for (const { badgeId } of await desk.claimants(ownerOf(project))) {
       const holder = await desk.badge(badgeId);
       if (holder && attestationSatisfying(subject, holder.attestations ?? [])) return true;
@@ -2998,7 +3072,7 @@ export function registerRoutes(
     }
     // Revoking is a write to grants, and every write to grants is an owner's
     // (roles phase 2) — the link's off switch included.
-    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins()), "own")) {
+    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins(), await engine.actorKinds()), "own")) {
       return reply
         .status(403)
         .send({ error: notOwnerMessage(await ownerName(snapshot.project)), code: NOT_OWNER });
@@ -3031,7 +3105,7 @@ export function registerRoutes(
     if (written) await desk.putGrant(written);
     // The creator rides along for the floor: turning the link off must not
     // expel the creator's own browser (roles journey 1, step 2).
-    const swept = await sweepCanvas(desk, id, snapshot.project.createdBy.id, sweeps.report);
+    const swept = await sweepCanvas(desk, id, snapshot.project.createdBy.id, sweeps.report, await creatorOwnership());
     /**
      * **What would still admit them**, read off the live rows AFTER the
      * revoke, so the dialog and the CLI can say *they can still enter by the
@@ -3276,6 +3350,7 @@ export function registerRoutes(
     const stuck = refuseAmbiguousHome(reply, homes, "make a space");
     if (stuck) return stuck;
     const actorId = await actingActor(req, body.actorId);
+    if (await refuseAgentOwner(engine, reply, "space", actorId)) return;
     const home = homes?.homeScoped() ?? null;
     if (home) return home.createSpace(name, await actorNamed(actorId));
     if (!actorId) {
@@ -3366,7 +3441,7 @@ export function registerRoutes(
     }
     const snapshot = await engine.getSnapshot(canvasId); // 404 for a canvas that is not here
     await admit(req, canvasId); // the door, since the hook did not ask
-    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins()), "own")) {
+    if (!atLeast(await heldRung(desk, snapshot.project, req.badge!, actorId ?? null, await engine.actorJoins(), await engine.actorKinds()), "own")) {
       return reply
         .status(403)
         .send({ error: notOwnerMessage(await ownerName(snapshot.project)), code: NOT_OWNER });
@@ -3387,7 +3462,7 @@ export function registerRoutes(
     const next: Space = { ...owned.space, canvasIds: [...owned.space.canvasIds, canvasId] };
     await sourceMutation(req, canvasId);
     await desk.putSpace(next);
-    const swept = await sweepCanvas(desk, canvasId, snapshot.project.createdBy.id, sweeps.report);
+    const swept = await sweepCanvas(desk, canvasId, snapshot.project.createdBy.id, sweeps.report, await creatorOwnership());
     return { space: next, swept, reached: 1 } satisfies SpaceCanvasResponse;
   });
 
@@ -3637,6 +3712,7 @@ export function registerRoutes(
     const stuck = refuseAmbiguousHome(reply, homes, "make a group");
     if (stuck) return stuck;
     const actorId = await actingActor(req, body.actorId);
+    if (await refuseAgentOwner(engine, reply, "group", actorId)) return;
     const home = homes?.homeScoped() ?? null;
     if (home) return home.createGroup(name, await actorNamed(actorId));
     if (!actorId) {
@@ -4050,7 +4126,7 @@ export function registerRoutes(
     // whose admission is not edit learns its rung here, with the canvas,
     // instead of discovering it as a refusal per gesture. Absent means edit,
     // so a pre-capability client parsing this response sees nothing new.
-    const held = sourceCaps.get(req) ?? (req.badge ? capabilityIn(req.badge, id) : null);
+    const held = sourceCaps.get(req) ?? (req.badge ? await snapshotOwnIfLegacyAgent(desk, engine, snapshot.project, req.badge, capabilityIn(req.badge, id)) : null);
     if (held !== null && narrowed(held)) {
       return { ...snapshot, capability: held };
     }
@@ -4161,7 +4237,7 @@ export function registerRoutes(
       // Naming an address is entry; an unscoped watch is discovery. Cursors
       // are positions, not a request to widen discovery to every link.
       const allowed = only?.has(canvas.id)
-        ? admitted.has(canvas.id) || Boolean(await admittingGrant(desk, canvas.id, badge, canvas.createdBy.id))
+        ? admitted.has(canvas.id) || Boolean(await admittingGrant(desk, canvas.id, badge, canvas.createdBy.id, desk, "entry", await creatorOwnership()))
         : await mayDiscover(canvas);
       judged.set(canvas.id, allowed);
       /**
@@ -4562,6 +4638,7 @@ export function registerRoutes(
     // sessions are born on the socket.
     const session = presence.createSession(id, body.actor, body.kind === "rc" ? "rc" : "cli", {
       ...(body.label !== undefined ? { label: body.label } : {}),
+      ...(body.handle !== undefined ? { handle: body.handle } : {}),
       ...(body.harness !== undefined ? { harness: body.harness } : {}),
     });
     return { sessionId: session.sessionId, ttlMs: SESSION_TTL_MS };
@@ -4618,6 +4695,9 @@ export function registerRoutes(
     // (multi-identity phase 5), so `isocan who` shows one Dimitri.
     return engine.resolveSessions(presence.roster(id));
   });
+
+  // ---- soft 30s node leases & paint acks (Open Stitch Phase 2A — ephemeral, NOT ops) ----
+  registerLeaseRoutes(app, engine, presence, options.leases ?? new LeaseManager());
 
   app.delete("/api/presence/actors/:actorId", async (req) => {
     const { actorId } = req.params as { actorId: string };

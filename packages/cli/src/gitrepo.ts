@@ -1,4 +1,20 @@
 /**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
  * What a person means by "the repo", and what to call the directory.
  *
  * Two small rules with one property worth protecting: **git's own syntax is
@@ -15,7 +31,7 @@
 /**
  * The one convenience: `owner/name` becomes a GitHub https URL.
  *
- * Safe because it is unambiguous. git itself would read `dglazkov/isocan` as a
+ * Safe because it is unambiguous. git itself would read `google-labs-code/isocan` as a
  * relative directory, and a directory of that shape sitting in your cwd is not
  * a thing that happens — whereas saying a GitHub repo that way is how everyone
  * says it out loud.

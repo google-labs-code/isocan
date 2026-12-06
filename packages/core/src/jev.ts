@@ -1,4 +1,20 @@
 /**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
  * **The answerer seam** (design §4, *The answerer is a seam*).
  *
  * A round is a question file in Jev's own request shape — one `state`, named
@@ -24,11 +40,16 @@
  */
 import type { TextRequest, TextResponse } from "./text.ts";
 import { textProviderFor } from "./keys.ts";
+import { modelFor } from "./models.ts";
 
 /** Where Jev answers for a caller holding its own key — the CLI and the measurement scripts; the web never calls it (the home does). */
 export const JEV_URL = "https://api.typesafe.ai/v1/systemone";
-/** The vendor's moving alias, named in every request so an upgrade needs no deploy; the versioned model that answered comes back as `by`. */
-export const JEV_MODEL = "jev-latest";
+/** Google's GA Gemini Decisions API endpoint replacing TypeSafe Jev (OS1 ADR 0342). */
+export const GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions";
+/** The vendor's moving alias, named in every request so an upgrade needs no deploy; the versioned model that answered comes back as `by`. The manifest's `judge` row (`models.ts`). */
+export const JEV_MODEL = modelFor("judge").id;
+/** Default Gemini Decisions checkpoint from the manifest's `decisions` row (OS1 ADR 0342). */
+export const GEMINI_DECISIONS_MODEL = modelFor("decisions").id;
 /** $ per input token — $0.042 per million, output billed at zero (judge phase 0). */
 export const JEV_INPUT_PRICE = 0.042 / 1_000_000;
 
@@ -66,10 +87,10 @@ export interface Answered {
   by: string;
 }
 
-/** The seam every surface asks through — Jev with a key, the home, or the seeded stub — so a composer never knows which answered. */
+/** The seam every surface asks through — Jev with a key, Gemini Decisions, the home, or the seeded stub — so a composer never knows which answered. */
 export interface Answerer {
   /** The agent answers through `wire questions` / `wire answer`, not through this interface. */
-  name: "jev" | "stub" | "home" | "local";
+  name: "jev" | "gemini-decisions" | "stub" | "home" | "local";
   answer(request: JevRequest): Promise<Answered>;
 }
 
@@ -296,6 +317,105 @@ export function jevAnswerer(opts: JevOptions): Answerer {
         }
         const response = readResponse(request, body, "Jev");
         return { response, ms, by: response.model ?? JEV_MODEL };
+      }
+    },
+  };
+}
+
+// ---------- Gemini Decisions API (OS1 ADR 0342)
+
+/** Content block accepted in Gemini Decisions `input` (text or inline base64 image). */
+export type GeminiDecisionInputBlock =
+  | { type: "text"; text: string }
+  | { type: "image"; mime_type: string; data: string };
+
+/** Build the `POST /v1beta/decisions` request payload from a {@link JevRequest} (OS1 ADR 0342). */
+export function buildGeminiDecisionsBody(request: JevRequest): {
+  model: string;
+  input: string | readonly GeminiDecisionInputBlock[];
+  questions: Record<string, JevQuestion>;
+} {
+  const model = request.model && request.model.startsWith("gemini-decision-") ? request.model : GEMINI_DECISIONS_MODEL;
+  const input =
+    typeof request.state === "string"
+      ? request.state
+      : Array.isArray(request.state) && request.state.every((b) => b && typeof b === "object" && ("type" in b))
+        ? (request.state as readonly GeminiDecisionInputBlock[])
+        : JSON.stringify(request.state);
+  return { model, input, questions: request.questions };
+}
+
+/** Normalize Gemini Decisions usage fields (`total_input_tokens` / `total_output_tokens`) into {@link JevResponse}. */
+export function normalizeGeminiDecisionsResponse(body: unknown): unknown {
+  if (!body || typeof body !== "object") return body;
+  const obj = body as Record<string, unknown>;
+  const rawUsage = obj.usage as Record<string, unknown> | undefined;
+  if (!rawUsage || typeof rawUsage !== "object") return body;
+  const inputTokens =
+    typeof rawUsage.input_tokens === "number"
+      ? rawUsage.input_tokens
+      : typeof rawUsage.total_input_tokens === "number"
+        ? rawUsage.total_input_tokens
+        : 0;
+  const outputTokens =
+    typeof rawUsage.output_tokens === "number"
+      ? rawUsage.output_tokens
+      : typeof rawUsage.total_output_tokens === "number"
+        ? rawUsage.total_output_tokens
+        : 0;
+  return {
+    ...obj,
+    usage: { input_tokens: inputTokens, output_tokens: outputTokens },
+  };
+}
+
+/**
+ * **Gemini Decisions API, over HTTP** (OS1 ADR 0342).
+ *
+ * Calls `POST https://generativelanguage.googleapis.com/v1beta/decisions`
+ * with `x-goog-api-key`, answering the exact same `noul`, `choice`, and
+ * `score` question types as Jev using the existing Gemini key.
+ */
+export function geminiDecisionsAnswerer(opts: JevOptions & { url?: string }): Answerer {
+  const key = opts.key?.trim();
+  if (!key) {
+    throw new Error("the Gemini Decisions answerer needs GEMINI_API_KEY in the environment (or `isocan keys set gemini`)");
+  }
+  const url = opts.url ?? GEMINI_DECISIONS_URL;
+  const doFetch = opts.fetch ?? fetch;
+  const backoff = opts.backoff ?? [500, 1000, 2000];
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = opts.now ?? (() => Date.now());
+  return {
+    name: "gemini-decisions",
+    async answer(request) {
+      const payload = buildGeminiDecisionsBody(request);
+      for (let attempt = 0; ; attempt++) {
+        const t0 = now();
+        const res = await doFetch(url, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-goog-api-key": key },
+          body: JSON.stringify(payload),
+        });
+        const ms = now() - t0;
+        if ((res.status === 429 || res.status === 503) && attempt < backoff.length) {
+          await sleep(backoff[attempt]!);
+          continue;
+        }
+        let body: unknown;
+        try {
+          body = await res.json();
+        } catch {
+          body = null;
+        }
+        if (!res.ok) {
+          const err = (body as { error?: { message?: string; code?: string } } | null)?.error;
+          const msg = err?.message ?? err?.code;
+          throw new Error(`Gemini Decisions answered ${res.status}${msg ? `: ${msg}` : ""}`);
+        }
+        const normalized = normalizeGeminiDecisionsResponse(body);
+        const response = readResponse(request, normalized, "Gemini Decisions");
+        return { response, ms, by: response.model ?? payload.model };
       }
     },
   };
@@ -718,12 +838,19 @@ export function stubTextGenerator(seed = 1): TextGenerator {
 }
 
 /**
+ * The model the OpenAI-shaped generator asks when `ISOCAN_TEXT_MODEL` names
+ * none: the manifest's `text` row's fallback (`models.ts`) — the other
+ * provider's default, for a home whose text key is not Claude's.
+ */
+export const OPENAI_TEXT_MODEL = modelFor("text").fallbacks[0]!;
+
+/**
  * Standard HTTPS JSON-schema `TextGenerator` using `fetch` with zero SDK dependencies.
  * Reads `ISOCAN_TEXT_API_KEY` and `ISOCAN_TEXT_MODEL` when not passed in `opts`.
  */
 export function httpTextGenerator(opts: HttpTextGeneratorOptions = {}): TextGenerator {
   const apiKey = opts.apiKey ?? textEnv("ISOCAN_TEXT_API_KEY") ?? "";
-  const model = opts.model ?? textEnv("ISOCAN_TEXT_MODEL") ?? "gpt-4o-mini";
+  const model = opts.model ?? textEnv("ISOCAN_TEXT_MODEL") ?? OPENAI_TEXT_MODEL;
   const endpoint = opts.endpoint ?? textEnv("ISOCAN_TEXT_ENDPOINT") ?? "https://api.openai.com/v1/chat/completions";
   const fetchFn = opts.fetch ?? globalThis.fetch;
 
@@ -777,9 +904,9 @@ export const CLAUDE_MESSAGES_URL = "https://api.anthropic.com/v1/messages";
  * Claude Opus 5.5, the current default model (the `claude-api` skill's
  * recommendation, 2 Oct 2026). Its cost lever is `CLAUDE_TEXT_EFFORT`, not a
  * smaller model: a screen's labels are short structured copy, which low effort
- * writes well and fast.
+ * writes well and fast. The id lives in the manifest's `text` row (`models.ts`).
  */
-export const CLAUDE_TEXT_MODEL = "claude-opus-5-5";
+export const CLAUDE_TEXT_MODEL = modelFor("text").id;
 
 /**
  * How hard Claude thinks before writing a screen's words. Low: the output is a
@@ -1068,4 +1195,95 @@ export function homeTextOrStub(home: TextGenerator, stub: TextGenerator, onFallb
       }
     },
   };
+}
+
+// ---------- swap-debiased pairwise gate & demeaned tag effects (Stitch openstitch-gym)
+
+/** Craft dimensions for relative pairwise design gating (Stitch `openstitch-gym/src/jevGate.ts`). */
+export type PairwiseGateDimension = "typography" | "color" | "distinctive" | "hierarchy";
+
+export const PAIRWISE_GATE_DIMENSIONS: readonly PairwiseGateDimension[] = [
+  "typography",
+  "color",
+  "distinctive",
+  "hierarchy",
+];
+
+/** Short, non-prescriptive fixes: the judge decides whether a fix is needed, never rewrites the design. */
+export const PAIRWISE_GATE_FIXES: Readonly<Record<PairwiseGateDimension, string>> = {
+  typography:
+    "Typography: commit to a deliberate pairing that fits the product domain, set a real scale (display >= 2.5x body, tight headline leading), and use tabular numerals for data.",
+  color:
+    "Color: anchor the palette in the subject with a committed primary, 2-3 distinct surface elevation tints, and semantic hues; avoid default blue/purple or unprompted cream+sage.",
+  distinctive:
+    "Direction: commit to one recognisable visual direction and express it consistently through type, color, surface/radius treatment, and density.",
+  hierarchy:
+    "Hierarchy: establish one focal element per screen, group secondary controls, tighten spacing rhythm, and keep badges to 1-2 words so they never compete with content.",
+};
+
+/** Swap-debias a pairwise comparison (`Stitch openstitch-gym/src/gevJudge.ts`). */
+export function swapDebiasPair(
+  probWhenFirst: number,
+  probWhenSecond: number,
+): { prob: number; positionBias: number } {
+  const p1 = Math.max(0, Math.min(1, Number.isFinite(probWhenFirst) ? probWhenFirst : 0.5));
+  const p2 = Math.max(0, Math.min(1, Number.isFinite(probWhenSecond) ? probWhenSecond : 0.5));
+  return { prob: 0.5 * (p1 + p2), positionBias: p1 - p2 };
+}
+
+/** Turn swap-debiased dimension probabilities into a bounded, non-prescriptive gate decision. */
+export function decidePairwiseGate(
+  scores: Readonly<Record<PairwiseGateDimension, number>>,
+  opts: { threshold?: number; maxFixes?: number } = {},
+): { threshold: number; flagged: PairwiseGateDimension[]; fixes: string[] } {
+  const threshold = opts.threshold ?? 0.5;
+  const maxFixes = opts.maxFixes ?? 3;
+  const flagged = [...PAIRWISE_GATE_DIMENSIONS]
+    .filter((d) => scores[d] < threshold)
+    .sort((a, b) => scores[a] - scores[b]);
+  return {
+    threshold,
+    flagged,
+    fixes: flagged.slice(0, maxFixes).map((d) => PAIRWISE_GATE_FIXES[d]),
+  };
+}
+
+export interface TagEffectObservation {
+  readonly scenarioId: string;
+  readonly prob: number;
+  readonly tags: readonly string[];
+}
+
+export interface DemeanedTagEffect {
+  readonly tag: string;
+  readonly count: number;
+  readonly deltaDemeanedProb: number;
+}
+
+/** Demeaned tag-effect regression (Stitch `openstitch-gym/src/traceCritic.ts`). */
+export function computeDemeanedTagEffects(
+  observations: readonly TagEffectObservation[],
+): DemeanedTagEffect[] {
+  if (observations.length === 0) return [];
+  const byScenario = new Map<string, { sum: number; count: number }>();
+  for (const obs of observations) {
+    const cur = byScenario.get(obs.scenarioId) ?? { sum: 0, count: 0 };
+    cur.sum += obs.prob;
+    cur.count += 1;
+    byScenario.set(obs.scenarioId, cur);
+  }
+  const byTag = new Map<string, { sum: number; count: number }>();
+  for (const obs of observations) {
+    const sc = byScenario.get(obs.scenarioId)!;
+    const demeaned = obs.prob - sc.sum / sc.count;
+    for (const tag of new Set(obs.tags)) {
+      const cur = byTag.get(tag) ?? { sum: 0, count: 0 };
+      cur.sum += demeaned;
+      cur.count += 1;
+      byTag.set(tag, cur);
+    }
+  }
+  return [...byTag.entries()]
+    .map(([tag, { sum, count }]) => ({ tag, count, deltaDemeanedProb: sum / count }))
+    .sort((a, b) => a.deltaDemeanedProb - b.deltaDemeanedProb || a.tag.localeCompare(b.tag));
 }

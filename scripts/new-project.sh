@@ -1,4 +1,19 @@
 #!/usr/bin/env bash
+
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 #
 # Start a project on a canvas: empty directory → git repo → GitHub → a canvas
 # bound to the directory → a main thread → agents parked on `isocan wait`.
@@ -18,12 +33,12 @@
 #
 #   ./scripts/new-project.sh acme-widgets
 #   ./scripts/new-project.sh acme-widgets --agents claude,codex --launch
-#   ./scripts/new-project.sh --from dglazkov/isocan --agents claude,codex
+#   ./scripts/new-project.sh --from google-labs-code/isocan --agents claude,codex
 #   ./scripts/new-project.sh --here --no-github
 #
 set -euo pipefail
 
-INSTALL_SPEC="github:dglazkov/isocan#release"
+INSTALL_SPEC="github:google-labs-code/isocan#release"
 AGENT_BRIEF='Use the isocan-collab skill. Name yourself, appear on the canvas, then park on isocan wait.'
 GENERIC_BRIEF='Read .agents/skills/isocan-collab/SKILL.md, then run isocan --agent-help and follow it.'
 
@@ -91,7 +106,7 @@ if [ "$here" = 1 ]; then
   root="$PWD"
 else
   # `--from` names the directory the way `git clone` does — the last path
-  # segment, minus `.git` — so `--from dglazkov/isocan` needs no second word.
+  # segment, minus `.git` — so `--from google-labs-code/isocan` needs no second word.
   if [ -z "$name" ] && [ -n "$from" ]; then
     name="$(basename "${from%.git}")"
   fi

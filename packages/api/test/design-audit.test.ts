@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import os from "node:os";
@@ -17,9 +33,9 @@ beforeEach(async () => {
   const address = daemon.app.server.address();
   if (!address || typeof address === "string") throw new Error("No daemon address");
   const client = new DaemonClient(`http://127.0.0.1:${address.port}`, home);
-  await client.claimActor({ type: "actor.claim", sessionKey: "acme:design-audit", name: "Acme Audit" });
-  const actor = (await client.actorBindings(["acme:design-audit"]))[0]!.actor;
-  ctx = { client, actor, home, harness: "acme", birthHome: null, binding: null,
+  await client.claimActor({ type: "actor.claim", sessionKey: "home:design-audit", name: "Acme Audit" });
+  const actor = (await client.actorBindings(["home:design-audit"]))[0]!.actor;
+  ctx = { client, actor, home, harness: null, birthHome: null, binding: null,
     homeOf: async () => null, homes: async () => ({ birth: null, links: [], rows: {}, legacy: false, rowFor: () => null }) };
 });
 

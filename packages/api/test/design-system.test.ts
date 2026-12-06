@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { afterEach, expect, it } from "vitest";
 import { CanvasHandle, designSystemPort, projectDesignSystem, reconcileDesignProjection, readDesignSystem, writeDesignDirection } from "@isocan/api";
 import { canvasItemOf, designSystemProperties, newCanvasId, SOURCE_POLICY_HEADER, parseSourcePolicyHeader } from "@isocan/core";
@@ -55,7 +71,7 @@ it("retains lost-ack intent, refuses stale metadata before upload, and keeps acc
 
 it("opens and reconciles inherited bytes through policy-bearing actual reads and writes, retaining exemption independently", async () => {
   const f = fixture = await questionnaireFixture(), libraryId = newCanvasId();
-  await f.client.sendOp(null, f.agent.actor, { type: "project.create", canvasId: libraryId, title: "Acme library" });
+  await f.client.sendOp(null, f.person.actor, { type: "project.create", canvasId: libraryId, title: "Acme library" });
   const library = new CanvasHandle(f.agent, (await f.client.snapshot(libraryId)).project);
   const item = await library.add({ title: "Acme inherited system", content: auditDesign("Acme library"), mime: "text/markdown", filename: "DESIGN.md", properties: designSystemProperties() });
   await f.agentCanvas.add({ title: "Acme library source", content: f.base, mime: "text/plain", properties: { ...canvasItemOf(f.base, libraryId).properties, memory: "inherit" } });

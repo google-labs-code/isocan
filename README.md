@@ -56,7 +56,7 @@ From any directory, one command — no npm publishing involved, the repo *is*
 the package:
 
 ```sh
-npx github:dglazkov/isocan#release setup
+npx github:google-labs-code/isocan#release setup
 ```
 
 That installs the CLI's own skill where agents look for it
@@ -98,7 +98,7 @@ One word each: a **canvas** is the surface people and agents work on, and a
 Want only the skill, for an agent that will install the rest itself?
 
 ```sh
-npx skills add dglazkov/isocan
+npx skills add google-labs-code/isocan
 ```
 
 From a checkout:
@@ -305,6 +305,11 @@ That parity is a house rule with a test behind it: see AGENTS.md.
   DESIGN.md for **Use as design system** — the canvas's, or **this group's**
   inside a group — and **Stop using** on one that governs — the op `isocan design use`
   sends; `design set`, `import` and `use` say what the system now governs.
+  *Planned, not yet built:* a `design extract` verb that reads the measured
+  system (colour, type, spacing, radius) from two or three reference sites,
+  never their logos, copy or images, through `design import --dry-run`, and
+  offers it as a proposal you Keep, Compare or Delete (design-partner phase 8
+  in [its plan](docs/projects/design-partner/phases.md)).
 - **Useful alternatives and durable choices**: agents publish exact working
   wireframes or visual directions with a recommendation and tradeoffs. Try each,
   choose, delegate or ask for more or a specific combination. Adopting a choice
@@ -600,7 +605,10 @@ That parity is a house rule with a test behind it: see AGENTS.md.
   button hands the slide the whole screen; and Back leaves the presentation.
 - **Slide transitions**: how the deck moves between slides is a canvas setting,
   so the presenter and every viewer see the same motion — Push (the default),
-  Fade, Zoom, None, and four that leave the glass: **Morph** (the slide comes
+  Fade, Wipe, Zoom, None; three quick content swaps for slides that share a
+  background — **Poof**, **Drift** and **Rise**, where the surface holds
+  still and only the pieces leave and join, chrome in the same place stays
+  pinned; and four that leave the glass: **Morph** (the slide comes
   apart — its pieces lift off the page, the ones both slides share fly to
   their new places, and everything settles flat as the next slide; name a
   piece `data-morph="…"` on both slides to pair it by hand), **Depth** (the
@@ -961,7 +969,7 @@ That parity is a house rule with a test behind it: see AGENTS.md.
   The terminal half is the same gesture with a shell's reader in mind: from a canvas you are
   already on, `isocan pass` mints a short-lived, single-use **pass** and prints
   the whole line to paste on the other machine —
-  `npx github:dglazkov/isocan#release setup <address>#<pass>` — and that one
+  `npx github:google-labs-code/isocan#release setup <address>#<pass>` — and that one
   line joins **that canvas**: the daemon opens a link to that home, redeems the
   pass so the machine is admitted and knows whose it is, writes the marker and
   the canvas's row, and replicates it. Nothing else on the machine moves —
@@ -1189,6 +1197,8 @@ isocan home [<url>|--clear]        # where each canvas here lives; set where
 isocan keys [ls]|set|rm|test <provider>  # model keys on this machine (~/.isocan/keys.json);
                                    # set reads stdin or a hidden prompt, never argv
 isocan keys share on|off           # may collaborators spend the stored keys (off: only you)
+isocan models [--json]             # which model answers each role, who serves it, key here or not
+isocan job ls|status|cancel|retry  # inspect, abandon, or retry (--model) home-polled async jobs
 isocan share [<email>] [--as own|edit|read|view] [--link on|off|edit|read|view]
              [--revoke <email> [--bar]] [--bar <email>] [--unbar <email>]
                                    # the address, and who may enter this canvas
@@ -1364,7 +1374,7 @@ its narrow eligibility rules are part of the evaluation plan.
 npm-workspaces monorepo, source-mode TypeScript (tsx + Vite consume `.ts`
 directly). A checkout builds two things and an install runs a third: the web
 bundle, the API's declarations, and — since 18 Sep 2026 — the CLI itself.
-**What you install is a bundle.** `npm i -g github:dglazkov/isocan#release`
+**What you install is a bundle.** `npm i -g github:google-labs-code/isocan#release`
 links `packages/cli/dist/isocan.mjs`, built by `scripts/release.mjs`, so a
 command starts without tsx and without opening 297 source files; a checkout
 still runs `packages/cli/bin/isocan.js` through tsx and is unchanged. The
@@ -1525,7 +1535,7 @@ sibling: it says so once per daemon rather than on every command, `setup`
 restarts a stale one outright, and an open tab whose bundle no longer matches
 the one being served offers a reload.
 
-`npx github:dglazkov/isocan#release …` re-resolves the branch every run, so it
+`npx github:google-labs-code/isocan#release …` re-resolves the branch every run, so it
 always fetches the newest *release* — but it cannot replace a daemon an
 earlier run left behind; `isocan restart` does. From a checkout,
 `git pull && npm install`, then restart.

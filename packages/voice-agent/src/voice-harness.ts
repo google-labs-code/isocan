@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { spawn } from "node:child_process";
 import { promises as fs, readFileSync } from "node:fs";
 import http from "node:http";
@@ -10,7 +26,7 @@ import { agentSessionOf, machineAgentKey } from "./agent-key.ts";
 import { readRcAgents, upsertRcAgent } from "./rc-rows.ts";
 import { statSync } from "node:fs";
 import { keysFile, migrateVoiceKey, removeKey, resolveKeyAsync, writeKey } from "@isocan/core/keystore";
-import { ApiError, connect, matchRef, type CanvasHandle, type ListedItem } from "@isocan/api";
+import { ApiError, connect, matchRef, resolveOwnerActor, type CanvasHandle, type ListedItem } from "@isocan/api";
 import {
   besideBox,
   CANVAS_GROUPS_REQUIRED,
@@ -3571,7 +3587,8 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
         }
         const canvasId = newCanvasId();
         try {
-          await target.canvas.ctx.client.sendOp(null, target.canvas.ctx.actor, {
+          const owner = await resolveOwnerActor(target.canvas.ctx.client, target.canvas.ctx.home, target.canvas.ctx.actor);
+          await target.canvas.ctx.client.sendOp(null, owner, {
             type: "project.create",
             canvasId,
             title,
@@ -4446,8 +4463,10 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
               try {
                 /* Home-scoped, exactly as `isocan canvas create` sends it:
                    the envelope names no canvas, because the canvas does not
-                   exist until this op makes it. */
-                const ack = await target.canvas.ctx.client.sendOp(null, target.canvas.ctx.actor, {
+                   exist until this op makes it — owned by the person, not
+                   the agent. */
+                const owner = await resolveOwnerActor(target.canvas.ctx.client, target.canvas.ctx.home, target.canvas.ctx.actor);
+                const ack = await target.canvas.ctx.client.sendOp(null, owner, {
                   type: "project.create",
                   canvasId,
                   title,

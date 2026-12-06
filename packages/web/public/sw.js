@@ -1,4 +1,20 @@
 /**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
  * **The cached shell** — phase 10's first clause, and the journey's rule 6:
  * *"offline in the browser is the service worker's job — cached shell, durable
  * browser replica, queued ops."* This file is the shell. The replica is
@@ -9,7 +25,7 @@
  * (`vite-plugin-pwa` and friends) is a precomputed precache manifest — every
  * hashed asset listed at build time and fetched on install. The argument
  * against is the root `package.json`'s long comment: this repo duplicates the
- * CLI's runtime deps so that `npm i -g github:dglazkov/isocan#release`
+ * CLI's runtime deps so that `npm i -g github:google-labs-code/isocan#release`
  * resolves (#47), the install is a measured 81 packages and 18.6 MiB, and a
  * dependency here is never just a dependency — it is a build-time surface, a
  * generated file in `dist`, and a thing that goes stale between the day it is

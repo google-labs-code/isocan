@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { DesignRepairClientError } from "./design-repair-capability.ts";
 import { supportsDesignRepairs } from "@isocan/core";
 import { DesignDecisionClientError, designDecisionOperation } from "./design-decision-capability.ts";
@@ -12,6 +28,7 @@ import {
   atLeast,
   narrowed,
   newId,
+  ownerOf,
   staleClientRefusal,
   WS_BAD_ORIGIN,
   WS_NO_BADGE,
@@ -32,7 +49,7 @@ import { supportsQuestionnaires } from "@isocan/core";
 import { supportsDesignRequests } from "@isocan/core";
 import { DesignRequestClientError, designRequestOperation } from "./design-request-capability.ts";
 import type { Desk } from "./desk.ts";
-import { admissionIn, admittingGrant, heldCapability } from "./grants.ts";
+import { admissionIn, admittingGrant, heldCapability, heldRung } from "./grants.ts";
 import { ensureProxyAttestation, resolveProxyPrincipal, type ProxyAuthConfig } from "./attest.ts";
 import {
   isSecureRequest,
@@ -662,33 +679,43 @@ export function attachWebSockets(
       return { code: WS_NOT_ADMITTED, reason: REFUSED };
     }
     let capability: Capability = "edit";
-    if (canvasId && !admissionIn(badge, canvasId)) {
+    if (canvasId) {
       // The snapshot first, for the creator's floor: a canvas that is not
       // here at all falls through to `handleConnection`, which closes 4404.
       // A replica dialling a canvas its home has deleted takes this path,
       // and 4404 is what makes it stop dialling.
       const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
-      const answer = snapshot
-        ? await admittingGrant(desk, canvasId, badge, snapshot.project.createdBy.id)
-        : null;
-      if (answer) {
-        // Provenance is revocation's grip: the grant that actually admitted
-        // this socket (or the creator's floor), so phase 9's sweep can find
-        // it. The capability rides with it (#88), because the door test
-        // short-circuits on the admission ever after.
-        capability = answer.capability;
-        await desk.admit(badge.badgeId, canvasId, answer.provenance, capability);
-      } else if (snapshot) {
-        return { code: WS_NOT_ADMITTED, reason: "not admitted" };
+      const [joined, kinds] = snapshot
+        ? await Promise.all([engine.actorJoins(), engine.actorKinds()])
+        : [undefined, undefined];
+      const ownership = snapshot ? { joined, kinds } : undefined;
+      if (!admissionIn(badge, canvasId)) {
+        const answer = snapshot
+          ? await admittingGrant(desk, canvasId, badge, snapshot.project.createdBy.id, desk, "entry", ownership)
+          : null;
+        if (answer) {
+          // Provenance is revocation's grip: the grant that actually admitted
+          // this socket (or the creator's floor), so phase 9's sweep can find
+          // it. The capability rides with it (#88), because the door test
+          // short-circuits on the admission ever after.
+          capability = answer.capability;
+          await desk.admit(badge.badgeId, canvasId, answer.provenance, capability);
+        } else if (snapshot) {
+          return { code: WS_NOT_ADMITTED, reason: "not admitted" };
+        }
+      } else {
+        // Already admitted — the same re-ask an admission below edit gets at
+        // the HTTP door, so a socket opened after proving an email connects as
+        // the editor the invitation makes them (see `heldCapability`).
+        capability =
+          (await heldCapability(desk, canvasId, badge, snapshot?.project.createdBy.id ?? null, ownership)) ??
+          "edit";
       }
-    } else if (canvasId) {
-      // Already admitted — the same re-ask an admission below edit gets at
-      // the HTTP door, so a socket opened after proving an email connects as
-      // the editor the invitation makes them (see `heldCapability`).
-      const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
-      capability =
-        (await heldCapability(desk, canvasId, badge, snapshot?.project.createdBy.id ?? null)) ??
-        "edit";
+      if (snapshot && !atLeast(capability, "own") && kinds?.[ownerOf(snapshot.project, joined)] === "agent") {
+        if (await heldRung(desk, snapshot.project, badge, null, joined, kinds) === "own") {
+          capability = "own";
+        }
+      }
     }
     return { badgeId: badge.badgeId, bearer: presented?.carrier === "bearer", capability };
   }
@@ -825,6 +852,8 @@ export function attachWebSockets(
     // presence message and torn down with the socket.
     let sessionId: string | null = null;
     let presenceRevision = 0;
+    let relayRevision = 0;
+    let rcRelayRevision = 0;
 
     let room = rooms.get(canvasId);
     if (!room) {
@@ -915,6 +944,7 @@ export function attachWebSockets(
        */
       if (message.type === "presence-relay") {
         if (!bearer || !Array.isArray(message.sessions)) return;
+        const revision = ++relayRevision;
         void (async () => {
           const allowed: PresenceSession[] = [];
           for (const session of message.sessions) {
@@ -929,6 +959,7 @@ export function attachWebSockets(
             }
             allowed.push(session);
           }
+          if (revision !== relayRevision || ws.readyState !== WebSocket.OPEN) return;
           presence.mirror(canvasId!, relayOrigin, allowed);
         })();
         return;
@@ -943,6 +974,7 @@ export function attachWebSockets(
        */
       if (message.type === "rc-relay") {
         if (!bearer || !rc) return;
+        const revision = ++rcRelayRevision;
         const parked = message.parked === true;
         const ids = Array.isArray(message.actorIds)
           ? message.actorIds.filter((id): id is string => typeof id === "string")
@@ -983,6 +1015,7 @@ export function attachWebSockets(
             const made = rcPoliciesOf({ [actorId]: policy }, allowed, owner);
             if (made?.[actorId]) policies[actorId] = made[actorId];
           }
+          if (revision !== rcRelayRevision || ws.readyState !== WebSocket.OPEN) return;
           rc.mirror(relayOrigin, canvasId!, {
             parked,
             actorIds: allowed,
@@ -1009,6 +1042,12 @@ export function attachWebSockets(
         })();
         return;
       }
+      if (message.type === "paint.ack") {
+        if (typeof message.seq === "number" && Number.isInteger(message.seq) && message.seq >= 0) {
+          presence.recordPaintAck(canvasId!, message.seq);
+        }
+        return;
+      }
       if (message.type !== "presence" || !message.sessionId || !message.actor?.id) return;
       const actor = message.actor;
       const revision = ++presenceRevision;
@@ -1032,6 +1071,7 @@ export function attachWebSockets(
           ...(message.signal !== undefined ? { signal: message.signal } : {}),
           // Every beat is the whole state, so a beat without a drag ends one.
           drag: message.drag ?? null,
+          ...(message.viewport !== undefined ? { viewport: message.viewport } : {}),
         });
       };
       if (vouched.has(actor.id)) { void beat().catch(() => {}); return; }

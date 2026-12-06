@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { promises as fs } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -210,7 +226,7 @@ describe("fetching a build", () => {
     const calls: { command: string; args: string[] }[] = [];
     const result = await installBuild({
       home,
-      spec: "github:dglazkov/isocan#release",
+      spec: "github:google-labs-code/isocan#release",
       want: "aaaaaaa",
       run: async (command, args) => {
         calls.push({ command, args });
@@ -225,14 +241,14 @@ describe("fetching a build", () => {
     expect(calls[0]!.command).toMatch(/^git/);
     expect(calls[0]!.args).toContain("--branch");
     expect(calls[0]!.args).toContain("release");
-    expect(calls[0]!.args).toContain("https://github.com/dglazkov/isocan.git");
+    expect(calls[0]!.args).toContain("https://github.com/google-labs-code/isocan.git");
     await expect(fs.stat(path.join(result.build!.root, ".git"))).rejects.toThrow();
   });
 
   it("promotes a fetched tree to builds/<sha> once it can be named", async () => {
     const result = await installBuild({
       home,
-      spec: "github:dglazkov/isocan#release",
+      spec: "github:google-labs-code/isocan#release",
       want: "aaaaaaa",
       run: installing("aaaaaaa"),
     });
@@ -251,7 +267,7 @@ describe("fetching a build", () => {
   it("refuses a release tip that is not the build the home runs, and installs nothing", async () => {
     const result = await installBuild({
       home,
-      spec: "github:dglazkov/isocan#release",
+      spec: "github:google-labs-code/isocan#release",
       want: "bbbbbbb",
       run: installing("aaaaaaa"),
     });
@@ -264,7 +280,7 @@ describe("fetching a build", () => {
   it("takes the tip when nobody named a sha — a machine with no home", async () => {
     const result = await installBuild({
       home,
-      spec: "github:dglazkov/isocan#release",
+      spec: "github:google-labs-code/isocan#release",
       want: null,
       run: installing("eeeeeee"),
     });
@@ -275,7 +291,7 @@ describe("fetching a build", () => {
   it("reports a failed fetch and leaves no staging directory", async () => {
     const result = await installBuild({
       home,
-      spec: "github:dglazkov/isocan#release",
+      spec: "github:google-labs-code/isocan#release",
       want: null,
       run: () => ({ status: 1, stdout: "", stderr: "npm ERR! 404" }),
     });

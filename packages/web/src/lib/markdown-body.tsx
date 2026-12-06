@@ -1,4 +1,21 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { markdownResource, markdownTargetOffCanvas, itemPath } from "@isocan/core";
+import { isAgentAuthoredItem, sanitizeMarkdownUrl } from "@isocan/core/careful";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { blobUrl } from "./api.ts";
 import { Link, useLocation } from "react-router-dom";
@@ -6,21 +23,19 @@ import { createContext, useContext, useEffect, useId, useMemo, useRef, useState,
 import type { Root, RootContent } from "hast";
 import { TextAttentionView } from "./TextAttentionView.tsx";
 import type { AttentionDocument } from "./TextAttentionView.tsx";
-import ReactMarkdown, { defaultUrlTransform, type Components, type ExtraProps } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import type { PluggableList } from "unified";
 import { cachedParse } from "./markdown-parse.ts";
 
 /**
- * URL transform that permits image data URIs (data:image/...) in src attributes,
- * falling back to ReactMarkdown's default secure sanitizer for all other URLs.
+ * URL transform that permits base64 raster image data URIs on `src` (never
+ * `image/svg+xml`), strips ASCII controls, and rejects protocol-relative /
+ * backslash tricks and unsafe schemes.
  */
 function safeUrlTransform(url: string, key: string): string {
-  if (key === "src" && /^data:image\/(png|jpe?g|gif|webp|svg\+xml|avif|bmp|ico);base64,/i.test(url)) {
-    return url;
-  }
-  return defaultUrlTransform(url);
+  return sanitizeMarkdownUrl(url, key);
 }
 
 // After remark-parse, which every processor react-markdown builds starts with.
@@ -58,14 +73,30 @@ interface Resolver {
   resolve: (url: string) => ReturnType<typeof markdownResource> | null;
   canvasId: string | null;
   prefix: string;
+  careful: boolean;
 }
-const ResolveIn = createContext<Resolver>({ resolve: () => null, canvasId: null, prefix: "" });
+const ResolveIn = createContext<Resolver>({ resolve: () => null, canvasId: null, prefix: "", careful: false });
 
 function MarkdownImage({ node: _node, ...props }: ComponentProps<"img"> & ExtraProps) {
-  const { resolve, canvasId } = useContext(ResolveIn);
+  const { resolve, canvasId, careful } = useContext(ResolveIn);
   if (!props.src || props.src.startsWith("data:")) return <img {...props} />;
   const resource = resolve(props.src);
-  if (!resource || resource.kind === "external") return <img {...props} />;
+  if (!resource || resource.kind === "external") {
+    if (careful && /^https?:\/\//i.test(props.src)) {
+      return (
+        <a
+          href={props.src}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="markdown-external-image-link"
+          title="External image suppressed in careful mode — click to open"
+        >
+          {props.alt ? `[Image: ${props.alt}]` : `[External image: ${props.src}]`}
+        </a>
+      );
+    }
+    return <img {...props} />;
+  }
   if (resource.kind === "item" && resource.mimeType.startsWith("image/") && canvasId) return <img {...props} src={blobUrl(canvasId, resource.blobHash)} />;
   return <img alt={props.alt} title={`Image unavailable on this canvas: ${props.src}`} className="markdown-resource-missing" />;
 }
@@ -112,6 +143,7 @@ export default function MarkdownBody({
   rehypePlugins,
   attention,
   plain = false,
+  careful,
 }: {
   children: string;
   attention?: AttentionDocument | undefined;
@@ -120,6 +152,7 @@ export default function MarkdownBody({
    * prose rather than authored as markdown. `ItemView` explains the rule. */
   breaks?: boolean | undefined;
   rehypePlugins?: PluggableList | undefined;
+  careful?: boolean | undefined;
 }) {
   /**
    * **Subscribed to the canvas only once a link here needs it** (26 Sep 2026).
@@ -169,8 +202,15 @@ export default function MarkdownBody({
     };
     walk(tree);
   }, [prefix]);
+  const carefulMode =
+    careful ??
+    (attention
+      ? isAgentAuthoredItem(
+          (subscribed ?? useCanvasStore.getState().canvas)?.items[attention.itemId],
+        )
+      : false);
   const content = plain ? <span style={{ whiteSpace: "pre-wrap" }}>{children}</span> : (
-    <ResolveIn.Provider value={{ resolve, canvasId, prefix }}>
+    <ResolveIn.Provider value={{ resolve, canvasId, prefix, careful: carefulMode }}>
       <ReactMarkdown
         remarkPlugins={breaks ? BREAKS_PLUGINS : PLUGINS}
         urlTransform={safeUrlTransform}

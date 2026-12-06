@@ -1,5 +1,25 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { describe, expect, it } from "vitest";
-import { isTyping } from "../src/lib/keys.ts";
+import {
+  hasOpenBlockingOverlay,
+  isSpaceKeyBlocked,
+  isTyping,
+} from "../src/lib/keys.ts";
 
 /**
  * The canvas has single-letter shortcuts, so this one predicate is what stands
@@ -75,5 +95,40 @@ describe("Enter in a composer", () => {
     for (const key of ["a", "Escape", "Tab", "ArrowDown"]) {
       expect(wouldSubmit({ key })).toBe(false);
     }
+  });
+});
+
+describe("blocking overlay and Spacebar guards (Stitch inputGuards)", () => {
+  it("ignores keepMounted closed/hidden overlays and detects open ones", () => {
+    const closedDoc = {
+      querySelectorAll: () => [
+        { hasAttribute: (n: string) => n === "data-closed", closest: () => null },
+        { hasAttribute: () => false, closest: () => ({}) },
+      ],
+    };
+    expect(hasOpenBlockingOverlay(closedDoc)).toBe(false);
+    const openDoc = {
+      querySelectorAll: () => [{ hasAttribute: () => false, closest: () => null }],
+    };
+    expect(hasOpenBlockingOverlay(openDoc)).toBe(true);
+  });
+
+  it("blocks Space on ARIA interactive controls and open overlays, allows on bare canvas", () => {
+    const emptyDoc = { querySelectorAll: () => [] };
+    expect(
+      isSpaceKeyBlocked(
+        { tagName: "SPAN", closest: (s) => (s.includes('[role="switch"]') ? {} : null) },
+        null,
+        emptyDoc,
+      ),
+    ).toBe(true);
+    expect(isSpaceKeyBlocked({ tagName: "DIV", closest: () => null }, null, emptyDoc)).toBe(false);
+    expect(
+      isSpaceKeyBlocked(
+        { tagName: "DIV", closest: () => null },
+        null,
+        { querySelectorAll: () => [{ hasAttribute: () => false, closest: () => null }] },
+      ),
+    ).toBe(true);
   });
 });

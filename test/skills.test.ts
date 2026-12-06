@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -43,7 +59,7 @@ describe("agent skills are shared, not copied", () => {
     /* A rival is a SECOND ORIGINAL of a skill that already has one: the fork
        with a delay fuse this file exists to stop. A skill that belongs to one
        harness and is deliberately not shared is a different thing — `spin`
-       is this repo's own workflow, and `npx skills add dglazkov/isocan` must
+       is this repo's own workflow, and `npx skills add google-labs-code/isocan` must
        hand a stranger the collaboration skill and nothing else (AGENTS.md,
        "The conductor"). So a harness-only skill is admitted exactly when the
        house rules name it, which keeps the exception from being silent.
@@ -133,8 +149,6 @@ describe("agent skills are shared, not copied", () => {
     expect(alias).not.toContain("## 0. Orient");
     expect(await fs.readlink(path.join(conduct, "status.sh"))).toBe("../spin/status.sh");
     expect(await fs.realpath(path.join(conduct, "status.sh"))).toBe(await fs.realpath(path.join(spin, "status.sh")));
-    const config = JSON.parse(await fs.readFile(path.join(repo, ".plates/plates.json"), "utf8"));
-    expect(config.local.conduct).toContain("locally owned");
   });
 
   it("a harness-only skill is named in the house rules, so the exception is never silent", async () => {

@@ -1,3 +1,19 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { PERSON_HARNESSES, isAgentHarness } from "./harness.ts";
 export { PERSON_HARNESSES, isAgentHarness } from "./harness.ts";
 import type { Actor } from "./model.ts";
@@ -861,6 +877,17 @@ export function personRequired(name: string): string {
     `${name} is recorded at this home as an agent, and a personal canvas belongs to a person. ` +
     "Switch to your own person — your face's menu in the web app, or `isocan identity --home` in " +
     "your own terminal — and open your bench as them."
+  );
+}
+
+/** Refusal code when an agent actor attempts to create/own a canvas, space, or group. */
+export const AGENT_OWNER = "agent-owner";
+
+/** Refusal message when an agent actor attempts to create/own a canvas, space, or group. */
+export function agentOwnerMessage(noun: "canvas" | "space" | "group", name: string): string {
+  return (
+    `${name} is recorded at this home as an agent, and an agent cannot own a ${noun}. ` +
+    "Create it as your person (`isocan identity --home --name \"Your Name\"` in your terminal, or in the web app)."
   );
 }
 

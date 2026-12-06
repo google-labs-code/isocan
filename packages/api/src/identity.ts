@@ -1,9 +1,25 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline/promises";
 import type { Actor, ActorBindingRecord, ActorClaimOp } from "@isocan/core";
-import { BADGE_ENDED, elapsedLabel } from "@isocan/core";
+import { agentOwnerMessage, BADGE_ENDED, elapsedLabel, harnessOf, isAgentHarness } from "@isocan/core";
 import { adoptIdentity as adoptStoredIdentity, paths, writeIdentityActor, writeIdentityName } from "@isocan/server";
 import { ApiError } from "./routes.ts";
 import type { DaemonClient } from "./client.ts";
@@ -220,12 +236,20 @@ export async function claimSessionIdentity(
   const bound = new Set(bindings.map((b) => b.key));
   const session =
     present.find((s) => s.deliberate) ?? present.find((s) => !bound.has(s.key)) ?? present[0]!;
+  const isHouseRoleClaim =
+    typeof options.as === "string" &&
+    !options.as.startsWith("usr_") &&
+    options.as.trim().replace(/^@+/, "").toLowerCase() === "house";
   const op: ActorClaimOp = {
     type: "actor.claim",
     sessionKey: session.key,
-    ...(options.name !== undefined ? { name: options.name } : {}),
+    ...(isHouseRoleClaim
+      ? { name: options.name ?? "house" }
+      : {
+          ...(options.name !== undefined ? { name: options.name } : {}),
+          ...(options.as !== undefined ? { as: options.as } : {}),
+        }),
     ...(options.fresh ? { fresh: true } : {}),
-    ...(options.as !== undefined ? { as: options.as } : {}),
     ...(options.canvasId !== undefined ? { canvasId: options.canvasId } : {}),
   };
   const { envelope } = await client.claimActor(op);
@@ -583,4 +607,43 @@ export async function requireIdentity(client: DaemonClient, home: string): Promi
   const actor = await writeIdentity(home, name);
   console.error(`Hi ${actor.name} — identity saved to ${paths.identityFile(home)}`);
   return actor;
+}
+
+/**
+ * Resolve the human actor who owns rooms/spaces/groups created from this
+ * machine or proxy badge. If `current` is already a person (or unknown to be an
+ * agent), return `current`; if `current` is an agent, resolve `home:person` or
+ * another person claim on the badge, or claim `identity.json` under `home:person`.
+ */
+export async function resolveOwnerActor(
+  client: DaemonClient,
+  home: string,
+  current: Actor,
+  noun: "canvas" | "space" | "group" = "canvas",
+): Promise<Actor> {
+  if (isBadgeUpstream()) return current;
+  await client.ensureDaemon();
+  const [kinds, bindings] = await Promise.all([
+    client.actorKinds().catch(() => null),
+    legacyTolerant(client.actorBindings()).catch(() => null),
+  ]);
+  const isAgent = kinds
+    ? kinds[current.id] === "agent"
+    : bindings?.some((b) => b.actor.id === current.id && isAgentHarness(harnessOf(b.key))) ?? false;
+  if (!isAgent) return current;
+
+  const homePerson = bindings?.find((b) => b.key === HOME_CLAIM_KEY && kinds?.[b.actor.id] !== "agent");
+  if (homePerson) return homePerson.actor;
+  const anyPerson = bindings?.find((b) => {
+    const harness = harnessOf(b.key);
+    return !isAgentHarness(harness) && harness?.toLowerCase() !== "replica" && kinds?.[b.actor.id] !== "agent";
+  });
+  if (anyPerson) return anyPerson.actor;
+
+  const localPerson = await readIdentity(home);
+  if (localPerson) {
+    await reclaimIdentity(client, { actor: localPerson, key: HOME_CLAIM_KEY });
+    return localPerson;
+  }
+  throw new Error(agentOwnerMessage(noun, current.name));
 }
