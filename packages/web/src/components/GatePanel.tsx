@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./gate.css";
 import { useState } from "react";
 import {
   LISTEN_ANYONE,

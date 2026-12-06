@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./sprint-chip.css";
 import { useEffect, useRef, useState } from "react";
 import type { Actor } from "@isocan/core";
 import { clockLabel, remainingSeconds } from "@isocan/core";
