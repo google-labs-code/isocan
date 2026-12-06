@@ -31,19 +31,19 @@ type UiState = ReturnType<typeof useUiStore.getState>;
  * never opens. `lazySticky` latches once opened so panels keep their draft or
  * filter state while closed.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const useAlways = () => true;
+
 function lazyWhen<C extends ComponentType<any>>(
   load: () => Promise<{ default: C }>,
-  useActive?: (props: ComponentProps<C>) => boolean,
+  useActive: (props: ComponentProps<C>) => boolean = useAlways,
 ) {
   const Inner = lazy(load);
   return function LazyBoundary(props: ComponentProps<C>) {
-    const active = useActive ? useActive(props) : true;
+    const active = useActive(props);
     return active ? <Suspense fallback={null}><Inner {...props} /></Suspense> : null;
   };
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function lazySticky<C extends ComponentType<any>>(
   load: () => Promise<{ default: C }>,
   selectOpen: (state: UiState) => boolean,

@@ -32,6 +32,7 @@ import { invalidateOwnActors, useOwnActors } from "../lib/ownactors.ts";
 import { refreshActorMarks, useActorMarks } from "../lib/marks.ts";
 import { openUiDevtools } from "../lib/uitweaks.ts";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
+import { useUiStore } from "../stores/uiStore.ts";
 import { ChromeControls, ExperimentsList, ThemePicker } from "./SettingsControls.tsx";
 import { EmojiPicker } from "./EmojiPicker.tsx";
 import { TerminalDialog } from "./TerminalDialog.tsx";
