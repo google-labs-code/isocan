@@ -140,7 +140,7 @@ const CanvasThemeLayer = lazy(() =>
   import("./CanvasThemeLayer.tsx").then((m) => ({ default: m.CanvasThemeLayer })),
 );
 import { InkLayer, SketchBar } from "./LazyInkLayer.tsx";
-import { EdgeRadar } from "./LazyEdgeRadar.tsx";
+import { EdgeRadar } from "./LazyPanels.tsx";
 
 // WebKit-only trackpad pinch event; not in the standard TS DOM lib.
 interface GestureEvent extends UIEvent {
