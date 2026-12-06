@@ -715,3 +715,201 @@ export class LiveSendScheduler {
     this.processing = false;
   }
 }
+
+/* -------------------------------------------------------------------------- */
+/* 8. Unified LiveNoteMode, rhetorical guards & listenFidelity (OS1 ADR 0354) */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Ephemeral live note-taking mode (OS1 ADR 0354 D5).
+ *
+ * Kept strictly in client/presence state — NEVER persisted as a `scribe`
+ * property on canvas items so finalized notes remain shareable documents
+ * without false `[thinking note]` graph tags.
+ */
+export type LiveNoteMode = "off" | "node_dictation" | "listen" | "write_together";
+
+/** Turn-scoped grants that temporarily lift silence during `listen` or `node_dictation`. */
+export type LiveNoteGrantKind = "address" | "trigger_ack" | "quiet_check_in";
+
+/** Pure state for a unified LiveNoteMode session. */
+export interface LiveNoteSessionState {
+  readonly mode: LiveNoteMode;
+  readonly targetItemId: string | null;
+  readonly addressGrant: boolean;
+  readonly triggerAckGrant: boolean;
+  readonly quietCheckInGrant: boolean;
+  /** True once the one-shot 30s silence check-in has fired for the current listen run. */
+  readonly quietCheckInUsed: boolean;
+}
+
+/** Create an initial idle `LiveNoteSessionState`. */
+export function createLiveNoteState(): LiveNoteSessionState {
+  return {
+    mode: "off",
+    targetItemId: null,
+    addressGrant: false,
+    triggerAckGrant: false,
+    quietCheckInGrant: false,
+    quietCheckInUsed: false,
+  };
+}
+
+/** Transition `LiveNoteMode`, resetting per-run grants when leaving or switching modes. */
+export function setLiveNoteMode(
+  state: LiveNoteSessionState,
+  mode: LiveNoteMode,
+  targetItemId?: string | null,
+): LiveNoteSessionState {
+  if (mode === "off") {
+    return createLiveNoteState();
+  }
+  const nextTarget = targetItemId !== undefined ? targetItemId : state.targetItemId;
+  const switched = state.mode !== mode || state.targetItemId !== nextTarget;
+  return {
+    mode,
+    targetItemId: nextTarget,
+    addressGrant: switched ? false : state.addressGrant,
+    triggerAckGrant: switched ? false : state.triggerAckGrant,
+    quietCheckInGrant: switched ? false : state.quietCheckInGrant,
+    quietCheckInUsed: switched ? false : state.quietCheckInUsed,
+  };
+}
+
+/** Open a turn-scoped grant (for example, direct agent address or one-shot quiet check-in). */
+export function openLiveNoteGrant(
+  state: LiveNoteSessionState,
+  kind: LiveNoteGrantKind,
+): LiveNoteSessionState {
+  if (kind === "address") return { ...state, addressGrant: true };
+  if (kind === "trigger_ack") return { ...state, triggerAckGrant: true };
+  if (state.quietCheckInUsed) return state;
+  return { ...state, quietCheckInGrant: true, quietCheckInUsed: true };
+}
+
+/** Close a specific grant or all active turn-scoped grants on turn completion. */
+export function closeLiveNoteGrant(
+  state: LiveNoteSessionState,
+  kind?: LiveNoteGrantKind,
+): LiveNoteSessionState {
+  if (!kind) {
+    return {
+      ...state,
+      addressGrant: false,
+      triggerAckGrant: false,
+      quietCheckInGrant: false,
+    };
+  }
+  if (kind === "address") return { ...state, addressGrant: false };
+  if (kind === "trigger_ack") return { ...state, triggerAckGrant: false };
+  return { ...state, quietCheckInGrant: false };
+}
+
+/** True when any turn-scoped speaking grant is currently open (OS1 ADR 0354 D8). */
+export function hasOpenLiveNoteGrant(state: LiveNoteSessionState): boolean {
+  return state.addressGrant || state.triggerAckGrant || state.quietCheckInGrant;
+}
+
+/**
+ * Single unified silence predicate across all voice gates (audio output,
+ * watchdog, tool dispatch, and transcript emission — OS1 ADR 0354 D8).
+ */
+export function isLiveNoteSilenced(state: LiveNoteSessionState): boolean {
+  return (state.mode === "listen" || state.mode === "node_dictation") && !hasOpenLiveNoteGrant(state);
+}
+
+const RHETORICAL_PATTERNS: readonly RegExp[] = [
+  /\b(?:you know|right|isn't it|aren't they|doesn't it|wouldn't it|don't you think|make sense)\s*\?\s*$/i,
+  /^(?:why|how)\s+(?:on earth|the heck|the hell|would anyone|could anyone)\b/i,
+  /\b(?:what was i saying|where was i|what am i thinking|who knows)\s*\??\s*$/i,
+  /^(?:i wonder|i'm wondering)\b/i,
+];
+
+/**
+ * Pure rhetorical-question guard (OS1 ADR 0354 D8): returns true when a
+ * question spoken while thinking out loud is self-directed rather than asking
+ * the agent to break silence.
+ */
+export function isRhetoricalQuestion(utterance: string): boolean {
+  const trimmed = utterance.trim();
+  if (!trimmed) return false;
+  return RHETORICAL_PATTERNS.some((re) => re.test(trimmed));
+}
+
+const LISTEN_STOP_RE =
+  /^(?:(?:ok(?:ay)?|alright|great|thanks|thank you)[,\s]+)?(?:stop\s+(?:listening|taking\s+notes|scribing|dictating)|that'?s\s+(?:it|all)(?:\s+for\s+now)?|we'?re\s+done|i'?m\s+done|done\s+(?:listening|taking\s+notes|dictating))(?:\s*[.!?])?$/i;
+
+/** True when an utterance explicitly ends a `listen` or `node_dictation` run. */
+export function isListenStopCue(utterance: string): boolean {
+  return LISTEN_STOP_RE.test(utterance.trim());
+}
+
+const WRITE_TOGETHER_NEGATION_RE =
+  /\b(?:don'?t|do\s+not|not\s+yet|hold\s+off|wait|never\s+mind|skip\s+that|don'?t\s+write|don'?t\s+add|don'?t\s+put)\b/i;
+
+const WRITE_TOGETHER_COMMIT_RE =
+  /\b(?:write\s+(?:that|it|this)\s+down|put\s+(?:that|it|this)\s+(?:down|in(?:\s+the\s+notes?)?)|add\s+(?:that|it|this)(?:\s+to\s+the\s+(?:doc|note|notes|list))?|capture\s+(?:that|this)|save\s+(?:that|this)\s+(?:in|to)\s+the\s+(?:doc|note|notes)|let'?s\s+(?:write|add|put|capture)\s+(?:that|it|this)|want\s+to\s+(?:put|write|add)\s+(?:that|it|this)\s+(?:down|in)?)\b/i;
+
+/**
+ * Whole-turn commit gate for `write_together` mode (OS1 ADR 0354 D11, `1f7e1e92`):
+ * accepts explicit and polite commit questions ("Want to put that down?") while
+ * rejecting negated phrasing ("don't write that down yet").
+ */
+export function isWriteTogetherCommitCue(utterance: string): boolean {
+  const trimmed = utterance.trim();
+  if (!trimmed) return false;
+  if (WRITE_TOGETHER_NEGATION_RE.test(trimmed)) return false;
+  return WRITE_TOGETHER_COMMIT_RE.test(trimmed);
+}
+
+const NUMBER_TOKEN_RE = /(?:\$|€|£)?\b\d+(?:[.,:/-]\d+)*(?:%|k|m|b|ms|s|px|kb|mb|gb)?\b/gi;
+const NEGATION_TOKEN_RE = /\b(?:not|no|never|none|don't|won't|can't|without)\b/gi;
+
+/** Result of checking distilled bullets against the raw spoken transcript. */
+export interface ListenFidelityResult {
+  readonly ok: boolean;
+  readonly missingNumbers: readonly string[];
+  readonly negationPolarityChanged: boolean;
+}
+
+function normalizeToken(raw: string): string {
+  return raw.toLowerCase().replace(/,/g, "");
+}
+
+/**
+ * Faithfulness validator for distilled Listen-mode notes (OS1 ADR 0354 D7):
+ * verifies that numeric tokens (digits, amounts, dates) and negation polarity
+ * (`not`, `no`, `never`, `none`, `don't`, `won't`, `can't`, `without`) are not
+ * silently dropped or flipped during distillation.
+ */
+export function validateListenFidelity(source: string, distilled: string): ListenFidelityResult {
+  const srcNums = new Set((source.match(NUMBER_TOKEN_RE) ?? []).map(normalizeToken));
+  const dstNums = new Set((distilled.match(NUMBER_TOKEN_RE) ?? []).map(normalizeToken));
+  const missingNumbers = [...srcNums].filter((n) => !dstNums.has(n));
+
+  const srcNegs = (source.match(NEGATION_TOKEN_RE) ?? []).length;
+  const dstNegs = (distilled.match(NEGATION_TOKEN_RE) ?? []).length;
+  // Flag polarity inversion when the source negated something and the distilled
+  // text dropped all negation, or vice versa when the source had zero negation.
+  const negationPolarityChanged = (srcNegs > 0 && dstNegs === 0) || (srcNegs === 0 && dstNegs > 0);
+
+  return {
+    ok: missingNumbers.length === 0 && !negationPolarityChanged,
+    missingNumbers,
+    negationPolarityChanged,
+  };
+}
+
+/**
+ * Zero-word-loss raw bullet fallback when distillation times out, fails, or
+ * fails `validateListenFidelity` (OS1 ADR 0354 D7).
+ */
+export function fallbackRawBullets(transcript: string): string {
+  const cleaned = transcript.replace(/\s+/g, " ").trim();
+  if (!cleaned) return "";
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return sentences.map((s) => `- ${s}`).join("\n");
+}

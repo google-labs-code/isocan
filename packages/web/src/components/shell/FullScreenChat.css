@@ -71,3 +71,41 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
+
+/* Hanging lists & chat typography contrast (OS1 ADR 0353 D3):
+   1.75em left padding on ordered lists prevents 10.-99. tabular-nums clipping
+   inside overflow-x: hidden containers. */
+.shell-fs-chat-col .md ul,
+.shell-fs-chat-col .md ol {
+  list-style-position: outside;
+}
+
+.shell-fs-chat-col .md ul {
+  padding-left: 1.25em;
+}
+
+.shell-fs-chat-col .md ol {
+  padding-left: 1.75em;
+}
+
+.shell-fs-chat-col .md li ul,
+.shell-fs-chat-col .md li ol {
+  padding-left: 1.1em;
+}
+
+.shell-fs-chat-col .md li::marker {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shell-fs-chat-col .md li > p {
+  margin: 0 0 0.25em;
+}
+
+.shell-fs-chat-col .md li > p:last-child {
+  margin-bottom: 0;
+}
+
+.shell-fs-chat-col .md li + li {
+  margin-top: 0.35em;
+}
