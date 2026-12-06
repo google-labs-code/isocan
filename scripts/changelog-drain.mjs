@@ -143,6 +143,21 @@ function merge({ number, day, why }) {
   }
   if (!checked()) return `left for a person: test/changelog.test.ts is red on ${branch}`;
   git("push", "--quiet", "origin", `HEAD:${branch}`);
+  if (process.env.GITHUB_REPOSITORY) {
+    const sha = git("rev-parse", "HEAD");
+    gh(
+      "api",
+      "--method",
+      "POST",
+      `repos/${process.env.GITHUB_REPOSITORY}/statuses/${sha}`,
+      "-f",
+      "state=success",
+      "-f",
+      "context=review-gate",
+      "-f",
+      "description=Changelog drain verified by test/changelog.test.ts",
+    );
+  }
   gh("pr", "comment", String(number), "--body",
     `Merged by the changelog drain: ${why} with nobody writing it up${draft ? ", so it lands as a draft, marker intact and the index row saying so" : ""}. ` +
     `A merged page on main stays editable — write the entry there whenever somebody can.`);

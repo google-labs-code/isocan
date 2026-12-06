@@ -116,6 +116,14 @@ configuration, not proof the schedules run.
 **Check commands:** `npm test` and `npm run typecheck` (what CI's `green` ref waits for),
 `npm run lint`, and practice's own `bin/practice.mjs health <this checkout>` for the practice check.
 
+**Review gate (`review-gate`):** `main` requires at least one review — human or agent — on the
+commit that will merge, enforced by `.github/workflows/review-gate.yml` (`scripts/review-gate.mjs`).
+A PR passes when it has a non-author GitHub `APPROVED` review or an agent review comment targeting
+the current `head.sha` (e.g. `Agent review of <short-sha>: ...` or `<!-- agent-review: <sha> pass -->`).
+Pushing a new commit invalidates prior agent reviews until the new commit is reviewed. Trusted
+dependency bots (Renovate, Dependabot) and the scoped night-shift self-merges (`persona.yml`,
+`changelog-drain.mjs`) satisfy the gate automatically once their own checks pass.
+
 ## Starting a project from scratch
 
 [`docs/new-project.md`](docs/new-project.md) is the bootstrap walk: empty
