@@ -185,6 +185,8 @@ export declare function refusalUntil(iso: string): string;
 /** The subject as the sentence names it: the bare address, the repo, the id,
  * the network. */
 export declare function subjectShown(row: Pick<HomeRefusal, "subject" | "kind">): string;
+/** `email:olu@example.com` → `olu@example.com`: the reader is about to write
+ * an email. */
 /** What `isocan operator refuse` sends. One shape for both directions: a
  * lift is the same act with `lift`, not a second verb. */
 export interface OperatorRefuseRequest {

@@ -83,6 +83,23 @@ export declare function isDisallowedOutboundHost(hostname: string): boolean;
  * (OS1 ADR 0336 + `3db559e8`).
  */
 export declare function isSiteGrantEligibleOrigin(origin: string): boolean;
+/** Normalized waiting-step tool call extracted for careful approval verification (OS1 `489f52dc`, `513829c9`). */
+export interface CarefulWaitingToolCall {
+    readonly name: string;
+    readonly toolCallId?: string;
+    readonly args: Record<string, unknown>;
+    /** True when inline `argumentsJson` failed to parse — callers MUST fail closed rather than treating args as `{}`. */
+    readonly malformed: boolean;
+}
+/**
+ * Extract a waiting step's tool name and arguments for careful-mode approval
+ * checks, surviving `TruncateStepMetadata` (OS1 `489f52dc`, `513829c9`):
+ * - prefers `metadata.modifiedToolCall` over `metadata.toolCall`
+ * - falls back to `step.generic.args`, typed `step.mcpTool`, or `step.readUrlContent`
+ * - always wraps bare `mcpTool` names as `call_mcp_tool` so empty server names fail closed
+ * - marks invalid inline `argumentsJson` as `malformed: true` instead of coercing to `{}`
+ */
+export declare function extractCarefulWaitingToolCall(step: Record<string, unknown> | null | undefined): CarefulWaitingToolCall | null;
 /**
  * Sanitize a Markdown `href` or `src` URL (ported from Stitch
  * `markdownUrlSecurity.ts`, zero deps):

@@ -56,18 +56,7 @@ import { type TakedownReason } from "./takedown.js";
  * everywhere at once, and sending them to an owner who did nothing would be
  * the wrong sentence.
  */
-export declare const ENDED = "ended";
-/**
- * **The 401 a dead badge meets**, distinct from `bad-badge`.
- *
- * `bad-badge` means *this home does not know that badge* — a wiped home, or a
- * credential from somewhere else — and its remedy is to throw the badge away
- * and knock again. An ended badge is one this home knows perfectly well and
- * has a record about, and the difference is the whole message: *this surface
- * was ended, on this date, by this hand*. The `reason` beside the code is
- * `holder` or `operator`, and the body carries the notice whole.
- */
-export declare const BADGE_ENDED = "badge-ended";
+export { BADGE_ENDED, ENDED } from "./errors.js";
 /** Who ended it. The two values the CLI's re-badge branches on — read off
  * `BadgeEnd.by`, which is why the alias itself is not exported. */
 type EndedBy = "holder" | "operator";
@@ -148,6 +137,8 @@ export declare function endedSentence(end: {
     reason?: TakedownReason;
     address?: string;
 }): string;
+/** `email:olu@example.com` → `olu@example.com`, as the takedown sentence
+ * does: the reader is about to write an email. */
 /**
  * `POST /api/operator/end/:target` — a badge id, an actor id, or an address
  * (`email:…`), which is the id a report names (design, "End a badge").
@@ -232,4 +223,3 @@ export interface OperatorEndResponse {
     /** The sentence the ended people read, or null on a preview. */
     sentence: string | null;
 }
-export {};

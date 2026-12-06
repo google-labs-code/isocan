@@ -70,10 +70,13 @@ var init_comment_references = __esm({
 });
 
 // packages/core/src/errors.ts
-var ApiError, OpValidationError;
+var BADGE_ENDED, TAKEDOWNS_ROUTE, TAKEDOWNS_CANVAS_PARAM, ApiError, OpValidationError;
 var init_errors = __esm({
   "packages/core/src/errors.ts"() {
     "use strict";
+    BADGE_ENDED = "badge-ended";
+    TAKEDOWNS_ROUTE = "/api/takedowns";
+    TAKEDOWNS_CANVAS_PARAM = "canvas";
     ApiError = class extends Error {
       constructor(status, message, code, reason) {
         super(message);
@@ -183,7 +186,7 @@ var init_textnode = __esm({
       title: 640,
       display: 880
     };
-    TEXT_COLUMN_MAX = Object.fromEntries(
+    TEXT_COLUMN_MAX = /* @__PURE__ */ Object.fromEntries(
       TEXT_STYLES.map((style) => [style, TEXT_COLUMN[style] * 2])
     );
   }
@@ -2229,12 +2232,11 @@ var init_operator = __esm({
 });
 
 // packages/core/src/takedown.ts
-var TAKEDOWNS_ROUTE, TAKEDOWNS_CANVAS_PARAM, OPERATOR_LOOK_MS;
+var OPERATOR_LOOK_MS;
 var init_takedown = __esm({
   "packages/core/src/takedown.ts"() {
     "use strict";
-    TAKEDOWNS_ROUTE = "/api/takedowns";
-    TAKEDOWNS_CANVAS_PARAM = "canvas";
+    init_errors();
     OPERATOR_LOOK_MS = 60 * 60 * 1e3;
   }
 });
@@ -2247,11 +2249,10 @@ var init_purge = __esm({
 });
 
 // packages/core/src/ended.ts
-var BADGE_ENDED;
 var init_ended = __esm({
   "packages/core/src/ended.ts"() {
     "use strict";
-    BADGE_ENDED = "badge-ended";
+    init_errors();
   }
 });
 

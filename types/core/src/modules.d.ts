@@ -246,12 +246,6 @@ export interface RefusedContribution {
 export declare function contributions<T>(pointId: string): Contribution<T>[];
 /** What `isocan module ls` says about contributions that did not land. */
 export declare function refusedContributions(): RefusedContribution[];
-/**
- * **The rounds an item is IN** — explicit group membership, or legacy area geometry; the same
- * geometry every area uses — running or finished. Running ones curtain it;
- * finished ones still say which marks are votes, so the heat map draws at the
- * bell and stays drawn.
- */
 export declare function roundsOn(canvas: CanvasContents, item: Item): VoteRound[];
 /** Is this round's clock still running — the curtain's half of it. */
 export declare function roundRunning(round: VoteRound, nowMs: number): boolean;

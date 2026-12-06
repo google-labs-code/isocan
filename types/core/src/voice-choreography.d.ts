@@ -193,6 +193,31 @@ export interface MediaControlCommand {
 }
 /** Validate and normalize an untrusted object into a `MediaControlCommand`, or `null`. */
 export declare function parseMediaControlCommand(raw: unknown): MediaControlCommand | null;
+/** Minimum throttle interval (ms) between silent Live presence context notes (OS1 ADR 0350 B11). */
+export declare const PRESENCE_NOTE_THROTTLE_MS = 2000;
+/**
+ * Linear-time Unicode-aware dynamic name matcher for voice/chat addressing
+ * (OS1 ADR 0350 B10, `bb8e0af1`): requires a `>= 3`-letter non-stopword name
+ * and matches either a leading direct greeting (`"Hey <name>"`, `"<name>,"`)
+ * or any word-boundary mention when `requireLeading` is `false`.
+ */
+export declare function matchesAgentNameAddress(utterance: string, agentName: string | null | undefined, opts?: {
+    requireLeading?: boolean;
+}): boolean;
+/** State snapshot tracked by {@link shouldEmitPresenceContextNote} (OS1 ADR 0350 B11). */
+export interface PresenceNoteTrackerState {
+    readonly lastSignature: string | null;
+    readonly lastSentAt: number;
+}
+/**
+ * Gate silent Live `context_update` presence notes so they send at most once
+ * every {@link PRESENCE_NOTE_THROTTLE_MS} (`2 s`) and only on discrete state
+ * changes, keeping presence out of `systemInstruction` (OS1 ADR 0350 B11).
+ */
+export declare function shouldEmitPresenceContextNote(state: PresenceNoteTrackerState, signature: string, now: number, throttleMs?: number): {
+    emit: boolean;
+    next: PresenceNoteTrackerState;
+};
 /** Wire capabilities that vary across Gemini Live model families (Stitch `editor/live/config.ts`). */
 export interface LiveModelCapabilities {
     readonly model: string;

@@ -27,7 +27,7 @@
  * the CLI prints them; a warning is advice to whoever wrote the spec, and a
  * person may mean exactly what it flags.
  */
-import { type MotionSpec } from "./motion-engine.js";
+import { type MotionBox, type MotionLayer, type MotionSpec } from "./motion-engine.js";
 /** One broken principle, named by `code`, about one target, in a sentence. */
 export interface MotionWarning {
     code: "pivot-centre" | "follower-lag" | "idle-ceiling" | "teleport" | "loop-seam";
@@ -36,6 +36,8 @@ export interface MotionWarning {
 }
 /** The longest motion a spec may be, matching the movie cap (design §6). */
 export declare const MOTION_MAX_SECONDS = 60;
+/** The box a target lives in, in its own units: a layer's viewBox, or a part's coarse box. */
+export declare function motionTargetBox(layers: readonly MotionLayer[], target: string): MotionBox | undefined;
 /**
  * **Refuse a spec that cannot be played honestly**, in words. Throws on the
  * first problem; returns nothing when the spec is playable.

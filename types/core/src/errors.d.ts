@@ -32,6 +32,15 @@
  * wire errors so branching on it does not load refusal policy helpers.
  */
 export declare const REFUSED = "refused";
+/**
+ * **Wire constants for ended badges and takedown notices**, kept beside
+ * `REFUSED` so clients that branch on them do not pull in the full ended /
+ * takedown policy helpers (`ended.ts` and `takedown.ts` re-export them).
+ */
+export declare const ENDED = "ended";
+export declare const BADGE_ENDED = "badge-ended";
+export declare const TAKEDOWNS_ROUTE = "/api/takedowns";
+export declare const TAKEDOWNS_CANVAS_PARAM = "canvas";
 type OpErrorCode = "design-intent-conflict" | "edit-conflict" | "precondition-conflict" | "unknown-item" | "unknown-version" | "unknown-thread" | "unknown-comment" | "unknown-anchor" | "not-in-trash" | "duplicate-id" | "empty-body" | "last-comment" | "main-exists" | "name-taken" | "unknown-actor"
 /** The speaker named an actor its badge does not claim (the identity desk's
  * mechanism 5). The remedy is always the same and always available: claim

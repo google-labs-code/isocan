@@ -170,6 +170,11 @@ export declare function takedownSentence(row: Pick<CanvasTakedown, "at" | "reaso
 export declare function takedownDate(iso: string): string;
 /** The same date, short, for a line in a table — `12 Sep`. */
 export declare function takedownDateShort(iso: string): string;
+/** `email:olu@example.com` → `olu@example.com`. The sentence is read by
+ * somebody who is about to write an email, so the normalized shape the desk
+ * stores is not the shape it goes out in. */
+/** Strip the `email:` attribute prefix so notices display a bare address. */
+export declare function addressOf(attribute: string): string;
 /** `POST /api/operator/canvases/:id/takedown`. */
 export declare const OPERATOR_TAKEDOWN_ROUTE = "/api/operator/canvases/:id/takedown";
 /** `POST /api/operator/canvases/:id/look`. */
@@ -187,7 +192,7 @@ export declare const OPERATOR_LOOK_ROUTE = "/api/operator/canvases/:id/look";
  * opening its own copy. So it is a second, small read beside the list, empty
  * on nearly every home, and the list keeps its shape.
  */
-export declare const TAKEDOWNS_ROUTE = "/api/takedowns";
+export { TAKEDOWNS_CANVAS_PARAM, TAKEDOWNS_ROUTE } from "./errors.js";
 /**
  * What `GET {@link TAKEDOWNS_ROUTE}` answers.
  *
@@ -207,8 +212,6 @@ export declare const TAKEDOWNS_ROUTE = "/api/takedowns";
 export interface TakedownsResponse {
     takedowns: TakedownNotice[];
 }
-/** `GET /api/takedowns?canvas=<id>` — one canvas, for anybody who asks. */
-export declare const TAKEDOWNS_CANVAS_PARAM = "canvas";
 /**
  * **How long a look lasts** — an hour (design, "The look": *the door honours
  * it for an hour*).

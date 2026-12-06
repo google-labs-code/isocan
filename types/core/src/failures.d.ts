@@ -167,4 +167,9 @@ export declare function goalStepLabel(status: string, opts?: {
     unverified?: boolean;
     goalStatus?: string;
 }): GoalStepLabel;
+/**
+ * Scrub secrets and clamp a persisted or surfaced `lastError` string to a safe
+ * display length (OS1 `a06fce98`).
+ */
+export declare function clampLastError(raw: unknown, maxCodePoints?: number): string;
 export {};

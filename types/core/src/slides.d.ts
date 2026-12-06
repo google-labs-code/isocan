@@ -97,6 +97,26 @@ export declare function noteTarget(item: Item): string | null;
  * exist), a flip steps INTO it: forward to the first slide, back to the last.
  */
 export declare function deckStep(canvas: CanvasContents, currentId: string, delta: 1 | -1): Item | null;
+/** One of the number keys a presenter presses to jump straight to a slide. */
+export type SlideDigit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+/**
+ * **Jump straight to a slide by number, the way Chrome's tabs answer 1–9.**
+ *
+ * `1` through `8` name the first eight slides in reading order, and stay put
+ * when the deck has fewer slides than the digit asked for. `9` always names
+ * the LAST slide — slide 3 of a three-slide deck, slide 20 of a twenty-slide
+ * one — so `1` and `9` are always the two ends of the talk, however long the
+ * deck grew.
+ *
+ * Null when the deck is empty, the digit reaches past it, or the presenter is
+ * already on that slide — pressing `1` on the title stays put rather than
+ * playing a transition onto itself. `forward` says which way along the deck
+ * the jump went, so a directional push still answers "which way did I go".
+ */
+export declare function deckJump(canvas: CanvasContents, currentId: string | null, digit: SlideDigit): {
+    item: Item;
+    forward: boolean;
+} | null;
 /**
  * **How the deck moves from one slide to the next — a fact about the canvas,
  * not about a slide or a viewer.**
