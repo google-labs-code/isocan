@@ -49,7 +49,7 @@ export interface QuestionnaireDraft {
   submission: { opId: string; commentId: string; response: DesignResponse } | null;
 }
 /** Changes to a published definition make a retained draft require review. */
-export const questionFingerprint = (q: DesignQuestion): string => JSON.stringify(q);
+const questionFingerprint = (q: DesignQuestion): string => JSON.stringify(q);
 /** Start every question with separate empty values, without implying a skipped answer. */
 export function emptyQuestionDraft(q: DesignQuestion): QuestionDraft {
   return { fingerprint: questionFingerprint(q), previousFingerprint: null, optionIds: [], text: "", useText: false, urlInput: "", references: [], uploads: [], resolution: "answer", agentActorId: "", needsReview: false };
