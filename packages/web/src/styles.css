@@ -2440,14 +2440,6 @@ img { height: auto; }
   border-right: none; box-shadow: none;
 }
 
-.canvas-page.camera-moving .bar-cluster,
-.canvas-page.camera-moving .canvas-tools,
-.canvas-page.camera-moving .minimap-panel,
-.canvas-page.camera-moving .zoom-controls {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-
 /* ---------- comments ---------- */
 .pin {
   position: absolute; height: 26px; z-index: 8;
@@ -3319,6 +3311,12 @@ img { height: auto; }
 }
 .minimap-dock.folded .minimap-handle { opacity: 1; transform: none; pointer-events: auto; }
 .minimap-handle:hover { color: var(--ink); border-color: var(--accent); }
+.canvas-page.camera-moving .floats,
+.canvas-page.camera-moving .minimap,
+.canvas-page.camera-moving .minimap-handle {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 @media (prefers-reduced-motion: reduce) {
   /* The dock's `left` belongs here too — it slides further than either of the
      others, and it was the one left out. */
