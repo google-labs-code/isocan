@@ -197,6 +197,15 @@ function boxContains(outer: Box, inner: Box): boolean {
   );
 }
 
+function boxEquals(a: Box, b: Box): boolean {
+  return (
+    Object.is(a.minX, b.minX) &&
+    Object.is(a.minY, b.minY) &&
+    Object.is(a.maxX, b.maxX) &&
+    Object.is(a.maxY, b.maxY)
+  );
+}
+
 function viewportBox(vp: { tx: number; ty: number; scale: number }): Box {
   const tl = screenToWorld(vp, 0, 0);
   const br = screenToWorld(vp, window.innerWidth, window.innerHeight);
@@ -249,7 +258,7 @@ function MinimapPanel() {
       // If the viewport stepped outside the current map bounds, or was outside
       // itemBox and moved (shrinking/expanding the map), let React rescale.
       if (!curItemBox || !boxContains(curWorld, vb) || !boxContains(curItemBox, curWorld)) {
-        setVpBounds(vb);
+        setVpBounds((prev) => (boxEquals(prev, vb) ? prev : vb));
       }
       const rectEl = vpRectRef.current;
       if (!rectEl) return;
