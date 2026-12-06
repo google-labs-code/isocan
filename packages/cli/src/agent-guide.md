@@ -2142,6 +2142,11 @@ import error but the part of a design system that lives in a house's head
 rather than in its stylesheet, and those are the first things worth writing
 down.
 
+**Planned, not in this build:** a `design extract` subcommand that measures a
+direction from reference sites (#1974, design-partner phase 8). It does not
+exist yet, so do not run it or tell a person it is there. `design import`
+reads a local file, never a URL.
+
 ## Making an image
 
 Several commands ask for pictures — an app icon, a marketing screenshot, a
@@ -3095,7 +3100,7 @@ Install it locally, in the directory you are working in — never `-g`, a
 global install is not importable:
 
 ```sh
-npm i github:dglazkov/isocan#release
+npm i github:google-labs-code/isocan#release
 ```
 
 That line is the answer everywhere, a readied directory included: `isocan
@@ -4117,7 +4122,7 @@ command a person pastes on the new machine, and it does the whole enrolment in
 one line:
 
 ```sh
-npx github:dglazkov/isocan#release setup https://<home>/p/<canvas>#<pass>
+npx github:google-labs-code/isocan#release setup https://<home>/p/<canvas>#<pass>
 isocan setup https://<home>/p/<canvas>          # no pass: arrive under the link grant
 ```
 
