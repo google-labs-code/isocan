@@ -421,6 +421,8 @@ const EMPTY_ITEM_SPRINT: ItemSprintInfo = {
   roundMarks: EMPTY_MARKS,
 };
 
+const IDLE_SPRINT_TUPLE: readonly [boolean, boolean, string] = [false, false, ""];
+
 /**
  * Combined sprint/vote state for one item — replaces 4 separate hooks
  * (`useVotesHiddenOn`, `useSprint`, `useOnWall`, `useRoundMarks`) with 1
@@ -430,28 +432,36 @@ const EMPTY_ITEM_SPRINT: ItemSprintInfo = {
 export function useItemSprint(item: Item): ItemSprintInfo {
   const { state, nowMs } = useSprint();
   const mark = voteMark(state);
-  return useCanvasStore(
-    useShallow((s) => {
+  const [votesHidden, onWall, marksKey] = useCanvasStore(
+    useShallow((s): readonly [boolean, boolean, string] => {
       const canvas = s.canvas;
-      if (!canvas) return EMPTY_ITEM_SPRINT;
+      if (!canvas) return IDLE_SPRINT_TUPLE;
       const rounds = roundsOn(canvas, item);
-      if (state === null && rounds.length === 0) return EMPTY_ITEM_SPRINT;
+      if (state === null && rounds.length === 0) return IDLE_SPRINT_TUPLE;
       const onWall = state !== null && mark !== null && wallIdsFor(canvas, state).has(item.id);
       const hiddenByRound = rounds.some((round) => roundRunning(round, nowMs));
       const votesHidden =
         hiddenByRound ||
         (state !== null && hidesVotes(state, nowMs) && wallIdsFor(canvas, state).has(item.id));
-      const roundMarks =
+      const marksKey =
         rounds.length === 0
-          ? EMPTY_MARKS
-          : [...new Set(rounds.flatMap((round) => round.marks))];
-      return {
-        votesHidden,
-        onWall,
-        mark,
-        roundMarks: roundMarks.length ? roundMarks : EMPTY_MARKS,
-      };
+          ? ""
+          : [...new Set(rounds.flatMap((round) => round.marks))].join("\u0000");
+      if (!votesHidden && !onWall && !marksKey) return IDLE_SPRINT_TUPLE;
+      return [votesHidden, onWall, marksKey];
     }),
+  );
+  return useMemo(
+    () =>
+      !votesHidden && !onWall && mark === null && !marksKey
+        ? EMPTY_ITEM_SPRINT
+        : {
+            votesHidden,
+            onWall,
+            mark,
+            roundMarks: marksKey ? marksKey.split("\u0000") : EMPTY_MARKS,
+          },
+    [votesHidden, onWall, mark, marksKey],
   );
 }
 
