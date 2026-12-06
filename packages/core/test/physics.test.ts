@@ -65,15 +65,17 @@ describe("calibrated per-kind sizing (sizing.ts)", () => {
     expect(sizePolicyFor("custom-module-kind")).toEqual(KIND_SIZE_POLICY.other);
   });
 
-  it("places media at true pixels up to 1280 long edge and caps larger assets proportionally", () => {
+  it("places media at 100% native pixels up to 8192 ceiling and halves @2x Retina captures", () => {
+    expect(MEDIA_CALIBRATED_LONG_EDGE).toBeUndefined();
     expect(calibratedSizeFor("image", { width: 1024, height: 768 })).toEqual({ width: 1024, height: 768 });
-    expect(calibratedSizeFor("image", { width: 2560, height: 1280 })).toEqual({
-      width: MEDIA_CALIBRATED_LONG_EDGE,
+    expect(calibratedSizeFor("image", { width: 2560, height: 1280 })).toEqual({ width: 2560, height: 1280 });
+    expect(calibratedSizeFor("image", { width: 2560, height: 1280 }, { nativeScale: 2 })).toEqual({
+      width: 1280,
       height: 640,
     });
     expect(calibratedSizeFor("video", { width: 1920, height: 1080 })).toEqual({
-      width: 1280,
-      height: 720,
+      width: 1920,
+      height: 1080,
     });
     expect(calibratedSizeFor("image", { width: 20, height: 10 })).toEqual({ width: 128, height: 64 });
   });
@@ -88,9 +90,9 @@ describe("calibrated per-kind sizing (sizing.ts)", () => {
     expect(calibratedSizeFor("text")).toEqual({ width: 240, height: 240 });
   });
 
-  it("computes 100% actual size without the 1280 drop cap while respecting max bounds", () => {
+  it("computes 100% actual size bounded only by the 8192×8192 safety guardrail", () => {
     expect(actualSizeFor("image", { width: 1600, height: 1200 })).toEqual({ width: 1600, height: 1200 });
-    expect(actualSizeFor("image", { width: 5120, height: 2560 })).toEqual({ width: 2560, height: 1280 });
+    expect(actualSizeFor("image", { width: 16384, height: 8192 })).toEqual({ width: 8192, height: 4096 });
     expect(actualSizeFor("document")).toEqual({ width: 640, height: 480 });
   });
 });

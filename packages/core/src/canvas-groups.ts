@@ -370,6 +370,37 @@ export function groupDropPolicy(group: Item, point: { x: number; y: number }): "
   return point.x >= box.x && point.y >= box.y && point.x <= box.x + box.width && point.y <= box.y + box.height ? "preserve" : "auto";
 }
 
+/** Screen-pixel distance outside a group's drag-start box that detaches an auto-layout member (OS1 ADR 0358 Wave 2). */
+export const AUTO_LAYOUT_DETACH_THRESHOLD_PX = 40;
+
+/**
+ * Zoom-constant hysteresis predicate for plain drag-out from an auto-layout
+ * group (OS1 ADR 0358 Wave 2 `5acb2b22`): detaches once the pointer clears
+ * `thresholdPx` screen pixels outside `groupBox` (zoom clamped to `0.25..4`),
+ * and stays detached until the pointer re-enters `groupBox`.
+ */
+export function isAutoLayoutPulledOut(
+  point: { x: number; y: number },
+  groupBox: GroupBox,
+  opts: { zoom?: number; currentlyPulledOut?: boolean; thresholdPx?: number } = {},
+): boolean {
+  const inside =
+    point.x >= groupBox.x &&
+    point.y >= groupBox.y &&
+    point.x <= groupBox.x + groupBox.width &&
+    point.y <= groupBox.y + groupBox.height;
+  if (inside) return false;
+  if (opts.currentlyPulledOut) return true;
+  const zoom = Math.min(4, Math.max(0.25, opts.zoom ?? 1));
+  const margin = (opts.thresholdPx ?? AUTO_LAYOUT_DETACH_THRESHOLD_PX) / zoom;
+  return (
+    point.x < groupBox.x - margin ||
+    point.x > groupBox.x + groupBox.width + margin ||
+    point.y < groupBox.y - margin ||
+    point.y > groupBox.y + groupBox.height + margin
+  );
+}
+
 /** Preview the same resolved whole act, including ancestor frame repair and any drop transfer. */
 export function groupPreviewBoxes(state: CanvasState, action: Exclude<GroupAction, { kind: "apply" }>): Map<string, GroupBox> {
   const stamp = { actor: state.project.updatedBy, ts: state.project.updatedAt, opId: "op_preview" };

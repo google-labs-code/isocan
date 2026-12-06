@@ -369,6 +369,24 @@ describe("SettingsShell", () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("groups sections under Workspace, Agent, and System and focuses search on / (OS1 18816d65)", async () => {
+    const onClose = vi.fn();
+    await act(async () => {
+      root.render(h(SettingsShell, { open: true, actor, onClose }));
+    });
+    const groups = Array.from(host.querySelectorAll<HTMLElement>("[data-settings-group]")).map(
+      (el) => el.dataset.settingsGroup,
+    );
+    expect(groups).toEqual(["workspace", "agent", "system"]);
+
+    const search = host.querySelector<HTMLInputElement>(".shell-settings-search")!;
+    expect(document.activeElement).not.toBe(search);
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "/", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(search);
+  });
 });
 
 describe("Welcome item spec (@isocan/core/welcome)", () => {

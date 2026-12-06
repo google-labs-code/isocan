@@ -417,3 +417,33 @@ export function consumeFollowWorkTarget(
     state: { burstBoxes: [], lastPlacementAt: state.lastPlacementAt, pausedUntil: null },
   };
 }
+
+/** Minimum comfortable zoom at which framing an already-visible card preserves zoom (OS1 `bc981a44`). */
+export const FRAME_SHOWN_PRESERVE_MIN_ZOOM = 0.75;
+
+/**
+ * Decide whether framing a single target should preserve the viewer's current
+ * zoom instead of zooming out (OS1 `bc981a44`): true when `viewport.scale >= minZoom`
+ * (`0.75`) and `target` fits comfortably inside the unobstructed safe rect.
+ */
+export function shouldPreserveZoomOnFrame(
+  viewport: { tx: number; ty: number; scale: number },
+  view: ScreenSize,
+  target: WorldBox,
+  opts: { insets?: SafeInsets; padding?: number; minZoom?: number } = {},
+): boolean {
+  const minZoom = opts.minZoom ?? FRAME_SHOWN_PRESERVE_MIN_ZOOM;
+  if (viewport.scale < minZoom) return false;
+  const rect = safeScreenRect(view, opts.insets ?? ZERO_SAFE_INSETS);
+  const pad = opts.padding ?? 24;
+  const screenX = target.x * viewport.scale + viewport.tx;
+  const screenY = target.y * viewport.scale + viewport.ty;
+  const screenW = target.width * viewport.scale;
+  const screenH = target.height * viewport.scale;
+  return (
+    screenX >= rect.x + pad &&
+    screenY >= rect.y + pad &&
+    screenX + screenW <= rect.x + rect.width - pad &&
+    screenY + screenH <= rect.y + rect.height - pad
+  );
+}

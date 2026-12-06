@@ -235,9 +235,17 @@ describe("Phase 1B CLI flags", () => {
   it("pushes colliding neighbours cleanly in one atomic op via mv --make-room", async () => {
     const mover = await addItem({ title: "Acme Mover", x: 0, y: 2000, width: 100, height: 100 });
     const neighbour = await addItem({ title: "Acme Neighbour", x: 200, y: 2000, width: 100, height: 100 });
+    const locked = await addItem({
+      title: "Acme Locked",
+      x: 200,
+      y: 2060,
+      width: 100,
+      height: 100,
+      properties: { locked: "true" },
+    });
     const pinned = await addItem({
       title: "Acme Pinned",
-      x: 200,
+      x: 160,
       y: 2060,
       width: 100,
       height: 100,
@@ -258,8 +266,9 @@ describe("Phase 1B CLI flags", () => {
     const after = await client.snapshot(canvasId);
     expect(after.canvas.items[mover]).toMatchObject({ x: 160, y: 2000 });
     expect(after.canvas.items[neighbour]!.x).toBeGreaterThanOrEqual(284);
-    // Pinned item never moved.
-    expect(after.canvas.items[pinned]).toMatchObject({ x: 200, y: 2060 });
+    // Explicitly locked item never moves; semantic pinned item slides cleanly (ADR 0358).
+    expect(after.canvas.items[locked]).toMatchObject({ x: 200, y: 2060 });
+    expect(after.canvas.items[pinned]!.y).not.toBe(2060);
   });
 
   it("infers layout cleanly via `isocan canvas group wrap --infer` and `canvas group layout --infer`", async () => {

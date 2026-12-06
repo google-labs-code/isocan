@@ -75,7 +75,8 @@ describe("Item 4: Live voice wire safety (Stitch LiveModelProfile + LiveSendSche
     const ext = resolveLiveModelCapabilities("gemini-3.8-live-extended-thinking");
     expect(ext.supportsResponseScheduling).toBe(false);
     expect(ext.usesAsyncReasoning).toBe(true);
-    expect(ext.includesAllVideoInTurn).toBe(true);
+    expect(ext.includesAllVideoInTurn).toBe(false);
+    expect(ext.liveVisionTransport).toBe("function_response");
     expect(ext.reGreetOnResume).toBe(false);
 
     expect(isLiveTurnSettled(ext, true, "IN_PROGRESS")).toBe(false);

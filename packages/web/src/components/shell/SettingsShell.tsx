@@ -41,12 +41,21 @@ export interface SettingsSectionDef {
   render: () => ReactNode;
 }
 
-const CORE_NAV_ORDER: readonly { id: CoreSettingsSectionId; label: string }[] = [
-  { id: "preferences", label: "Preferences" },
-  { id: "appearance", label: "Appearance" },
-  { id: "api-keys", label: "API keys" },
-  { id: "connections", label: "Connections" },
-  { id: "experimental", label: "Experimental" },
+/** Logical Settings IA sidebar groups (OS1 Release 0360 `18816d65`). */
+type SettingsNavGroupId = "workspace" | "agent" | "system";
+
+const SETTINGS_GROUP_LABELS: Readonly<Record<SettingsNavGroupId, string>> = {
+  workspace: "Workspace",
+  agent: "Agent",
+  system: "System",
+};
+
+const CORE_NAV_ORDER: readonly { id: CoreSettingsSectionId; label: string; group: SettingsNavGroupId }[] = [
+  { id: "preferences", label: "Preferences", group: "workspace" },
+  { id: "appearance", label: "Appearance", group: "workspace" },
+  { id: "api-keys", label: "API keys", group: "agent" },
+  { id: "connections", label: "Connections", group: "agent" },
+  { id: "experimental", label: "Experimental", group: "system" },
 ];
 
 const moduleSections = new Map<string, SettingsSectionDef>();
@@ -133,6 +142,7 @@ export function SettingsShell({
 }: SettingsShellProps) {
   const [activeId, setActiveId] = useState<string>(initialSection);
   const [searchQuery, setSearchQuery] = useState("");
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const sectionBeforeSearchRef = useRef<string | null>(null);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
   const stickyHeader = useUiStore((s) => s.stickyHeader);
@@ -141,6 +151,18 @@ export function SettingsShell({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inField =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if ((e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inField) || ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f")) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         if (searchQuery.trim().length > 0) {
@@ -396,6 +418,21 @@ export function SettingsShell({
     ? sections.filter((s) => matchedSectionIds.has(s.id))
     : sections;
 
+  const coreGroupById = new Map<string, SettingsNavGroupId>(
+    CORE_NAV_ORDER.map((c) => [c.id, c.group]),
+  );
+  const groups: Array<{ id: SettingsNavGroupId; label: string; items: SettingsSectionDef[] }> = [
+    { id: "workspace", label: SETTINGS_GROUP_LABELS.workspace, items: [] },
+    { id: "agent", label: SETTINGS_GROUP_LABELS.agent, items: [] },
+    { id: "system", label: SETTINGS_GROUP_LABELS.system, items: [] },
+  ];
+  const byGroup = new Map(groups.map((g) => [g.id, g]));
+  for (const sec of visibleSections) {
+    const gid = coreGroupById.get(sec.id) ?? "system";
+    byGroup.get(gid)!.items.push(sec);
+  }
+  const groupedVisibleSections = groups.filter((g) => g.items.length > 0);
+
   return (
     <div
       className="shell-settings-backdrop"
@@ -413,30 +450,43 @@ export function SettingsShell({
       >
         <nav className="shell-settings-nav" aria-label="Settings sections">
           <h3 className="shell-settings-nav-title">Settings</h3>
-          <input
-            type="search"
-            className="shell-settings-search"
-            aria-label="Search settings"
-            placeholder="Search settings…"
-            value={searchQuery}
-            onChange={(e) => handleSearchChange(e.target.value)}
-          />
+          <div className="shell-settings-search-wrap">
+            <input
+              ref={searchInputRef}
+              type="search"
+              className="shell-settings-search"
+              aria-label="Search settings"
+              placeholder="Search settings…"
+              value={searchQuery}
+              onChange={(e) => handleSearchChange(e.target.value)}
+            />
+            {!isSearching && (
+              <kbd className="shell-settings-search-kbd" aria-hidden="true">
+                /
+              </kbd>
+            )}
+          </div>
           {visibleSections.length === 0 ? (
             <p className="shell-settings-search-empty">No matching settings.</p>
           ) : (
-            visibleSections.map((section) => (
-              <button
-                key={section.id}
-                type="button"
-                className="shell-settings-nav-btn"
-                aria-current={active.id === section.id ? "page" : undefined}
-                onClick={() => {
-                  sectionBeforeSearchRef.current = null;
-                  setActiveId(section.id);
-                }}
-              >
-                {section.label}
-              </button>
+            groupedVisibleSections.map((group) => (
+              <div key={group.id} className="shell-settings-nav-group" data-settings-group={group.id}>
+                <div className="shell-settings-nav-group-label">{group.label}</div>
+                {group.items.map((section) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className="shell-settings-nav-btn"
+                    aria-current={active.id === section.id ? "page" : undefined}
+                    onClick={() => {
+                      sectionBeforeSearchRef.current = null;
+                      setActiveId(section.id);
+                    }}
+                  >
+                    {section.label}
+                  </button>
+                ))}
+              </div>
             ))
           )}
         </nav>
