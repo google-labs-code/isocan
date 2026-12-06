@@ -22,7 +22,7 @@ export const UI_TWEAKS_STORAGE_KEY = "isocan.uiTweaks";
 export const UI_TWEAKS_PROP = "ui.tweaks";
 
 /** Live open/piece/picker state of the browser UI Devtools popover. */
-export interface UiTweaksSignal {
+interface UiTweaksSignal {
   open: boolean;
   piece: string;
   picking: boolean;

@@ -21,7 +21,7 @@ import type { Actor } from "@isocan/core";
 import { CANVAS_ROUTE, DECK_ROUTE, ITEM_ROUTE, MODULE_PAGE_ROUTE, MOTION_RENDER_ROUTE, WORKBENCH_ITEM_ROUTE, WORKBENCH_ROUTE } from "@isocan/core";
 import { ApiError, getSnapshot } from "./lib/api.ts";
 import { CANVAS_GROUPS_REQUIRED } from "@isocan/core";
-import { Viewer } from "./components/LazyViewer.tsx";
+import { Viewer } from "./components/LazyPanels.tsx";
 import { adoptIdentity, enterFromAttestOffer, knownIdentities, readIdentity } from "./lib/identity.ts";
 import { noteClaimed, useSelf } from "./lib/names.ts";
 import type { Arrival, ArrivalRefused } from "./lib/arrival.ts";

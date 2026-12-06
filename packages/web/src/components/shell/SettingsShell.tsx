@@ -18,11 +18,9 @@ import "./SettingsShell.css";
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Actor } from "@isocan/core";
 import { STITCH_PRESETS, type StitchPresetId } from "@isocan/core/stitch-tokens";
-import { EXPERIMENTS } from "../../lib/experiments.ts";
-import { DISPLAY_SWITCHES, HIDEABLE, showAllChrome } from "../../lib/hideable.ts";
-import { type ThemePref, useTheme } from "../../lib/theme.ts";
 import { openUiDevtools } from "../../lib/uitweaks.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { ChromeControls, ExperimentsList, ThemePicker } from "../SettingsControls.tsx";
 
 const KeysDialog = lazy(() => import("../KeysDialog.tsx").then((m) => ({ default: m.KeysDialog })));
 
@@ -47,12 +45,6 @@ const CORE_NAV_ORDER: readonly { id: CoreSettingsSectionId; label: string }[] = 
   { id: "api-keys", label: "API keys" },
   { id: "connections", label: "Connections" },
   { id: "experimental", label: "Experimental" },
-];
-
-const THEME_OPTIONS: readonly { value: ThemePref; label: string }[] = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
 ];
 
 const moduleSections = new Map<string, SettingsSectionDef>();
@@ -103,18 +95,8 @@ export function SettingsShell({
 }: SettingsShellProps) {
   const [activeId, setActiveId] = useState<string>(initialSection);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
-  const theme = useTheme((s) => s.pref);
-  const setTheme = useTheme((s) => s.setPref);
-  const experiments = useUiStore((s) => s.experiments);
-  const setExperiment = useUiStore((s) => s.setExperiment);
-  const cursorGlow = useUiStore((s) => s.cursorGlow);
-  const setCursorGlow = useUiStore((s) => s.setCursorGlow);
-  const minimapOpen = useUiStore((s) => s.minimapOpen);
-  const setMinimapOpen = useUiStore((s) => s.setMinimapOpen);
   const stickyHeader = useUiStore((s) => s.stickyHeader);
   const setStickyHeader = useUiStore((s) => s.setStickyHeader);
-  const hiddenChrome = useUiStore((s) => s.hiddenChrome);
-  const setChromeHidden = useUiStore((s) => s.setChromeHidden);
 
   useEffect(() => {
     if (!open) return;
@@ -141,58 +123,22 @@ export function SettingsShell({
             render: () => (
               <div className="shell-settings-group">
                 <div className="shell-settings-group-label">Canvas controls</div>
-                {DISPLAY_SWITCHES.map((sw) => {
-                  const checked = sw.id === "cursor.glow" ? cursorGlow : minimapOpen;
-                  return (
-                    <label key={sw.id} className="shell-settings-row">
+                <ChromeControls
+                  variant="shell"
+                  extraBeforeHideable={
+                    <label className="shell-settings-row">
                       <span>
-                        <strong>{sw.name}</strong>
-                        <span className="shell-settings-hint"> — {sw.what}</span>
+                        <strong>Sticky header</strong>
+                        <span className="shell-settings-hint"> — pin all top pills into a single full-width bar along the top edge</span>
                       </span>
                       <input
                         type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          if (sw.id === "cursor.glow") setCursorGlow(e.target.checked);
-                          else if (sw.id === "canvas.minimap") setMinimapOpen(e.target.checked);
-                        }}
+                        checked={stickyHeader}
+                        onChange={(e) => setStickyHeader(e.target.checked)}
                       />
                     </label>
-                  );
-                })}
-                <label className="shell-settings-row">
-                  <span>
-                    <strong>Sticky header</strong>
-                    <span className="shell-settings-hint"> — pin all top pills into a single full-width bar along the top edge</span>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={stickyHeader}
-                    onChange={(e) => setStickyHeader(e.target.checked)}
-                  />
-                </label>
-                {HIDEABLE.map((entry) => {
-                  const visible = !hiddenChrome.includes(entry.id);
-                  return (
-                    <label key={entry.id} className="shell-settings-row">
-                      <span>
-                        <strong>{entry.name}</strong>
-                        <span className="shell-settings-hint"> — {entry.stillReachable}</span>
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={visible}
-                        onChange={(e) => setChromeHidden(entry.id, !e.target.checked)}
-                      />
-                    </label>
-                  );
-                })}
-                <div className="shell-settings-row">
-                  <span>Restore any hidden interface chrome</span>
-                  <button type="button" className="btn" onClick={() => showAllChrome()}>
-                    Show all chrome
-                  </button>
-                </div>
+                  }
+                />
               </div>
             ),
           };
@@ -204,19 +150,7 @@ export function SettingsShell({
             render: () => (
               <div className="shell-settings-group">
                 <div className="shell-settings-group-label">Colour theme</div>
-                <div className="shell-settings-pills" role="group" aria-label="Colour theme">
-                  {THEME_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      className="shell-settings-pill"
-                      aria-pressed={theme === opt.value}
-                      onClick={() => setTheme(opt.value)}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
+                <ThemePicker variant="shell" />
 
                 <div className="shell-settings-group-label">Stitch surface preset</div>
                 <div className="shell-settings-pills" role="group" aria-label="Stitch surface preset">
@@ -299,22 +233,7 @@ export function SettingsShell({
             render: () => (
               <div className="shell-settings-group">
                 <div className="shell-settings-group-label">Experiments</div>
-                {EXPERIMENTS.map((exp) => {
-                  const enabled = experiments.includes(exp.id);
-                  return (
-                    <label key={exp.id} className="shell-settings-row">
-                      <span>
-                        <strong>{exp.name}</strong>
-                        {exp.what && <span className="shell-settings-hint"> — {exp.what}</span>}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={enabled}
-                        onChange={() => setExperiment(exp.id, !enabled)}
-                      />
-                    </label>
-                  );
-                })}
+                <ExperimentsList variant="shell" />
               </div>
             ),
           };
@@ -331,23 +250,13 @@ export function SettingsShell({
     return [...core, ...extras];
   }, [
     sectionOverrides,
-    cursorGlow,
-    setCursorGlow,
-    minimapOpen,
-    setMinimapOpen,
-    theme,
-    setTheme,
     activePreset,
     onSelectPreset,
     onClose,
     keysModalOpen,
     actor.name,
-    experiments,
-    setExperiment,
     stickyHeader,
     setStickyHeader,
-    hiddenChrome,
-    setChromeHidden,
     extraSections,
   ]);
 

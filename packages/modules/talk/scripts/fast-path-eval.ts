@@ -45,7 +45,7 @@ import { JEV_INPUT_PRICE, jevAnswerer, stubAnswerer, type Answerer } from "@isoc
 import { canonicalCall, fastPathQuestions, readProposal, type CanonicalAct, type FastPathCanvas } from "../src/fastpath.ts";
 import { fastSummary, report, rowsFromRecord, type EvalRow } from "../src/fastpath-report.ts";
 import { parseShadow } from "../src/shadow.ts";
-import type { SnapshotItem } from "../src/live.ts";
+import type { SnapshotItem } from "@isocan/core/voice-live";
 
 export interface FixtureCommand {
   id: string;

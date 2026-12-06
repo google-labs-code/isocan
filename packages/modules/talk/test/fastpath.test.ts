@@ -25,7 +25,7 @@ import {
 } from "../src/fastpath.ts";
 import { numbers, reliability, rowsFromRecord, scored, thresholdFor, type EvalRow } from "../src/fastpath-report.ts";
 import { LATE_PIECE_MS, UNDO_WINDOW_MS, createShadow, parseShadow, type ShadowTurn } from "../src/shadow.ts";
-import { LIVE_TOOLS, canvasSnapshotText, type SnapshotItem } from "../src/live.ts";
+import { LIVE_TOOLS, canvasSnapshotText, type SnapshotItem } from "@isocan/core/voice-live";
 import { DEFAULT_FIXTURE, canvasFor, truthOf, type Fixture } from "../scripts/fast-path-eval.ts";
 
 /**

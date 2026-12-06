@@ -40,7 +40,7 @@ import { VoiceBeam } from "voice-glow";
 import { LevelMeter } from "@isocan/core/voice-dsp";
 import { Playback, capture, fromBytes, type Capture } from "./audio.ts";
 import type { LiveTokenResponse } from "@isocan/core/keys";
-import { LIVE_MODEL, LIVE_VOICES, canvasSnapshotText, commandsBrief, isLiveVoice, liveSetup, liveTokenUrl, planForCall, toolScheduling, type SnapshotItem } from "./live.ts";
+import { LIVE_MODEL, LIVE_VOICES, canvasSnapshotText, commandsBrief, isLiveVoice, liveSetup, liveTokenUrl, planForCall, toolScheduling, type SnapshotItem } from "@isocan/core/voice-live";
 import { PendingCallGate, SpeechBudget, detectFollowMeIntent } from "./choreography.ts";
 import { voiceCore } from "./core.ts";
 
