@@ -503,4 +503,35 @@ export declare const TEXT_UNAVAILABLE = "text-unavailable";
  * it is.
  */
 export declare function homeTextOrStub(home: TextGenerator, stub: TextGenerator, onFallback: (error: unknown) => void): TextGenerator;
+/** Craft dimensions for relative pairwise design gating (Stitch `openstitch-gym/src/jevGate.ts`). */
+export type PairwiseGateDimension = "typography" | "color" | "distinctive" | "hierarchy";
+export declare const PAIRWISE_GATE_DIMENSIONS: readonly PairwiseGateDimension[];
+/** Short, non-prescriptive fixes: the judge decides whether a fix is needed, never rewrites the design. */
+export declare const PAIRWISE_GATE_FIXES: Readonly<Record<PairwiseGateDimension, string>>;
+/** Swap-debias a pairwise comparison (`Stitch openstitch-gym/src/gevJudge.ts`). */
+export declare function swapDebiasPair(probWhenFirst: number, probWhenSecond: number): {
+    prob: number;
+    positionBias: number;
+};
+/** Turn swap-debiased dimension probabilities into a bounded, non-prescriptive gate decision. */
+export declare function decidePairwiseGate(scores: Readonly<Record<PairwiseGateDimension, number>>, opts?: {
+    threshold?: number;
+    maxFixes?: number;
+}): {
+    threshold: number;
+    flagged: PairwiseGateDimension[];
+    fixes: string[];
+};
+export interface TagEffectObservation {
+    readonly scenarioId: string;
+    readonly prob: number;
+    readonly tags: readonly string[];
+}
+export interface DemeanedTagEffect {
+    readonly tag: string;
+    readonly count: number;
+    readonly deltaDemeanedProb: number;
+}
+/** Demeaned tag-effect regression (Stitch `openstitch-gym/src/traceCritic.ts`). */
+export declare function computeDemeanedTagEffects(observations: readonly TagEffectObservation[]): DemeanedTagEffect[];
 export {};

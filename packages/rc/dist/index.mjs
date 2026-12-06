@@ -2916,9 +2916,11 @@ var init_sizing = __esm({
 });
 
 // packages/core/src/node-chrome.ts
+var FOCUS_WEB_VIEWPORT_ASPECT;
 var init_node_chrome = __esm({
   "packages/core/src/node-chrome.ts"() {
     "use strict";
+    FOCUS_WEB_VIEWPORT_ASPECT = 10 / 16;
   }
 });
 

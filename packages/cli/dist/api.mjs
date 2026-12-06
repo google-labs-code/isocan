@@ -40,7 +40,7 @@ import {
   waitForFeedback,
   waitForResolvedFeedback,
   wholeLog
-} from "./chunk-IDW47ZRA.mjs";
+} from "./chunk-X3MMLM5E.mjs";
 import {
   CanvasGroups,
   DaemonClient,
@@ -77,8 +77,8 @@ import {
   retireStrandedIdentities,
   shaOfRoot,
   writeIdentity
-} from "./chunk-2RPV7624.mjs";
-import "./chunk-LPMXATMZ.mjs";
+} from "./chunk-WNHZV3EA.mjs";
+import "./chunk-6D7O6HDT.mjs";
 import {
   prepareDesignDecision,
   publishDesignComparison,
@@ -86,7 +86,7 @@ import {
   readDesignComparisons,
   respondDesignComparison,
   submitDesignDecision
-} from "./chunk-IYMW6ED6.mjs";
+} from "./chunk-GUKYEJZO.mjs";
 import {
   prepareDesignReviewCompletion,
   prepareDesignReviewHandoff,
@@ -97,14 +97,14 @@ import {
   prepareDesignVerifierOffer,
   submitDesignReviewWrite,
   validatePreparedDesignReviewWrite
-} from "./chunk-A2TBOXM3.mjs";
+} from "./chunk-P3VGDVR5.mjs";
 import {
   captureDesignRepair,
   parseDesignRepairBasis,
   prepareDesignRepair,
   submitDesignRepair,
   validatePreparedDesignRepair
-} from "./chunk-LOC44ITO.mjs";
+} from "./chunk-VMABI3Z7.mjs";
 import {
   auditDesignSource,
   designAuditFails,
@@ -113,13 +113,13 @@ import {
   readDesignAuditAdvisory,
   readDesignSourceAudit,
   repairDesignScreen
-} from "./chunk-XPR3DL26.mjs";
+} from "./chunk-4G5EFNOF.mjs";
 import {
   designReviewReadings,
   designReviewSemantic,
   readDesignReviewReference,
   readDesignReviews
-} from "./chunk-ZVNIH4H6.mjs";
+} from "./chunk-OVXRCIXW.mjs";
 import {
   checkDesignCraft,
   parseDesignCraftPacket,
@@ -130,7 +130,7 @@ import {
   readDesignSystem,
   reconcileDesignProjection,
   writeDesignDirection
-} from "./chunk-2MNJ6B4E.mjs";
+} from "./chunk-SB774WSO.mjs";
 import {
   DESIGN_REVIEW_PROPERTY,
   changeDesignRequest,
@@ -144,7 +144,7 @@ import {
   readDesignRequests,
   readDesignWorkflow,
   startDesignRequest
-} from "./chunk-UVN75TIT.mjs";
+} from "./chunk-3NYM3Y65.mjs";
 import {
   answerDesignQuestions,
   askDesignQuestions,
@@ -153,26 +153,26 @@ import {
   readDesignQuestions,
   readDesignReference,
   readGoverningDesign
-} from "./chunk-HL3RCJU5.mjs";
+} from "./chunk-ASWEA5I6.mjs";
 import {
   DaemonRoutes,
   OPERATIONS_ROUTE,
   platformFetch
-} from "./chunk-UJDM66PD.mjs";
+} from "./chunk-5QM2SNCU.mjs";
 import "./chunk-PKQBK4R5.mjs";
 import "./chunk-U4ZPMZI4.mjs";
-import "./chunk-OYDTT5KO.mjs";
+import "./chunk-F5FIMVJT.mjs";
 import {
   ApiError,
   canvasUrlWithPass,
   isLoopbackBase,
   parseCanvasAddress
-} from "./chunk-5X37SPVE.mjs";
+} from "./chunk-ERMX2GIY.mjs";
 import "./chunk-5NDVMWWX.mjs";
 import "./chunk-GUY4UN4O.mjs";
 import "./chunk-K4TDP4L5.mjs";
 import "./chunk-XFLHEMLN.mjs";
-import "./chunk-NHXITERP.mjs";
+import "./chunk-XOM7KLVW.mjs";
 import "./chunk-XQT7HWLH.mjs";
 import "./chunk-236HKTFA.mjs";
 import "./chunk-JYOOXWJZ.mjs";

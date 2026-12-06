@@ -193,4 +193,45 @@ export interface MediaControlCommand {
 }
 /** Validate and normalize an untrusted object into a `MediaControlCommand`, or `null`. */
 export declare function parseMediaControlCommand(raw: unknown): MediaControlCommand | null;
+/** Wire capabilities that vary across Gemini Live model families (Stitch `editor/live/config.ts`). */
+export interface LiveModelCapabilities {
+    readonly model: string;
+    readonly supportsResponseScheduling: boolean;
+    readonly usesAsyncReasoning: boolean;
+    readonly includesAllVideoInTurn: boolean;
+    readonly reGreetOnResume: false;
+}
+/** Resolve Live wire capabilities from a model ID without ad-hoc string branching at call sites. */
+export declare function resolveLiveModelCapabilities(modelId: string): LiveModelCapabilities;
+/** On `usesAsyncReasoning` models, `turnComplete` is not final while `interactionStatus === "IN_PROGRESS"`. */
+export declare function isLiveTurnSettled(caps: Pick<LiveModelCapabilities, "usesAsyncReasoning">, turnComplete: boolean, interactionStatus?: "IN_PROGRESS" | "IDLE" | string | null): boolean;
+/** Strip `scheduling` from a Live tool response when the active model rejects it. */
+export declare function sanitizeLiveToolResponse<T extends {
+    scheduling?: unknown;
+}>(caps: Pick<LiveModelCapabilities, "supportsResponseScheduling">, response: T): T;
+export type LiveSendCategory = "context_update" | "screen_image" | "annotation" | "periodic_capture" | "deferred_tool_response";
+export declare const LIVE_SEND_DEBOUNCE_MS: Readonly<Record<LiveSendCategory, number>>;
+export declare const LIVE_SEND_GAP_MS = 150;
+/**
+ * Serializes non-realtime Live WebSocket data sends with per-category debouncing
+ * and a 150ms inter-send gap to prevent 1008 disconnects (Stitch `LiveSendScheduler.ts`).
+ */
+export declare class LiveSendScheduler {
+    private readonly queue;
+    private readonly lastSend;
+    private lastAnySendAt;
+    private readonly now;
+    private readonly gapMs;
+    private readonly wait;
+    private processing;
+    private disposed;
+    constructor(opts?: {
+        now?: () => number;
+        gapMs?: number;
+        wait?: (ms: number) => Promise<void>;
+    });
+    enqueue(category: LiveSendCategory, execute: () => void): boolean;
+    dispose(): void;
+    private drain;
+}
 export {};

@@ -83,3 +83,12 @@ export declare function isDisallowedOutboundHost(hostname: string): boolean;
  * (OS1 ADR 0336 + `3db559e8`).
  */
 export declare function isSiteGrantEligibleOrigin(origin: string): boolean;
+/**
+ * Sanitize a Markdown `href` or `src` URL (ported from Stitch
+ * `markdownUrlSecurity.ts`, zero deps):
+ * - strips leading/trailing whitespace & ASCII controls; rejects interior controls
+ * - rejects protocol-relative and backslash tricks (`//`, `/\`, `\`, `/%2f`, `/%5c`)
+ * - permits base64 raster `data:image/*` ONLY on `src` (never `image/svg+xml`)
+ * - permits relative canvas paths, `#fragments`, and allowlisted schemes; returns `""` otherwise.
+ */
+export declare function sanitizeMarkdownUrl(rawUrl: string, key?: string): string;

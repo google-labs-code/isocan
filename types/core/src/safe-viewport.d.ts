@@ -73,11 +73,20 @@ export declare function viewportIntersectsAnyBox(vp: {
     ty: number;
     scale: number;
 }, view: ScreenSize, boxes: readonly WorldBox[]): boolean;
+/** Minimum fit-to-view zoom on cold load before filtering spatial outliers (Stitch `viewportFitUtils.ts`). */
+export declare const INITIAL_LOAD_MIN_FIT_ZOOM = 0.15;
 /**
- * Cold-load viewport choice (OS1 ADR 0321):
+ * Filter extreme spatial outliers from a set of world boxes using Tukey IQR on
+ * box centers with a `2000px` spread floor (Stitch `viewportFitUtils.ts`).
+ */
+export declare function filterOutlierBoxes(boxes: readonly WorldBox[], spreadFloor?: number): readonly WorldBox[];
+/**
+ * Cold-load viewport choice (OS1 ADR 0321 + Stitch `viewportFitUtils.ts`):
  * - Restore the clamped saved viewport when the canvas is empty or the saved
  *   camera intersects at least one visible non-ink item.
- * - Otherwise fit all visible items into the unobstructed safe rect.
+ * - Otherwise fit all visible items into the unobstructed safe rect; if fitting
+ *   everything would zoom below `minReadableScale` (0.15), filter extreme
+ *   Tukey IQR spatial outliers so stray distant items don't crush initial zoom.
  */
 export declare function chooseInitialViewport(opts: {
     saved?: SavedViewport | null;
@@ -86,6 +95,7 @@ export declare function chooseInitialViewport(opts: {
     boxes: readonly WorldBox[];
     minScale?: number;
     maxScale?: number;
+    minReadableScale?: number;
 }): {
     viewport: {
         tx: number;

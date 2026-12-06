@@ -87,4 +87,44 @@ export declare function computeResponsiveInterfaceViewport(cardWidth: number, zo
     innerWidth: number;
     cssScale: number;
 };
+export declare const FOCUS_MOBILE_MAX_WIDTH = 500;
+export declare const FOCUS_TABLET_MAX_WIDTH = 1024;
+export declare const FOCUS_WEB_VIEWPORT_ASPECT: number;
+/**
+ * Canonical above-the-fold Focus viewport height for screen/HTML items
+ * (Stitch `focusViewport.ts`): `<= 500` mobile (390×884), `501..1024` tablet
+ * (768×1024), `> 1024` desktop (16:10). Returns `undefined` for document/markdown
+ * items so they keep width-only 1:1 framing instead of device-ratio clamping.
+ */
+export declare function resolveFocusViewportHeight(width: number, opts?: {
+    kind?: string;
+}): number | undefined;
+export interface FocusFrameLayout {
+    readonly scale: number;
+    readonly frameWidth: number;
+    readonly frameHeight: number;
+    readonly iframeHeight: number;
+    /** Unscaled crop height for native iframe scroll (identical across View/Edit/Interact), or null when un-cropped. */
+    readonly cropHeight: number | null;
+    readonly left: number;
+    readonly top: number;
+}
+/**
+ * Compute crisp `scale <= 1` Focus frame geometry (Stitch `focusLayout.ts`):
+ * frames `Math.min(nodeHeight, viewportHeight)` above the fold while taller
+ * screens crop to `iframeHeight` and scroll natively inside the frame.
+ */
+export declare function computeFocusFrameLayout(input: {
+    stageWidth: number;
+    stageHeight: number;
+    nodeWidth: number;
+    nodeHeight: number;
+    insets?: {
+        top?: number;
+        right?: number;
+        bottom?: number;
+        left?: number;
+    } | undefined;
+    viewportHeight?: number | undefined;
+}): FocusFrameLayout;
 export {};
