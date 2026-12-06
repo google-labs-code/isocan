@@ -24,7 +24,7 @@ import { loadExperiments } from "../modules.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 
 /** Shared theme options rendered by both IdentityMenu and SettingsShell. */
-const THEME_OPTIONS: readonly { value: ThemePref; label: string }[] = [
+export const THEME_OPTIONS: readonly { value: ThemePref; label: string }[] = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "system", label: "System" },

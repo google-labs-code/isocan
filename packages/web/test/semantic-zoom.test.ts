@@ -100,6 +100,7 @@ describe("off costs nothing", () => {
     const importers = files(".").filter((file) => /from "(\.\.?\/)+(lib\/)?experiments\.ts"/.test(read(file)));
     expect(importers).toEqual([
       path.join("components", "SettingsControls.tsx"),
+      path.join("components", "shell", "SettingsShell.tsx"),
     ]);
     const controlsImporters = files(".").filter((file) => /from "(\.\.?\/)+SettingsControls\.tsx"/.test(read(file)));
     expect(controlsImporters).toEqual([

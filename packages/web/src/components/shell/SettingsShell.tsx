@@ -18,9 +18,11 @@ import "./SettingsShell.css";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Actor } from "@isocan/core";
 import { STITCH_PRESETS, type StitchPresetId } from "@isocan/core/stitch-tokens";
+import { EXPERIMENTS } from "../../lib/experiments.ts";
+import { DISPLAY_SWITCHES, HIDEABLE } from "../../lib/hideable.ts";
 import { openUiDevtools } from "../../lib/uitweaks.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
-import { ChromeControls, ExperimentsList, ThemePicker } from "../SettingsControls.tsx";
+import { ChromeControls, ExperimentsList, THEME_OPTIONS, ThemePicker } from "../SettingsControls.tsx";
 
 const KeysDialog = lazy(() => import("../KeysDialog.tsx").then((m) => ({ default: m.KeysDialog })));
 
