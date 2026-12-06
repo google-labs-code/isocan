@@ -138,7 +138,7 @@ import { revealItem, zoomBy, zoomTo100, zoomToFit, zoomToSelection } from "../li
 import { findNextItem, nearestToPoint, type Direction } from "../lib/spatialnav.ts";
 import { screenToWorld } from "../lib/viewport.ts";
 import { DesignComparisonHost } from "../components/DesignComparisonButton.tsx";
-import { MainThreadPanel } from "../components/MainThreadPanel.tsx";
+import { MainThreadPanel } from "../components/LazyMainThreadPanel.tsx";
 import { RailStrip } from "../components/RailStrip.tsx";
 import { chatHiddenNow, embeddedNow, openPanel } from "../lib/panels.ts";
 import { restoreReactionBar } from "../lib/reactionbar.ts";

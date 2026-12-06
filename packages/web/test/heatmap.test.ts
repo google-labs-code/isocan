@@ -44,7 +44,8 @@ describe("placing a mark", () => {
     const press = view.slice(view.indexOf("if (ui.stamp && onWall)"), view.indexOf("if (commentMode) {"));
     expect(press).toContain("(e.clientX - rect.left) / rect.width");
     expect(press).toContain('{ type: "item.react", itemId: item.id, emoji: ui.stamp, on: true, at }');
-    expect(view).toContain("const onWall = mark !== null && wall;");
+    expect(view).toContain("const { votesHidden, onWall, mark, roundMarks } = useItemSprint(item);");
+    expect(lib).toContain("const onWall = state !== null && mark !== null && wallIdsFor(canvas, state).has(item.id);");
   });
 
   it("is the same op the terminal writes", () => {
@@ -70,7 +71,8 @@ describe("the curtain is on the wall only", () => {
   it("asks per item whether it is on the wall, folding the wall once per canvas", () => {
     expect(lib).toContain("export function useVotesHiddenOn(item: Item): boolean");
     expect(lib).toContain("wallMemo.canvas === canvas && wallMemo.commentId === state.commentId");
-    expect(view).toContain("const votesHidden = useVotesHiddenOn(item);");
+    expect(lib).toContain("(state !== null && hidesVotes(state, nowMs) && wallIdsFor(canvas, state).has(item.id))");
+    expect(view).toContain("const { votesHidden, onWall, mark, roundMarks } = useItemSprint(item);");
     expect(reactions).toContain("const veiled = useVotesHiddenOn(item);");
     expect(reactions).not.toContain("hidesVotes(sprint, nowMs)");
   });

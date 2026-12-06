@@ -30,16 +30,20 @@ function withAim(then: (aim: typeof import("../lib/aim.ts")) => void): void {
   aimLoading = true;
   void import("../lib/aim.ts").then((loaded) => { aimModule = loaded; aimPending?.(loaded); aimPending = null; }, () => { aimLoading = false; });
 }
-import { Suspense, forwardRef, lazy, useEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes } from "react";
+import { Suspense, forwardRef, lazy, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type HTMLAttributes } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useNavigate } from "react-router-dom";
-import type { Actor } from "@isocan/core";
+import type { Actor, CanvasContents } from "@isocan/core";
 import { groundIsPlace, hasGround, isArea, parseUriList, reachHeld } from "@isocan/core";
 import { actorColor } from "../lib/colors.ts";
 import { publishCursor, setNotice, useCanvasStore } from "../stores/canvasStore.ts";
 import { useSettling } from "../lib/settling.ts";
 import { useViewportLookahead } from "../lib/lookahead.ts";
 import { type Tool, useUiStore } from "../stores/uiStore.ts";
-import { pan, pinch, pinchFactor, screenToWorld, worldToScreen, zoomAt, type TwoPoints, type Viewport } from "../lib/viewport.ts";
+import { useGestureStore } from "../stores/gestureStore.ts";
+import { useViewportStore } from "../stores/viewportStore.ts";
+import { pan, pinch, pinchFactor, screenToWorld, zoomAt, type TwoPoints, type Viewport } from "../lib/viewport.ts";
+import { GuideLines, MarqueeRect, useViewportVirtualization } from "./ViewportOverlays.tsx";
 import { moduleDropFor } from "../modules.ts";
 import { creationDestination, selectCreatedItems } from "../lib/groupplacement.ts";
 import { newGroupId } from "@isocan/core";
@@ -125,8 +129,23 @@ import { ModuleUnderlays } from "./ModuleUnderlays.tsx";
  * sheet and their keys arrive only where it finds one.
  */
 const ProposalMarks = lazy(() => import("./ProposalMarks.tsx"));
+const hasProposalsCache = new WeakMap<CanvasContents, boolean>();
+function canvasHasProposals(canvas: CanvasContents | null | undefined): boolean {
+  if (!canvas) return false;
+  const cached = hasProposalsCache.get(canvas);
+  if (cached !== undefined) return cached;
+  let found = false;
+  for (const item of Object.values(canvas.items)) {
+    if (item.properties?.proposal || item.properties?.handoff) {
+      found = true;
+      break;
+    }
+  }
+  hasProposalsCache.set(canvas, found);
+  return found;
+}
 function ProposalsWhenAny({ canvasId, actor }: { canvasId: string; actor: Actor }) {
-  const any = useCanvasStore((s) => Object.values((s.past?.canvas ?? s.canvas)?.items ?? {}).some((i) => i.properties?.proposal || i.properties?.handoff));
+  const any = useCanvasStore((s) => canvasHasProposals(s.past?.canvas ?? s.canvas));
   return any ? <Suspense fallback={null}><ProposalMarks canvasId={canvasId} actor={actor} /></Suspense> : null;
 }
 import { CursorLayer } from "./CursorLayer.tsx";
@@ -172,7 +191,9 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
    * never written to — a tail landing while somebody is looking at last
    * Tuesday must not be folded onto last Tuesday.
    */
-  const canvas = useCanvasStore((s) => s.past?.canvas ?? s.canvas);
+  // Decoupled from `s.canvas` so remote item moves/edits never re-render
+  // `CanvasViewport` or reconcile all 250 items; `ItemList` + `ItemSlot` below
+  // subscribe granularly per item.
   /* Only to SAY it is the past — the write door in the store is what
      actually refuses changes. */
   const inPast = useCanvasStore((s) => s.past !== null);
@@ -1065,8 +1086,16 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
         zoomPrevTool.current = null;
       }
     }
+    function onCancel(ev: PointerEvent) {
+      el.releasePointerCapture(ev.pointerId);
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onCancel);
+      useUiStore.getState().setMarquee(null);
+    }
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onCancel);
   }
 
   /** Figma-style rubber-band: live intersection hit-test; shift adds to the
@@ -1080,7 +1109,8 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
     const startWorld = screenToWorld(ui.viewport, e.clientX, e.clientY);
     // ⌘ over a frame's open space: a selection box among ITS members, so the
     // scope steps into that frame first (groups-by-hand phase 2).
-    const into = reachHeld(e) && canvas && groupsEnabled() ? groupDropTarget(canvas, startWorld, []) : null;
+    const liveCanvas = useCanvasStore.getState().canvas;
+    const into = reachHeld(e) && liveCanvas && groupsEnabled() ? groupDropTarget(liveCanvas, startWorld, []) : null;
     if (into && into.id !== ui.activeGroupId) ui.setActiveGroup(into.id);
     leaveGroupAtPoint(startWorld);
     // Leaving scope clears its child selection before Shift captures a base.
@@ -1114,6 +1144,7 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
       el.releasePointerCapture(ev.pointerId);
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onUp);
       const state = useUiStore.getState();
       state.setMarquee(null);
       // Plain background click: clear selection / close things. Shared with
@@ -1123,6 +1154,7 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
     }
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onUp);
   }
 
   async function onDrop(e: React.DragEvent) {
@@ -1133,7 +1165,8 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
     const files = Array.from(e.dataTransfer.files);
     const ui = useUiStore.getState();
     const world = screenToWorld(ui.viewport, e.clientX, e.clientY);
-    const target = !e.altKey && canvas && groupsEnabled() ? groupDropTarget(canvas, world, []) : null;
+    const liveCanvas = useCanvasStore.getState().canvas;
+    const target = !e.altKey && liveCanvas && groupsEnabled() ? groupDropTarget(liveCanvas, world, []) : null;
     const destination = { ...creationDestination(target?.id ?? ui.activeGroupId), ...(target ? { groupPlacement: groupDropPolicy(target, world) } : {}) };
     ui.setGroupDropTarget(null);
 
@@ -1232,27 +1265,19 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
 
   function reachableVersionTarget(element: HTMLElement) {
     const id = element.closest?.("[data-item-id]")?.getAttribute("data-item-id");
-    const item = id ? canvas?.items[id] : undefined;
+    const currentCanvas = useCanvasStore.getState().canvas;
+    const item = id ? currentCanvas?.items[id] : undefined;
     if (!item || isGroupItem(item)) return null;
-    return !groupsEnabled() || (canvas && groupScopedRoot(canvas, item.id, useUiStore.getState().activeGroupId) === item.id) ? item : null;
+    return !groupsEnabled() || (currentCanvas && groupScopedRoot(currentCanvas, item.id, useUiStore.getState().activeGroupId) === item.id) ? item : null;
   }
 
-  // Areas first, so everything placed on a sheet paints over it: items are
-  // siblings at one z-index, and DOM order is the only order there is. A
-  // stable sort keeps the rest as they were. Once per canvas (cleanup RP-9,
-  // 27 Sep 2026): it ran, `groupAncestors` and all, on every pan frame.
-  // A stacked group's members are drawn in its pile, not here — except one in
-  // the hand, being ⌘-dragged out of the opened stack (groups-by-hand phase 4).
-  const held = useUiStore((s) => s.groupPreview?.lift);
-  const items = useMemo(() => canvas
-    ? Object.values(canvas.items).filter((item) => (!presentation?.isolate || presentation.items[item.id]) && (!groupUnderStack(canvas, item.id) || held?.includes(item.id))).sort((a, b) => Number(isArea(b) || isGroupItem(b)) - Number(isArea(a) || isGroupItem(a)) || (isGroupItem(a) && isGroupItem(b) ? groupAncestors(canvas, a.id).length - groupAncestors(canvas, b.id).length : 0))
-    : [], [canvas, presentation, held]);
-  useViewportLookahead(canvasId, items, ref);
+  useViewportLookahead(canvasId, ref);
+  const worldRef = useRef<HTMLDivElement | null>(null);
+  useViewportVirtualization(worldRef);
 
   return (
-    <Follows
+    <div
       ref={ref}
-      paint={grid}
       data-current-node={currentNode}
       className={`canvas-viewport${isPlace ? " themed" : ""}${panning ? " panning" : ""}${commentMode ? " comment-mode" : ""}${stamp ? " stamping" : ""}${activeTool === "hand" ? " hand" : ""}${activeTool === "zoom" ? " zoom" : ""}${activeTool === "pen" ? " pen" : ""}${activeTool === "text" ? " text-tool" : ""}${
         activeTool === "select" && !commentMode ? " own-cursor-on" : ""
@@ -1306,15 +1331,19 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
         e.preventDefault();
         dragAlive();
         const ui = useUiStore.getState();
-        const target = !e.altKey && canvas && groupsEnabled() ? groupDropTarget(canvas, screenToWorld(ui.viewport, e.clientX, e.clientY), []) : null;
+        const liveCanvas = useCanvasStore.getState().canvas;
+        const target = !e.altKey && liveCanvas && groupsEnabled() ? groupDropTarget(liveCanvas, screenToWorld(ui.viewport, e.clientX, e.clientY), []) : null;
         const fileCount = e.dataTransfer.files.length || Array.from(e.dataTransfer.items ?? []).filter((item) => item.kind === "file").length;
         const version = fileCount === 1 ? reachableVersionTarget(e.target as HTMLElement) : null;
-        const destination = target ?? (ui.activeGroupId ? canvas?.items[ui.activeGroupId] : null);
+        const destination = target ?? (ui.activeGroupId ? liveCanvas?.items[ui.activeGroupId] : null);
         ui.setGroupDropTarget(version ? null : destination?.id ?? null);
         setDropMessage(version ? `Drop to add a version of ${version.title}` : destination ? `Drop to add to ${destination.title}` : "Drop to add to the canvas");
       }}
       onDrop={onDrop}
     >
+      {/* GPU-composited tiled dot grid sits behind any themed ground and
+          translates modulo pitch via translate3d for zero-repaint panning. */}
+      {!isPlace && <Follows className="viewport-dot-grid" aria-hidden="true" paint={dotGrid} />}
       {/* Under everything, including the glow: the ground is the thing the
           canvas stands on, not something drawn over it (#195). */}
       {themed && (
@@ -1323,28 +1352,16 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
         </Suspense>
       )}
       <CursorGlow />
-      <Follows paint={world} className={`world${railPanning ? " rail-panning" : ""}${inPast ? " in-past" : ""}`}>
+      <Follows ref={worldRef} paint={world} className={`world${railPanning ? " rail-panning" : ""}${inPast ? " in-past" : ""}`}>
         {/* Before the items, so a line passes UNDER the nodes it joins — a
             map node is chromeless text, and a line over it strikes through
             the words. */}
         <ModuleUnderlays canvasId={canvasId} actor={actor} />
         <ProposalsWhenAny canvasId={canvasId} actor={actor} />
-        {currentNode && canvas?.items[currentNode] && <div className="phone-current-node" aria-label="Current node" style={{ left: canvas.items[currentNode]!.x, top: canvas.items[currentNode]!.y, width: canvas.items[currentNode]!.width, height: canvas.items[currentNode]!.height }} />}
+        {currentNode && <CurrentNodeBox nodeId={currentNode} />}
 
-        {items.map((item) => (
-          <ItemView
-            key={item.id}
-            item={item}
-            canvasId={canvasId}
-            actor={actor}
-            settling={settling.has(item.id)}
-          />
-        ))}
-        {fannedItemId && canvas?.items[fannedItemId] && (
-          <Suspense fallback={null}>
-            <VersionFanOut item={presentedItem(canvas.items[fannedItemId]!, presentation)} canvasId={canvasId} actor={actor} />
-          </Suspense>
-        )}
+        <ItemList canvasId={canvasId} actor={actor} settling={settling} />
+        {fannedItemId && <FannedOverlay itemId={fannedItemId} canvasId={canvasId} actor={actor} />}
         <InkLayer />
         {canEdit && <TextComposerWhenOpen canvasId={canvasId} actor={actor} />}
       </Follows>
@@ -1364,7 +1381,86 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
           />
         </Suspense>
       )}
-    </Follows>
+    </div>
+  );
+}
+
+const ItemSlot = memo(function ItemSlot({
+  itemId,
+  canvasId,
+  actor,
+  settling,
+}: {
+  itemId: string;
+  canvasId: string;
+  actor: Actor;
+  settling: boolean;
+}) {
+  const item = useCanvasStore((s) => (s.past?.canvas ?? s.canvas)?.items[itemId]);
+  if (!item) return null;
+  return <ItemView item={item} canvasId={canvasId} actor={actor} settling={settling} />;
+});
+
+/**
+ * Renders the ordered item list with `useShallow` on item IDs only, so moving
+ * or editing a single item remotely never re-renders `CanvasViewport` or
+ * reconciles the other 249 `<ItemView>`s.
+ */
+const ItemList = memo(function ItemList({
+  canvasId,
+  actor,
+  settling,
+}: {
+  canvasId: string;
+  actor: Actor;
+  settling: ReadonlySet<string>;
+}) {
+  const presentation = usePresentation();
+  const held = useGestureStore((s) => s.groupPreview?.lift);
+  const itemIds = useCanvasStore(
+    useShallow((s) => {
+      const canvas = s.past?.canvas ?? s.canvas;
+      if (!canvas) return [];
+      const list = Object.values(canvas.items).filter(
+        (item) => (!presentation?.isolate || presentation.items[item.id]) && (!groupUnderStack(canvas, item.id) || held?.includes(item.id)),
+      );
+      list.sort(
+        (a, b) =>
+          Number(isArea(b) || isGroupItem(b)) - Number(isArea(a) || isGroupItem(a)) ||
+          (a.containerId || b.containerId ? groupAncestors(canvas, a.id).length - groupAncestors(canvas, b.id).length : 0),
+      );
+      return list.map((item) => item.id);
+    }),
+  );
+  return (
+    <>
+      {itemIds.map((id) => (
+        <ItemSlot key={id} itemId={id} canvasId={canvasId} actor={actor} settling={settling.has(id)} />
+      ))}
+    </>
+  );
+});
+
+function CurrentNodeBox({ nodeId }: { nodeId: string }) {
+  const item = useCanvasStore((s) => (s.past?.canvas ?? s.canvas)?.items[nodeId]);
+  if (!item) return null;
+  return (
+    <div
+      className="phone-current-node"
+      aria-label="Current node"
+      style={{ left: item.x, top: item.y, width: item.width, height: item.height }}
+    />
+  );
+}
+
+function FannedOverlay({ itemId, canvasId, actor }: { itemId: string; canvasId: string; actor: Actor }) {
+  const presentation = usePresentation();
+  const item = useCanvasStore((s) => (s.past?.canvas ?? s.canvas)?.items[itemId]);
+  if (!item) return null;
+  return (
+    <Suspense fallback={null}>
+      <VersionFanOut item={presentedItem(item, presentation)} canvasId={canvasId} actor={actor} />
+    </Suspense>
   );
 }
 
@@ -1381,100 +1477,92 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
  * follow the camera (cursors, comments, guides, the radar) subscribe to it
  * themselves, as they already did.
  */
-const Follows = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { paint: (viewport: Viewport) => CSSProperties; "data-current-node"?: string | undefined }>(function Follows({ paint, ...rest }, ref) {
-  const viewport = useUiStore((s) => s.viewport);
-  return <div ref={ref} {...rest} style={paint(viewport)} />;
-});
-
-const grid = (viewport: Viewport): CSSProperties => ({
-  backgroundSize: `${22 * viewport.scale}px ${22 * viewport.scale}px`,
-  backgroundPosition: `${viewport.tx}px ${viewport.ty}px`,
-});
-
-const world = (viewport: Viewport) =>
-  ({
-    transform: `translate(${viewport.tx}px, ${viewport.ty}px) scale(${viewport.scale})`,
-    // World-space chrome divides by this so a 2px outline is 2px on
-    // SCREEN at any zoom, the way the counter-scaled titlebar already
-    // is. Everything inside .world is measured in world units, so a
-    // literal `2px` here is 2 world px — 0.3 of a screen pixel at 16%.
-    "--scale": viewport.scale,
-  }) as CSSProperties;
-
 /**
- * Alignment guides: while an item is in your hand, a line for every edge or
- * center it has settled onto. They run the whole viewport rather than just
- * between the two items — at canvas zooms you are usually aligning something
- * to a neighbour that is off screen, and a line you cannot see is no help.
+ * **What follows the camera, and nothing else** (cleanup RP-9, 27 Sep 2026;
+ * upgraded to imperative DOM style sync on 5 Dec 2026).
+ *
+ * Subscribes directly to `useUiStore` in `useLayoutEffect` and mutates the
+ * DOM node's `transform` / `backgroundPosition` without triggering React
+ * re-renders on every pan/zoom frame, and only writes `--scale` /
+ * `backgroundSize` when `viewport.scale` actually changes (never during pan).
  */
-function GuideLines() {
-  const guides = useUiStore((s) => s.guides);
-  const spacing = useUiStore((s) => s.spacing);
-  const viewport = useUiStore((s) => s.viewport);
-  if (guides.length === 0 && spacing.length === 0) return null;
-  return (
-    <>
-      {spacing.flatMap((measure) =>
-        measure.gaps.map(([from, to], i) => {
-          // A bar with end caps across the gap: the mark that says this
-          // distance and the one on the other side are the same.
-          const a = worldToScreen(
-            viewport,
-            measure.axis === "x" ? from : measure.at,
-            measure.axis === "x" ? measure.at : from,
-          );
-          const b = worldToScreen(
-            viewport,
-            measure.axis === "x" ? to : measure.at,
-            measure.axis === "x" ? measure.at : to,
-          );
-          return (
-            <div
-              key={`${measure.axis}${i}`}
-              className={`spacing spacing-${measure.axis}`}
-              style={
-                measure.axis === "x"
-                  ? { left: a.x, top: a.y, width: Math.max(b.x - a.x, 0) }
-                  : { left: a.x, top: a.y, height: Math.max(b.y - a.y, 0) }
-              }
-            />
-          );
-        }),
-      )}
-      {guides.map((guide) =>
-        guide.axis === "x" ? (
-          <div
-            key={`x${guide.at}`}
-            className="guide guide-v"
-            style={{ left: worldToScreen(viewport, guide.at, 0).x }}
-          />
-        ) : (
-          <div
-            key={`y${guide.at}`}
-            className="guide guide-h"
-            style={{ top: worldToScreen(viewport, 0, guide.at).y }}
-          />
-        ),
-      )}
-    </>
-  );
-}
+type ViewportPainter = (el: HTMLDivElement, viewport: Viewport, prevScale: number | null) => void;
 
-function MarqueeRect() {
-  const marquee = useUiStore((s) => s.marquee);
-  const viewport = useUiStore((s) => s.viewport);
-  if (!marquee) return null;
-  const a = worldToScreen(viewport, marquee.x1, marquee.y1);
-  const b = worldToScreen(viewport, marquee.x2, marquee.y2);
-  return (
-    <div
-      className="marquee"
-      style={{
-        left: Math.min(a.x, b.x),
-        top: Math.min(a.y, b.y),
-        width: Math.abs(b.x - a.x),
-        height: Math.abs(b.y - a.y),
-      }}
-    />
+const Follows = forwardRef<HTMLDivElement, HTMLAttributes<HTMLDivElement> & { paint: ViewportPainter; "data-current-node"?: string | undefined }>(function Follows({ paint, ...rest }, ref) {
+  const localRef = useRef<HTMLDivElement | null>(null);
+  const setRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      localRef.current = node;
+      if (typeof ref === "function") ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref],
   );
-}
+  useLayoutEffect(() => {
+    const el = localRef.current;
+    if (!el) return;
+    let prevScale: number | null = null;
+    const apply = (vp: Viewport) => {
+      paint(el, vp, prevScale);
+      prevScale = vp.scale;
+    };
+    apply(useViewportStore.getState().viewport);
+    return useViewportStore.subscribe((s, prev) => {
+      if (s.viewport === prev.viewport) return;
+      apply(s.viewport);
+    });
+  }, [paint]);
+  return <div ref={setRef} {...rest} />;
+});
+
+const dotGrid: ViewportPainter = (el, viewport, prevScale) => {
+  const pitch = Math.max(4, 22 * viewport.scale);
+  if (prevScale !== viewport.scale) {
+    el.style.backgroundSize = `${pitch}px ${pitch}px`;
+    const pad = `${-pitch}px`;
+    el.style.top = pad;
+    el.style.left = pad;
+    el.style.right = pad;
+    el.style.bottom = pad;
+  }
+  const ox = ((viewport.tx % pitch) + pitch) % pitch;
+  const oy = ((viewport.ty % pitch) + pitch) % pitch;
+  el.style.transform = `translate3d(${ox}px, ${oy}px, 0)`;
+};
+
+const worldScaleState = new WeakMap<HTMLDivElement, { cssScale: number; timer: ReturnType<typeof setTimeout> | null }>();
+
+const world: ViewportPainter = (el, viewport, prevScale) => {
+  el.style.transform = `translate(${viewport.tx}px, ${viewport.ty}px) scale(${viewport.scale})`;
+  if (prevScale !== viewport.scale) {
+    // World-space chrome divides by this so a 2px outline is 2px on SCREEN at
+    // any zoom. Only written on zoom (never pan), and quantized to 8% steps
+    // while actively zooming with an exact 100ms settle write so 60Hz wheel
+    // zooms don't invalidate inherited custom properties across 6,000+ nodes
+    // on every single frame.
+    let state = worldScaleState.get(el);
+    if (!state) {
+      state = { cssScale: Number.NaN, timer: null };
+      worldScaleState.set(el, state);
+    }
+    const relDiff = Number.isFinite(state.cssScale)
+      ? Math.abs(viewport.scale - state.cssScale) / Math.max(state.cssScale, 1e-4)
+      : Infinity;
+    if (relDiff >= 0.08) {
+      state.cssScale = viewport.scale;
+      el.style.setProperty("--scale", String(viewport.scale));
+      if (state.timer !== null) {
+        clearTimeout(state.timer);
+        state.timer = null;
+      }
+    } else {
+      if (state.timer !== null) clearTimeout(state.timer);
+      const exact = viewport.scale;
+      state.timer = setTimeout(() => {
+        state!.timer = null;
+        state!.cssScale = exact;
+        el.style.setProperty("--scale", String(exact));
+      }, 100);
+    }
+  }
+};
