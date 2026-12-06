@@ -23,7 +23,7 @@ const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.met
 const chip = read("../src/components/SprintChip.tsx");
 const lib = read("../src/lib/sprint.ts");
 const menu = read("../src/lib/menuentries.tsx");
-const css = read("../src/styles.css");
+const css = read("../src/components/sprint-chip.css");
 // Read the actual instructions an agent receives, independent of their source-file layout.
 const skill = findCommand(DEFAULT_COMMANDS, "sprint")?.body;
 
