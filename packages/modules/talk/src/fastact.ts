@@ -57,7 +57,7 @@
  */
 import { canonicalCall, decide, describeAct, fastPathQuestions, modelAct, readProposal, sameAct, saysANumber, type CanonicalAct, type Thresholds } from "./fastpath.ts";
 import type { ShadowDeps, ShadowTurn } from "./shadow.ts";
-import type { SnapshotItem } from "./live.ts";
+import type { SnapshotItem } from "@isocan/core/voice-live";
 
 /**
  * **How long a model tool call may be held** waiting on the fast path. Jev's

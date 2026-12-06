@@ -120,8 +120,11 @@ module leaves nothing that is not already a file or a comment.
 
 ## Duplicated, deliberately
 
-`src/live.ts` and `src/audio.ts` are copies of
-`packages/voice-agent/src/live.ts` and `voiceAudio.ts` (Paul, 16 Sep 2026) —
+`src/audio.ts` is a copy of `packages/voice-agent/src/voiceAudio.ts`
+(Paul, 16 Sep 2026) — the pure DSP (`@isocan/core/voice-dsp`) and browser-safe
+Live provider face (`@isocan/core/voice-live`) are imported directly from core,
+leaving only browser audio I/O duplicated so the talk module stays independent
+of the voice-agent harness package.
 the module carries no dependency on the harness package. The harness files
 remain the owners; **when either changes, reconcile the copies by hand**.
 Both copies say so in their headers.
