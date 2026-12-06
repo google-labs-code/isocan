@@ -277,7 +277,7 @@ export const OPERATOR_LOOK_ROUTE = "/api/operator/canvases/:id/look";
  * opening its own copy. So it is a second, small read beside the list, empty
  * on nearly every home, and the list keeps its shape.
  */
-export const TAKEDOWNS_ROUTE = "/api/takedowns";
+export { TAKEDOWNS_CANVAS_PARAM, TAKEDOWNS_ROUTE } from "./errors.ts";
 
 /**
  * What `GET {@link TAKEDOWNS_ROUTE}` answers.
@@ -299,8 +299,7 @@ export interface TakedownsResponse {
   takedowns: TakedownNotice[];
 }
 
-/** `GET /api/takedowns?canvas=<id>` — one canvas, for anybody who asks. */
-export const TAKEDOWNS_CANVAS_PARAM = "canvas";
+
 
 /**
  * **How long a look lasts** — an hour (design, "The look": *the door honours

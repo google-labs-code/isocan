@@ -55,7 +55,7 @@ interface HomageWords {
 }
 
 /** Words of a credit that are not a name — never counted against an agent's. */
-const NOT_A_NAME = new Set(["and", "the", "design", "studio", "after"]);
+const NOT_A_NAME = /* @__PURE__ */ new Set(["and", "the", "design", "studio", "after"]);
 
 /** The words of a person's name that an agent's name may not carry. */
 function nameWords(person: string): string[] {
