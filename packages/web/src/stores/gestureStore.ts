@@ -17,7 +17,9 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import type { GroupBox } from "@isocan/core";
+import type { Viewport } from "../lib/viewport.ts";
 import type { DragState, ResizeState } from "./uiStore.ts";
+import { useViewportStore } from "./viewportStore.ts";
 
 export type GroupPreviewState = { id: string; boxes: ReadonlyMap<string, GroupBox>; lift?: readonly string[] };
 
@@ -131,4 +133,29 @@ export function useItemGesture(itemId: string): ItemGestureSlice {
     [itemId],
   );
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+// Keep `useViewportStore` + `useSettledScaleStore` + `useGestureStore` in sync
+// if a caller (e.g. a test) writes `useUiStore.setState(...)` directly.
+export function syncUiDerivedStores<S extends GestureStoreState & { viewport: Viewport }>(store: {
+  subscribe: (listener: (state: S, prevState: S) => void) => () => void;
+}): void {
+  store.subscribe((s, prev) => {
+    if (s.viewport !== prev.viewport) {
+      useViewportStore.getState().setViewport(s.viewport);
+    }
+    if (
+      s.drag !== prev.drag ||
+      s.groupPreview !== prev.groupPreview ||
+      s.resize !== prev.resize ||
+      s.makeRoomOffsets !== prev.makeRoomOffsets
+    ) {
+      publishGesturePatch({
+        drag: s.drag,
+        groupPreview: s.groupPreview,
+        resize: s.resize,
+        makeRoomOffsets: s.makeRoomOffsets,
+      });
+    }
+  });
 }

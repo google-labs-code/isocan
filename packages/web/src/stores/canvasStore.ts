@@ -1464,10 +1464,7 @@ function openSocket(canvasId: string): void {
         reg.actorNames !== prev.actorNames ||
         reg.actorJoins !== prev.actorJoins
       ) {
-        useCanvasStore.setState({
-          sessions: nextSessions,
-          ...reg,
-        });
+        useCanvasStore.setState({ sessions: nextSessions, ...reg });
       }
       // Somebody is dragging: the viewer that draws it, fetched the first time.
       if (others.some((session) => session.drag)) void import("../lib/livedrag.ts");

@@ -23,7 +23,7 @@ import type { Clipboard } from "../lib/clipboard.ts";
 import type { MenuEntry } from "../components/ContextMenu.tsx";
 import type { Guide, SpacingGuide } from "../lib/snap.ts";
 import type { Viewport } from "../lib/viewport.ts";
-import { publishGesturePatch } from "./gestureStore.ts";
+import { publishGesturePatch, syncUiDerivedStores } from "./gestureStore.ts";
 import { useViewportStore } from "./viewportStore.ts";
 import { chooseMinimap, minimapShown, narrowNow, type MinimapFold } from "../lib/minimapfold.ts";
 import { readChatAt, type ChatAt } from "../lib/chatplace.ts";
@@ -760,10 +760,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     fannedItemId: null,
     drag: null,
     makeRoomOffsets: null,
-    setMakeRoomOffsets: (makeRoomOffsets) => {
-      get().makeRoomOffsets = makeRoomOffsets;
-      publishGesturePatch({ makeRoomOffsets });
-    },
+    setMakeRoomOffsets: (makeRoomOffsets) => { get().makeRoomOffsets = makeRoomOffsets; publishGesturePatch({ makeRoomOffsets }); },
     holdLiftedId: null,
     setHoldLiftedId: (holdLiftedId) => set({ holdLiftedId }),
     resize: null,
@@ -850,20 +847,15 @@ export const useUiStore = create<UiStore>((set, get) => {
     newsOpen: false,
     followSessionId: null,
     // Every existing caller of setViewport is a user gesture (wheel, drag,
-    // zoom buttons, a jump) — each one hands the camera back to the user.
-    // Camera ticks publish on `useViewportStore` so 250 ItemViews' `useUiStore`
-    // selectors stay completely silent during pan/zoom; `get().viewport` is
-    // updated in place for imperative readers.
+    // zoom buttons, a jump) — each one hands the camera back to the user;
+    // camera ticks publish on `useViewportStore` so ItemViews stay silent.
     setViewport: (viewport) => {
       const cur = get();
       cur.viewport = viewport;
       useViewportStore.getState().setViewport(viewport);
       if (cur.followSessionId !== null) set({ viewport, followSessionId: null });
     },
-    followViewport: (viewport) => {
-      get().viewport = viewport;
-      useViewportStore.getState().setViewport(viewport);
-    },
+    followViewport: (viewport) => { get().viewport = viewport; useViewportStore.getState().setViewport(viewport); },
     setFollow: (followSessionId) => set({ followSessionId }),
     select: (itemId) => set((s) => selectionSideEffects(s, itemId === null ? [] : [itemId])),
     setSelection: (itemIds) => set((s) => selectionSideEffects(s, itemIds)),
@@ -877,32 +869,15 @@ export const useUiStore = create<UiStore>((set, get) => {
         ),
       ),
     setFanned: (fannedItemId) => set({ fannedItemId }),
-    setDrag: (drag) => {
-      get().drag = drag;
-      publishGesturePatch({ drag });
-    },
-    setResize: (resize) => {
-      get().resize = resize;
-      publishGesturePatch({ resize });
-    },
-    setGroupPreview: (groupPreview) => {
-      get().groupPreview = groupPreview;
-      publishGesturePatch({ groupPreview });
-    },
+    setDrag: (drag) => { get().drag = drag; publishGesturePatch({ drag }); },
+    setResize: (resize) => { get().resize = resize; publishGesturePatch({ resize }); },
+    setGroupPreview: (groupPreview) => { get().groupPreview = groupPreview; publishGesturePatch({ groupPreview }); },
     setGroupDropTarget: (groupDropTargetId, groupDropOutId = null) =>
-      set((s) =>
-        s.groupDropTargetId === groupDropTargetId && s.groupDropOutId === groupDropOutId
-          ? s
-          : { groupDropTargetId, groupDropOutId },
-      ),
+      set((s) => (s.groupDropTargetId === groupDropTargetId && s.groupDropOutId === groupDropOutId ? s : { groupDropTargetId, groupDropOutId })),
     setAim: (aim) => set({ aim }),
     setMarquee: (marquee) => set({ marquee }),
     setGuides: (guides, spacing = []) =>
-      set((s) =>
-        guides.length === 0 && spacing.length === 0 && s.guides.length === 0 && s.spacing.length === 0
-          ? s
-          : { guides, spacing },
-      ),
+      set((s) => (guides.length === 0 && spacing.length === 0 && s.guides.length === 0 && s.spacing.length === 0 ? s : { guides, spacing })),
     setEntered: (enteredItemId) => set({ enteredItemId }),
     setActiveGroup: (activeGroupId) => set({ activeGroupId, enteredItemId: null, selectedItemIds: [] }),
     setGroupDialog: (groupDialog) => set({ groupDialog }),
@@ -1106,26 +1081,4 @@ export const useUiStore = create<UiStore>((set, get) => {
     },
   };
 });
-
-// Keep `useViewportStore` + `useSettledScaleStore` in sync if a caller (e.g. a
-// test) writes `useUiStore.setState({ viewport })` directly instead of calling
-// `setViewport`. Normal 60Hz pan/zoom mutates `cur.viewport` in place without
-// triggering `useUiStore.subscribe`, so this adds zero hot-path overhead.
-useUiStore.subscribe((s, prev) => {
-  if (s.viewport !== prev.viewport) {
-    useViewportStore.getState().setViewport(s.viewport);
-  }
-  if (
-    s.drag !== prev.drag ||
-    s.groupPreview !== prev.groupPreview ||
-    s.resize !== prev.resize ||
-    s.makeRoomOffsets !== prev.makeRoomOffsets
-  ) {
-    publishGesturePatch({
-      drag: s.drag,
-      groupPreview: s.groupPreview,
-      resize: s.resize,
-      makeRoomOffsets: s.makeRoomOffsets,
-    });
-  }
-});
+syncUiDerivedStores(useUiStore);
