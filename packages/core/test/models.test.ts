@@ -20,6 +20,7 @@ import { IMAGE_MODEL_DEFAULT } from "../src/mood.ts";
 import { SUMMARY_MODEL } from "../src/semantic-zoom.ts";
 import {
   bareModelId,
+  DEFAULT_THINKING_FOR_SLOT,
   describeModelCatalog,
   isModelRole,
   MODEL_ROLES,
@@ -27,7 +28,14 @@ import {
   modelEnvVariable,
   modelFor,
   providerOf,
+  supportsThinking,
+  thinkingFor,
+  USER_MODEL_SETTINGS_MAX_BYTES,
+  USER_MODEL_SETTINGS_ROUTE,
+  validateUserModelSettings,
+  validateUserModelSettingsBody,
   type ModelRole,
+  type UserModelSettingsResponse,
 } from "../src/models.ts";
 import * as core from "../src/index.ts";
 
@@ -57,12 +65,22 @@ describe("the manifest", () => {
     expect(isModelRole(3)).toBe(false);
   });
 
-  it("marks what nothing in this build spends yet as reserved, on a Gemini default", () => {
-    for (const role of ["video", "music", "tts", "transcribe", "embedding"] as const) {
-      expect(MODELS[role].implemented, role).toBe(false);
+  it("marks all wired roles as implemented with Gemini defaults for media/chat/memory", () => {
+    for (const role of ["chat", "utility", "fastText", "decisions", "video", "music", "tts", "transcribe", "embedding"] as const) {
+      expect(MODELS[role].implemented, role).toBe(true);
       expect(providerOf(MODELS[role].id), role).toBe("gemini");
     }
     for (const role of ["image", "live", "judge", "summary", "text"] as const) expect(MODELS[role].implemented, role).toBe(true);
+    // ADR 0341: chat defaults to Gemini 4 Neon, utility to Gemini 4 Hydrogen (never climbing to Neon),
+    // fastText to 3.5 Flash-Lite, decisions to gemini-decision-1, video to GA Omni 1.2 / Veo -001.
+    expect(MODELS.chat.id).toBe("gemini-4-neon");
+    expect(MODELS.chat.fallbacks).toContain("gemini-4-hydrogen");
+    expect(MODELS.utility.id).toBe("gemini-4-hydrogen");
+    expect(MODELS.utility.fallbacks).not.toContain("gemini-4-neon");
+    expect(MODELS.fastText.id).toBe("gemini-3.5-flash-lite");
+    expect(MODELS.decisions.id).toBe("gemini-decision-1");
+    expect(MODELS.video.id).toBe("gemini-omni-1.2-flash");
+    expect(MODELS.video.fallbacks).toContain("veo-3.1-fast-generate-001");
   });
 
   it("never names a fallback that is the primary", () => {
@@ -175,7 +193,7 @@ describe("describeModelCatalog", () => {
     expect(lines.length).toBe(2 + MODEL_ROLES.length);
     for (const role of MODEL_ROLES) expect(text).toMatch(new RegExp(`^\\| ${role} \\| \`${MODELS[role].id.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\` \\|`, "m"));
     expect(text).toContain("| image | `gemini-nano-banana-2.1` | gemini | `gemini-3-pro-image` | wired |");
-    expect(text).toContain("| video | `gemini-omni-1.1-flash` | gemini | `veo-3.1-fast-generate-preview` | reserved |");
+    expect(text).toContain("| video | `gemini-omni-1.2-flash` | gemini | `veo-3.1-fast-generate-001` | wired |");
   });
 
   it("shows the environment's answer and which variable gave it", () => {
@@ -197,6 +215,8 @@ describe("the spenders read the manifest, and nothing moved", () => {
     judge: "jev-latest",
     chat: undefined,
     utility: undefined,
+    fastText: undefined,
+    decisions: undefined,
     embedding: undefined,
     video: undefined,
     music: undefined,
@@ -219,5 +239,64 @@ describe("the spenders read the manifest, and nothing moved", () => {
     expect(SUMMARY_MODEL).toBe(modelFor("summary").id);
     expect(IMAGE_MODEL_DEFAULT).toBe(modelFor("image").id);
     expect(JEV_MODEL).toBe(modelFor("judge").id);
+  });
+});
+
+describe("per-model thinking (OS1 ADR 0315)", () => {
+  it("omits thinkingConfig for standard Live and media models, and allows extended-thinking Live", () => {
+    expect(supportsThinking("models/gemini-3.8-live")).toBe(false);
+    expect(thinkingFor("live", "models/gemini-3.8-live")).toBeUndefined();
+    expect(supportsThinking("models/gemini-3.8-live-extended-thinking")).toBe(true);
+    expect(thinkingFor("live", "models/gemini-3.8-live-extended-thinking")).toBe(DEFAULT_THINKING_FOR_SLOT.live);
+    expect(supportsThinking("gemini-nano-banana-2.1")).toBe(false);
+    expect(supportsThinking("veo-3.1-fast-generate-preview")).toBe(false);
+    expect(supportsThinking("gemini-embedding-2")).toBe(false);
+  });
+
+  it("isolates per-model overrides so a Neon choice never leaks onto Hydrogen", () => {
+    const prefs = { code: { "gemini-4-neon": "low" as const } };
+    expect(thinkingFor("code", "gemini-4-neon", prefs)).toBe("low");
+    expect(thinkingFor("code", "gemini-4-hydrogen", prefs)).toBe("high");
+    expect(thinkingFor("chat", "gemini-4-neon", prefs)).toBe("medium");
+  });
+
+  it("enforces minEffort medium on openai:gpt-5.5-pro", () => {
+    expect(thinkingFor("chat", "openai:gpt-5.5-pro", { chat: { "gpt-5.5-pro": "low" } })).toBe("medium");
+    expect(thinkingFor("chat", "openai:gpt-5.5-pro", { chat: { "openai:gpt-5.5-pro": "off" } })).toBe("medium");
+    expect(thinkingFor("chat", "openai:gpt-5.5-pro", { chat: { "gpt-5.5-pro": "high" } })).toBe("high");
+  });
+});
+
+describe("per-account model settings (OS1 ADR 0329)", () => {
+  it("validates normalized settings and rejects unknown or unsafe keys", () => {
+    expect(USER_MODEL_SETTINGS_ROUTE).toBe("/api/me/model-settings");
+    expect(USER_MODEL_SETTINGS_MAX_BYTES).toBe(16 * 1024);
+    const ok = validateUserModelSettingsBody({
+      modelSettings: {
+        version: 1,
+        models: { chat: "gemini-4-neon", video: "veo-3.1-fast-generate-preview" },
+        thinking: { code: { "openai:gpt-5.5-pro": "high" } },
+      },
+      createOnly: true,
+    });
+    expect(ok.ok).toBe(true);
+    if (!ok.ok) return;
+    const response: UserModelSettingsResponse = { modelSettings: ok.modelSettings };
+    expect(response.modelSettings?.models?.chat).toBe("gemini-4-neon");
+    expect(ok.createOnly).toBe(true);
+    expect(ok.modelSettings.thinking?.code?.["gpt-5.5-pro"]).toBe("high");
+
+    expect(validateUserModelSettings({ version: 2 }).ok).toBe(false);
+    expect(validateUserModelSettings({ models: { bogus: "gemini-4-neon" } }).ok).toBe(false);
+    expect(validateUserModelSettings({ thinking: { code: { "gemini-4-neon": "ultra" } } }).ok).toBe(false);
+  });
+
+  it("gives userSettings precedence over env and manifest defaults", () => {
+    const res = modelFor("video", {
+      env: { ISOCAN_MODEL_VIDEO: "veo-3.1-fast-generate-001" },
+      userSettings: { version: 1, models: { video: "gemini-omni-1.2-flash" } },
+    });
+    expect(res.id).toBe("gemini-omni-1.2-flash");
+    expect(res.source).toBe("user");
   });
 });
