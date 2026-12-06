@@ -580,7 +580,7 @@ function slideLabel(items: readonly Item[]): string {
  * the mark's key both land here, so the two doors are one act. One gesture is
  * one op group, so one ⌘Z; the items already right are not written.
  */
-export async function toggleModuleMark(mark: ModuleMark, items: readonly Item[], canvasId: string, actor: Actor): Promise<void> {
+async function toggleModuleMark(mark: ModuleMark, items: readonly Item[], canvasId: string, actor: Actor): Promise<void> {
   const { on, changing } = moduleMarkIntent(items, mark.property);
   if (changing.length === 0) return;
   const group = newGroupId();
