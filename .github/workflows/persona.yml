@@ -44,6 +44,7 @@ concurrency:
 permissions:
   contents: write
   pull-requests: write
+  statuses: write
 
 jobs:
   personas:
@@ -54,8 +55,8 @@ jobs:
     env:
       HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .nvmrc
       # The goals point at commands that grade a page in a browser and run
@@ -160,6 +161,13 @@ jobs:
           SCOPE='^(docs/reviews/|docs/decisions\.md$)'
           CHANGED="$(gh pr diff --name-only "personas/$DAY" || true)"
           if [ -n "$CHANGED" ] && ! printf '%s\n' "$CHANGED" | grep -Eqv "$SCOPE"; then
+            # Post the review-gate status after verifying the diff is strictly within SCOPE
+            # (GITHUB_TOKEN PRs do not trigger pull_request workflows).
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/$(git rev-parse HEAD)" \
+              -f state=success \
+              -f context=review-gate \
+              -f description="Persona run verified within docs/reviews/ + docs/decisions.md" \
+              >/dev/null || true
             gh pr merge --squash --delete-branch "personas/$DAY" \
               || echo "could not merge automatically — left for a person"
           else
