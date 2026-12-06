@@ -24,6 +24,10 @@ export const PROTOTYPE_PROPS = {
   multiFile: "prototype.multiFile",
   sourceHost: "prototype.sourceHost",
   sourcePath: "prototype.sourcePath",
+  /** Explicit document role (`"spec" | "brief" | "plan"` — OS1 ADR 0352 D1). */
+  docKind: "prototype.docKind",
+  /** Provenance of `docKind` (`"explicit"` only; passive keyword heuristics are forbidden). */
+  docKindSource: "prototype.docKindSource",
 } as const;
 
 export const PROTOTYPE_TIERS = ["quick", "standard", "app"] as const;
@@ -240,6 +244,108 @@ export interface PrototypeDelegatedResponse {
 
 export type PrototypeBuildResponse = PrototypeBuiltResponse | PrototypeDelegatedResponse;
 
+/** Explicit document roles that carry spec/build affordances (OS1 ADR 0352 D1). */
+export type ExplicitSpecDocKind = "spec" | "brief" | "plan";
+
+const WORKSPACE_EMBED_PROP_KEYS = ["workspace.url", "workspace.docId", "workspace.kind"] as const;
+
+/** True when an item is backed by a Google Workspace embed/import (never treated as an implicit build spec). */
+export function isWorkspaceDocumentItem(item: Pick<Item, "properties"> | null | undefined): boolean {
+  const props = item?.properties;
+  if (!props) return false;
+  return WORKSPACE_EMBED_PROP_KEYS.some((key) => Boolean(props[key]));
+}
+
+/**
+ * Explicit build-spec identity predicate (OS1 ADR 0352 D1 & R5 Amendment).
+ *
+ * Passive keyword heuristics are intentionally disallowed: build/spec chrome
+ * and in-place revision targeting appear ONLY on explicit build plans,
+ * explicit `/grill-me` briefs, or documents explicitly marked/created as a
+ * build spec (`docKind === "spec"` and `docKindSource === "explicit"`).
+ * Google Workspace docs/slides/sheets always return `false`.
+ */
+export function isExplicitBuildSpec(
+  item: Pick<Item, "properties" | "title"> | null | undefined,
+): boolean {
+  if (!item || isWorkspaceDocumentItem(item)) return false;
+  const props = item.properties ?? {};
+  const kind = props[PROTOTYPE_PROPS.docKind];
+  const source = props[PROTOTYPE_PROPS.docKindSource];
+  if (kind === "plan" || kind === "brief") return true;
+  if (kind === "spec" && source === "explicit") return true;
+  return false;
+}
+
+/** Property patch for `Mark as build spec` (OS1 ADR 0352 D2). */
+export function markAsBuildSpecProps(): Record<string, string> {
+  return {
+    [PROTOTYPE_PROPS.docKind]: "spec",
+    [PROTOTYPE_PROPS.docKindSource]: "explicit",
+  };
+}
+
+/** Property patch for `Unmark as spec` (OS1 ADR 0352 D2). */
+export function unmarkBuildSpecProps(): Record<string, string> {
+  return {
+    [PROTOTYPE_PROPS.docKind]: "",
+    [PROTOTYPE_PROPS.docKindSource]: "",
+  };
+}
+
+const REQUESTS_NEW_DOC_RE =
+  /\b(?:new|another|separate|fresh)\s+(?:doc|document|note|notes|spec|plan|brief|page|markdown)\b/i;
+
+/**
+ * R5 no-silent-overwrite target resolver (OS1 ADR 0352 Amendment, `c557ade1`).
+ *
+ * Returns the item ID to update in place, or `null` to create a new document:
+ * 1. An explicit `targetItemId` always wins (unless it is a Google Workspace embed).
+ * 2. A prompt asking for a new/separate document always returns `null`.
+ * 3. Without `targetItemId`, unselected non-plan docs and Google Workspace embeds
+ *    are NEVER implicitly overwritten; only a single selected explicit spec/plan
+ *    may be updated in place.
+ */
+export function resolveImplicitSpecTarget(input: {
+  prompt: string;
+  targetItemId?: string | null;
+  selectedItemIds?: readonly string[];
+  items: Readonly<Record<string, Pick<Item, "id" | "title" | "properties">>>;
+}): string | null {
+  if (input.targetItemId) {
+    const explicit = Object.prototype.hasOwnProperty.call(input.items, input.targetItemId)
+      ? input.items[input.targetItemId]
+      : undefined;
+    if (!explicit || isWorkspaceDocumentItem(explicit)) return null;
+    return explicit.id;
+  }
+  if (REQUESTS_NEW_DOC_RE.test(input.prompt.trim())) return null;
+
+  const selected = (input.selectedItemIds ?? []).filter((id) =>
+    Object.prototype.hasOwnProperty.call(input.items, id),
+  );
+  if (selected.length !== 1) return null;
+  const candidate = input.items[selected[0]!];
+  return isExplicitBuildSpec(candidate) ? candidate!.id : null;
+}
+
+/**
+ * Floating toolbar `Build prototype` visibility gate for video items
+ * (OS1 ADR 0352 D8, `3f817629`): visible only on non-shared canvases for
+ * videos with explicit live-capture provenance (`video.omniLiveCapture === "true"`
+ * or an incoming capture provenance edge). General videos stay buildable via
+ * context menu / prompt without resting toolbar chrome.
+ */
+export function shouldShowVideoBuildPrototype(
+  item: Pick<Item, "properties"> | null | undefined,
+  opts: { isSharedCanvas?: boolean; hasCaptureProvenanceEdge?: boolean } = {},
+): boolean {
+  if (!item || opts.isSharedCanvas) return false;
+  if (opts.hasCaptureProvenanceEdge) return true;
+  const props = item.properties ?? {};
+  return props["video.omniLiveCapture"] === "true" || props["omniLiveCapture"] === "true";
+}
+
 /**
  * Extract and validate self-contained HTML output from a model response.
  * Rejects empty output or external `<script src>` / `<link href>` pointing outside allowed origins.
@@ -275,6 +381,8 @@ export const prototypeModule: CoreModule = {
     PROTOTYPE_PROPS.multiFile,
     PROTOTYPE_PROPS.sourceHost,
     PROTOTYPE_PROPS.sourcePath,
+    PROTOTYPE_PROPS.docKind,
+    PROTOTYPE_PROPS.docKindSource,
   ],
   contextPieces(canvas: CanvasContents): ContextPiece[] {
     const protos = Object.values(canvas.items)

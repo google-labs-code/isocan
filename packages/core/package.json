@@ -80,7 +80,9 @@
     "./safe-viewport": "./src/safe-viewport.ts",
     "./object-catalog": "./src/object-catalog.ts",
     "./home-activity": "./src/home-activity.ts",
-    "./careful": "./src/careful.ts"
+    "./careful": "./src/careful.ts",
+    "./follow-up-questions": "./src/follow-up-questions.ts",
+    "./toolbar-placement": "./src/toolbar-placement.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

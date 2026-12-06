@@ -134,6 +134,30 @@ export function shouldLockNaturalHeight(zoom: number): boolean {
   return quantizeResponsiveZoomBand(zoom) !== 1;
 }
 
+/**
+ * Attribute marking in-node markdown footers and strips that participate in
+ * ADR 0339 / ADR 0352 D6 responsive zoom scaling (`50%..200%`).
+ */
+export const RESPONSIVE_NODE_CHROME_ATTR = "data-responsive-node-chrome";
+
+/**
+ * Compute the inverse-compensated typography/chrome scale for in-node document
+ * footers and inline strips (`50%..200%` zoom, OS1 ADR 0352 D6).
+ *
+ * Uses the quantized zoom band (`0.5 | 1 | 1.5`) so panning/zooming never
+ * triggers per-frame layout thrash while keeping footers legible when zoomed out.
+ */
+export function computeResponsiveChromeScale(zoom: number): {
+  readonly band: ResponsiveZoomBand;
+  readonly fontScale: number;
+  readonly compact: boolean;
+} {
+  const band = quantizeResponsiveZoomBand(zoom);
+  if (band === 0.5) return { band, fontScale: 1.35, compact: true };
+  if (band === 1.5) return { band, fontScale: 0.9, compact: false };
+  return { band, fontScale: 1, compact: false };
+}
+
 /** Clamped responsive inner viewport width (`360..1440` px) for zoomed dashboard/site frames (OS1 ADR 0339). */
 export function computeResponsiveInterfaceViewport(
   cardWidth: number,

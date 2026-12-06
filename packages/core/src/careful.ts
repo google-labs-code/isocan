@@ -514,3 +514,24 @@ export function sanitizeMarkdownUrl(rawUrl: string, key = "href"): string {
   }
   return trimmed;
 }
+
+const STRICT_WORKSPACE_HOSTS = new Set(["docs.google.com", "drive.google.com"]);
+
+/**
+ * Strict Google Workspace URL validator (OS1 ADR 0339 Amendment F1 & ADR 0336):
+ * requires `https:`, host strictly `docs.google.com` or `drive.google.com`,
+ * and zero embedded userinfo (`username`/`password`).
+ */
+export function isStrictGoogleWorkspaceUrl(rawUrl: string): boolean {
+  const cleaned = sanitizeMarkdownUrl(rawUrl, "href");
+  if (!cleaned) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(cleaned);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  return STRICT_WORKSPACE_HOSTS.has(parsed.hostname.toLowerCase());
+}

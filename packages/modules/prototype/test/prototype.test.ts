@@ -35,7 +35,12 @@ import { startDaemon, type Daemon } from "../../../server/src/daemon.ts";
 import {
   PROTOTYPE_BUILD_ROUTE,
   PROTOTYPE_PROPS,
+  isExplicitBuildSpec,
+  markAsBuildSpecProps,
   prototypeModule,
+  resolveImplicitSpecTarget,
+  shouldShowVideoBuildPrototype,
+  unmarkBuildSpecProps,
   validateSelfContainedHtml,
   type PrototypeBuildResponse,
 } from "../src/core.ts";
@@ -306,5 +311,38 @@ describe("@isocan/prototype server route", () => {
     expect(validateSiteBundleManifest([{ path: "index.html", size: 120 }, { path: "app.js", size: 200 }]).ok).toBe(true);
     expect(validateSiteBundleManifest([{ path: "app.js", size: 200 }]).ok).toBe(false);
     expect(validateSiteBundleManifest([{ path: "index.html", size: 10 }, { path: "INDEX.HTML", size: 10 }]).ok).toBe(false);
+  });
+
+  it("enforces explicit build-spec identity, R5 no-silent-overwrite, and video provenance gate (ADR 0352)", () => {
+    const plainDoc = { id: "doc1", title: "App Architecture Notes", properties: {} };
+    const heuristicSpec = { id: "doc2", title: "UI Spec", properties: { [PROTOTYPE_PROPS.docKind]: "spec" } };
+    const explicitSpec = { id: "doc3", title: "Checkout Spec", properties: markAsBuildSpecProps() };
+    const workspaceDoc = {
+      id: "gdoc1",
+      title: "go/nks",
+      properties: { ...markAsBuildSpecProps(), "workspace.url": "https://docs.google.com/document/d/1234567890ab/edit" },
+    };
+
+    expect(isExplicitBuildSpec(plainDoc)).toBe(false);
+    expect(isExplicitBuildSpec(heuristicSpec)).toBe(false);
+    expect(isExplicitBuildSpec(explicitSpec)).toBe(true);
+    expect(isExplicitBuildSpec(workspaceDoc)).toBe(false);
+    expect(isExplicitBuildSpec({ title: "Checkout Spec", properties: unmarkBuildSpecProps() })).toBe(false);
+
+    const items = { doc1: plainDoc, doc2: heuristicSpec, doc3: explicitSpec, gdoc1: workspaceDoc };
+    // Never implicitly overwrites unselected docs or Workspace embeds.
+    expect(resolveImplicitSpecTarget({ prompt: "Write a notes doc", items })).toBeNull();
+    expect(resolveImplicitSpecTarget({ prompt: "Update notes", selectedItemIds: ["gdoc1"], items })).toBeNull();
+    // Selected explicit spec updates in place unless user asks for a new doc.
+    expect(resolveImplicitSpecTarget({ prompt: "Refine checkout flow", selectedItemIds: ["doc3"], items })).toBe("doc3");
+    expect(resolveImplicitSpecTarget({ prompt: "Create a new doc for checkout", selectedItemIds: ["doc3"], items })).toBeNull();
+
+    // Video Build prototype button gated to non-shared + capture provenance.
+    expect(shouldShowVideoBuildPrototype({ properties: {} })).toBe(false);
+    expect(shouldShowVideoBuildPrototype({ properties: { "video.omniLiveCapture": "true" } })).toBe(true);
+    expect(
+      shouldShowVideoBuildPrototype({ properties: { "video.omniLiveCapture": "true" } }, { isSharedCanvas: true }),
+    ).toBe(false);
+    expect(shouldShowVideoBuildPrototype({ properties: {} }, { hasCaptureProvenanceEdge: true })).toBe(true);
   });
 });
