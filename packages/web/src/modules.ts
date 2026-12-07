@@ -51,6 +51,7 @@ import { competitionActivation } from "@isocan/design-competition/activation";
 import { wireframeActivation } from "@isocan/wireframe/activation";
 import { lottieActivation } from "@isocan/lottie/activation";
 import { useUiStore } from "./stores/uiStore.ts";
+import { PACK_FOR } from "./stores/uiPrefs.ts";
 
 /**
  * Is this experiment on? Read outside React — the module list is not a
@@ -59,27 +60,6 @@ import { useUiStore } from "./stores/uiStore.ts";
  * lazy Settings chunk instead of every first visit (Semantic Zoom phase 1
  * paid for its row that way).
  */
-/** Coarse capability pack owning each legacy module experiment id. */
-const PACK_FOR: Readonly<Record<string, string>> = {
-  moodboard: "pack.media",
-  motion: "pack.media",
-  "modules.image": "pack.media",
-  "modules.video": "pack.media",
-  "modules.audio": "pack.media",
-  "modules.model3d": "pack.media",
-  "modules.media-edit": "pack.media",
-  critique: "pack.design",
-  "modules.research": "pack.design",
-  "modules.design-system": "pack.design",
-  "modules.prototype": "pack.design",
-  "modules.describe": "pack.design",
-  "modules.memory": "pack.design",
-  "modules.workspace": "pack.design",
-  "modules.clipper": "pack.design",
-  "modules.anatomy": "pack.code",
-  "modules.workbench": "pack.code",
-};
-
 const experimentOn = (id: string): boolean => {
   const active = useUiStore.getState().experiments;
   if (active.includes(id)) return true;
@@ -281,32 +261,31 @@ LIST.push(deferredModule(wireframeActivation, () => import("@isocan/wireframe/we
 LIST.push(deferredModule(lottieActivation, () => import("@isocan/lottie/web") as Promise<{ default: ShellModule }>));
 
 const fetched = new Set<string>();
-const inFlight = new Map<string, Promise<void>>();
+const inFlight = new Map<string, Promise<ShellModule | null>>();
 
 /** Import the web half of every experiment that is on and has not arrived. */
 export async function loadExperiments(): Promise<void> {
-  const pending: Promise<void>[] = [];
+  const ordered: Array<[string, Promise<ShellModule | null>]> = [];
   for (const [id, load] of Object.entries(EXPERIMENT_HALVES)) {
     if (fetched.has(id) || !experimentOn(id)) continue;
     let task = inFlight.get(id);
     if (!task) {
       task = load()
-        .then((mod) => {
-          addModule(mod.default);
-          fetched.add(id);
-        })
-        .catch(() => {
-          // A chunk that will not load is a switch that appears to do nothing,
-          // which is bad — and an app that will not start is worse.
-        })
-        .finally(() => {
-          inFlight.delete(id);
-        });
+        .then((mod) => mod.default)
+        .catch(() => null);
       inFlight.set(id, task);
     }
-    pending.push(task);
+    ordered.push([id, task]);
   }
-  await Promise.all(pending);
+  const resolved = await Promise.all(ordered.map(async ([id, task]) => [id, await task] as const));
+  // Register in deterministic EXPERIMENT_HALVES declaration order so menus/inspectors never reorder.
+  for (const [id, mod] of resolved) {
+    inFlight.delete(id);
+    if (mod && !fetched.has(id)) {
+      addModule(mod);
+      fetched.add(id);
+    }
+  }
   for (const m of LIST) {
     const gate = BEHIND_EXPERIMENT[moduleSlug(m.core.name)];
     if (gate !== undefined) {

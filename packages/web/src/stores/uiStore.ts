@@ -28,7 +28,7 @@ import { useViewportStore } from "./viewportStore.ts";
 import { chooseMinimap, minimapShown, narrowNow, type MinimapFold } from "../lib/minimapfold.ts";
 import { readChatAt, type ChatAt } from "../lib/chatplace.ts";
 import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds as clampAutoAdvance } from "../lib/presenting.ts";
-import { readFlag, readHiddenChrome, readIdList, writeFlag, writeHiddenChrome, writeIdList } from "./uiPrefs.ts";
+import { readExperiments, readFlag, readHiddenChrome, readIdList, toggleExperimentId, writeFlag, writeHiddenChrome, writeIdList } from "./uiPrefs.ts";
 /** Controls hidden on a fresh browser (re-exported for chrome controls and tests). */
 export { DEFAULT_HIDDEN_CHROME } from "./uiPrefs.ts";
 
@@ -801,7 +801,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     setUiHidden: (uiHidden) => set({ uiHidden }),
     toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden })),
     hiddenChrome: readHiddenChrome(),
-    experiments: readIdList(EXPERIMENTS_KEY),
+    experiments: readExperiments(EXPERIMENTS_KEY),
     collapsedComments: [],
     modulesGeneration: 0,
     bumpModules: () => set((s) => ({ modulesGeneration: s.modulesGeneration + 1 })),
@@ -937,11 +937,7 @@ export const useUiStore = create<UiStore>((set, get) => {
       }),
     setExperiment: (id, on) =>
       set((s) => {
-        const experiments = on
-          ? s.experiments.includes(id)
-            ? s.experiments
-            : [...s.experiments, id]
-          : s.experiments.filter((one) => one !== id);
+        const experiments = toggleExperimentId(s.experiments, id, on);
         try {
           localStorage.setItem(EXPERIMENTS_KEY, JSON.stringify(experiments));
         } catch {

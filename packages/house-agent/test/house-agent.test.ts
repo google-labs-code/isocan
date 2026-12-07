@@ -354,6 +354,24 @@ describe("HouseAgent end-to-end against real daemon", () => {
       }),
     ).rejects.toMatchObject({ status: 403, code: "instructions-people-only" });
 
+    // Engine-level regression: role hijack via item.edit and purging trashed INSTRUCTIONS.md also return 403.
+    const snapBefore = await client.snapshot(canvasId);
+    await expect(
+      client.sendOp(canvasId, houseActor, {
+        type: "item.edit",
+        itemId: keepId,
+        expectedVersionId: snapBefore.canvas.items[keepId]!.currentVersionId,
+        patch: { properties: instructionsProperties() },
+        version: {
+          id: newVersionId(),
+          blobHash: cardBlob.blobHash,
+          mimeType: "text/markdown",
+          filename: "acme.md",
+          size: cardBlob.size,
+        },
+      }),
+    ).rejects.toMatchObject({ status: 403, code: "instructions-people-only" });
+
     await client.sendOp(canvasId, human, {
       type: "thread.create",
       threadId: newThreadId(),
@@ -376,8 +394,9 @@ describe("HouseAgent end-to-end against real daemon", () => {
           ops: [
             { kind: "item.move", itemId: keepId, x: 320, y: 240 },
             { kind: "item.resize", itemId: keepId, width: 360, height: 220 },
-            // Invalid/malformed model ops and direct INSTRUCTIONS.md mutations must be skipped without failing the turn.
+            // Invalid/malformed model ops, prototype keys, and direct INSTRUCTIONS.md mutations must be skipped.
             { kind: "item.resize", itemId: keepId, width: Number.NaN, height: "wide" as unknown as number },
+            { kind: "item.update", itemId: "constructor", text: "nope" },
             { kind: "item.delete", itemId: instId },
             { kind: "item.delete", itemId: dropId },
             { kind: "project.update", title: "Acme Studio", theme: "zen" },

@@ -469,7 +469,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
           <span aria-hidden>{view.glyph}</span>
         </button>
       ))}
-      {hasSecondaryControls && <div className="tool-sep" />}
+      {hasSecondaryControls && tools.length === 0 && <div className="tool-sep" />}
       {/* The canvas's OWN tools, below everything the app ships, because that
           is the boundary: above the line is isocan, below it is what this
           canvas brought. A tool wears its own label and never the app's — the

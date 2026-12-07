@@ -72,6 +72,60 @@ export function readFlag(key: string, fallback: boolean): boolean {
   }
 }
 
+/** Coarse capability pack owning each legacy per-module experiment id. */
+export const PACK_FOR: Readonly<Record<string, string>> = {
+  moodboard: "pack.media",
+  motion: "pack.media",
+  "modules.image": "pack.media",
+  "modules.video": "pack.media",
+  "modules.audio": "pack.media",
+  "modules.model3d": "pack.media",
+  "modules.media-edit": "pack.media",
+  critique: "pack.design",
+  "modules.research": "pack.design",
+  "modules.design-system": "pack.design",
+  "modules.prototype": "pack.design",
+  "modules.describe": "pack.design",
+  "modules.memory": "pack.design",
+  "modules.workspace": "pack.design",
+  "modules.clipper": "pack.design",
+  "modules.anatomy": "pack.code",
+  "modules.workbench": "pack.code",
+};
+
+/** Fold legacy per-module experiment ids into their owning capability pack once. */
+export function migrateExperimentIds(ids: readonly string[]): { next: string[]; changed: boolean } {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  let changed = false;
+  for (const id of ids) {
+    const mapped = PACK_FOR[id];
+    const target = mapped ?? id;
+    if (mapped) changed = true;
+    if (!seen.has(target)) {
+      seen.add(target);
+      out.push(target);
+    } else {
+      changed = true;
+    }
+  }
+  return { next: out, changed };
+}
+
+/** Read experiments from localStorage, migrating legacy per-module ids to their pack in place. */
+export function readExperiments(key: string): string[] {
+  const raw = readIdList(key);
+  const { next, changed } = migrateExperimentIds(raw);
+  if (changed) writeIdList(key, next);
+  return next;
+}
+
+/** Compute the updated experiment list when toggling `id` (`!on` on a pack also clears its legacy ids). */
+export function toggleExperimentId(current: readonly string[], id: string, on: boolean): string[] {
+  if (on) return current.includes(id) ? [...current] : [...current, id];
+  return current.filter((one) => one !== id && PACK_FOR[one] !== id);
+}
+
 /** Write a `"1"`/`"0"` boolean flag to localStorage, ignoring storage denials. */
 export function writeFlag(key: string, value: boolean): void {
   try {

@@ -320,10 +320,18 @@ constraints, overnight norms, learned preferences — up to 32 KiB).
         if (opts.text !== undefined) {
           content = opts.text;
         } else if (opts.file !== undefined) {
-          content =
-            opts.file === "-"
-              ? await readStdinUtf8()
-              : await fs.readFile(path.resolve(opts.file), "utf8");
+          if (opts.file === "-") {
+            content = await readStdinUtf8();
+          } else {
+            const filePath = path.resolve(opts.file);
+            const stat = await fs.stat(filePath);
+            if (stat.size > INSTRUCTIONS_MAX_BYTES) {
+              throw new Error(
+                `Canvas instructions are ${stat.size.toLocaleString("en-US")} bytes, past the ${INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")}-byte (32 KiB) limit.`,
+              );
+            }
+            content = await fs.readFile(filePath, "utf8");
+          }
         } else {
           throw new Error("pass --text <markdown>, --file <path>, or --clear");
         }
@@ -359,6 +367,11 @@ constraints, overnight norms, learned preferences — up to 32 KiB).
           );
         }
         const backingPath = normalizeBackingPath(rawPath);
+        if (opts.path === undefined && !/\.(?:md|markdown)$/i.test(backingPath)) {
+          throw new Error(
+            `refusing to auto-sync non-Markdown linked file "${backingPath}" — pass \`--path ${backingPath}\` explicitly to confirm`,
+          );
+        }
         const rootDir = await resolveProjectRoot();
         const content = await readContainedRepoFile(rootDir, backingPath);
         if (existing) {

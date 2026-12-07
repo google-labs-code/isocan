@@ -82,6 +82,7 @@ export function CanvasInstructionsEditor({
   const [userEdited, setUserEdited] = useState(false);
   const [remoteChanged, setRemoteChanged] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const activeCanvasRef = useRef(canvasId);
@@ -162,7 +163,7 @@ export function CanvasInstructionsEditor({
         setError(err instanceof Error ? err.message : "Could not load INSTRUCTIONS.md");
       });
     return () => controller.abort();
-  }, [canvasId, blobHash, currentVersionId, fetchKey, loadedKey, expanded]);
+  }, [canvasId, blobHash, currentVersionId, fetchKey, loadedKey, expanded, retryTick]);
 
   if (!inst && !editable) return null;
 
@@ -304,7 +305,19 @@ export function CanvasInstructionsEditor({
           />
           {error && (
             <div className="ctx-instructions-error" role="alert">
-              {error}
+              {error}{" "}
+              {waitingForLoad && !loading && (
+                <button
+                  type="button"
+                  className="btn ctx-instructions-btn"
+                  onClick={() => {
+                    setError(null);
+                    setRetryTick((n) => n + 1);
+                  }}
+                >
+                  Retry
+                </button>
+              )}
             </div>
           )}
           <div className="ctx-instructions-foot">
@@ -320,7 +333,7 @@ export function CanvasInstructionsEditor({
                 disabled={saving}
                 onClick={() => {
                   setDraft(savedText);
-                  setLoadedVersionId(currentVersionId);
+                  setLoadedVersionId(loadedKey === fetchKey ? currentVersionId : null);
                   setUserEdited(false);
                   setRemoteChanged(false);
                   setError(null);

@@ -83,7 +83,6 @@ import {
   isSystemActor,
   ceilingRefusal,
   BEYOND_CEILING,
-  instructionsEditRefusal,
   instructionsStateChanged,
   instructionsStateMutationRefusal,
   INSTRUCTIONS_PEOPLE_ONLY,
@@ -3003,8 +3002,6 @@ export class Engine {
      */
     const capped = ceilingRefusal(runtime.state.canvas, request.actor.id, op);
     if (capped) throw new OpValidationError(BEYOND_CEILING, capped);
-    const instRefused = instructionsEditRefusal(runtime.state.canvas, request.actor.id, op);
-    if (instRefused) throw new OpValidationError(INSTRUCTIONS_PEOPLE_ONLY, instRefused);
 
     if (cause === undefined) guardDesignRecordEdit(runtime.state, op);
 
@@ -3134,16 +3131,22 @@ export class Engine {
     const inverse = invertOperation(runtime.state, normalizedOp);
     const nextState = applyOperation(runtime.state, envelope);
     if (nextState && instructionsStateChanged(runtime.state.canvas, nextState.canvas)) {
-      const { registry } = await this.actors();
+      const { registry } = await this.actors(true);
       const canonical = resolveActor(registry.joined, request.actor.id);
-      const aliases = actorAliases(registry.joined, request.actor.id);
-      const enrolledAlias = [...aliases].find(
-        (id) => Boolean(runtime.state.canvas.agents?.[id] ?? nextState.canvas.agents?.[id]),
+      const kind = actorKinds(registry)[canonical];
+      // Respect `actorKinds`'s "people win a fold" invariant: a human who folded an old agent id stays a person.
+      const hasPersonHarness = [...actorAliases(registry.joined, request.actor.id)].some((id) => {
+        const h = registry.harnesses?.[id];
+        return h !== undefined && h !== null && kind !== "agent";
+      });
+      const exactEnrolled = Boolean(
+        runtime.state.canvas.agents?.[request.actor.id] ??
+          nextState.canvas.agents?.[request.actor.id],
       );
       const isAgent =
-        actorKinds(registry)[canonical] === "agent" ||
-        enrolledAlias !== undefined ||
-        request.actor.id.startsWith("ext_");
+        kind === "agent" ||
+        request.actor.id.startsWith("ext_") ||
+        (exactEnrolled && !hasPersonHarness);
       const stateRefused = instructionsStateMutationRefusal(
         runtime.state.canvas,
         nextState.canvas,

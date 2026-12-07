@@ -25,6 +25,7 @@ import {
   type CommandMetadata,
 } from "@isocan/core";
 import { useUiStore } from "../stores/uiStore.ts";
+import { PACK_FOR } from "../stores/uiPrefs.ts";
 import { moduleDialog } from "../modules.ts";
 
 /** Optional canvas/actor context passed by composers on an open canvas. */
@@ -73,27 +74,6 @@ const LAZY_MODULE_DIALOGS: Readonly<Record<string, { experiment: string; dialog:
   research: { experiment: "pack.design", dialog: "research-run", label: "Design & Research pack" },
 };
 
-const KNOWN_LEGACY_EXPERIMENTS = new Set([
-  "moodboard",
-  "motion",
-  "critique",
-  "modules.talk",
-  "modules.image",
-  "modules.video",
-  "modules.audio",
-  "modules.model3d",
-  "modules.media-edit",
-  "modules.research",
-  "modules.design-system",
-  "modules.prototype",
-  "modules.describe",
-  "modules.memory",
-  "modules.workspace",
-  "modules.clipper",
-  "modules.anatomy",
-  "modules.workbench",
-]);
-
 let lazyDialogRequest = 0;
 
 function notify(message: string): void {
@@ -123,9 +103,11 @@ function runIfEditable(work: () => void | Promise<void>): void {
 function openLazyModuleDialog(
   spec: { experiment: string; dialog: string; label: string },
   args: string,
+  canvasId: string,
 ): void {
   const token = ++lazyDialogRequest;
   runIfEditable(() => {
+    if (lazyDialogRequest !== token) return;
     const ui = useUiStore.getState();
     if (moduleDialog(spec.dialog)) {
       ui.openModuleDialog(spec.dialog, args);
@@ -133,10 +115,12 @@ function openLazyModuleDialog(
     }
     ui.setExperiment(spec.experiment, true);
     notify(`Enabled ${spec.label}…`);
-    return import("../modules.ts")
-      .then(async (m) => {
+    return Promise.all([import("../modules.ts"), import("../stores/canvasStore.ts")])
+      .then(async ([m, cs]) => {
         await m.loadExperiments();
         if (lazyDialogRequest !== token) return;
+        const activeId = cs.useCanvasStore?.getState?.().canvasId;
+        if (activeId !== undefined && activeId !== null && activeId !== canvasId) return;
         if (m.moduleDialog(spec.dialog)) {
           useUiStore.getState().openModuleDialog(spec.dialog, args);
         } else {
@@ -207,7 +191,7 @@ export function runLocalCommand(
   const lazySpec = LAZY_MODULE_DIALOGS[name];
   if (lazySpec) {
     if (!ctx?.canvasId) return false;
-    openLazyModuleDialog(lazySpec, parsed.args);
+    openLazyModuleDialog(lazySpec, parsed.args, ctx.canvasId);
     return true;
   }
 
@@ -395,7 +379,7 @@ export function runLocalCommand(
       }
       void import("./experiments.ts")
         .then(({ EXPERIMENTS }) => {
-          const valid = EXPERIMENTS.some((e) => e.id === id) || KNOWN_LEGACY_EXPERIMENTS.has(id);
+          const valid = EXPERIMENTS.some((e) => e.id === id) || Object.hasOwn(PACK_FOR, id);
           if (!valid) {
             notify(`Unknown experiment "${id}". Valid: ${EXPERIMENTS.map((e) => e.id).join(", ")}`);
             return;

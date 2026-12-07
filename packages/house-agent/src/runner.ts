@@ -22,8 +22,10 @@ import {
   computeSuggestedFreeRegions,
   describeFailure,
   fallbackAutoTitleFromPrompt,
+  groupDescendants,
   instructionsItem,
   isAgentStation,
+  isGroupItem,
   isInstructionsItem,
   isTheme,
   isUntitledCanvasTitle,
@@ -845,7 +847,7 @@ export class HouseAgent {
     }
 
     if ((req.kind === "item.update" || req.kind === "text") && reqItemId) {
-      const existing = canvas.items[reqItemId];
+      const existing = Object.hasOwn(canvas.items, reqItemId) ? canvas.items[reqItemId] : undefined;
       if (!existing) return null;
       if (isInstructionsItem(existing)) {
         return {
@@ -917,7 +919,7 @@ export class HouseAgent {
     }
 
     if (req.kind === "item.move" && reqItemId) {
-      const existing = canvas.items[reqItemId];
+      const existing = Object.hasOwn(canvas.items, reqItemId) ? canvas.items[reqItemId] : undefined;
       if (!existing || (reqX === undefined && reqY === undefined)) return null;
       const op: Operation = {
         type: "item.move",
@@ -931,7 +933,7 @@ export class HouseAgent {
     }
 
     if (req.kind === "item.resize" && reqItemId) {
-      const existing = canvas.items[reqItemId];
+      const existing = Object.hasOwn(canvas.items, reqItemId) ? canvas.items[reqItemId] : undefined;
       if (!existing || (reqWidth === undefined && reqHeight === undefined)) return null;
       const op: Operation = {
         type: "item.resize",
@@ -945,9 +947,12 @@ export class HouseAgent {
     }
 
     if (req.kind === "item.delete" && reqItemId) {
-      const existing = canvas.items[reqItemId];
+      const existing = Object.hasOwn(canvas.items, reqItemId) ? canvas.items[reqItemId] : undefined;
       if (!existing) return null;
-      if (isInstructionsItem(existing)) {
+      const containsInstructions =
+        isInstructionsItem(existing) ||
+        (isGroupItem(existing) && groupDescendants(canvas, existing.id).some(isInstructionsItem));
+      if (containsInstructions) {
         return {
           summary:
             "Skipped deleting INSTRUCTIONS.md (people only — suggest removal in a comment instead).",

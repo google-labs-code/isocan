@@ -163,6 +163,12 @@ export const EXPERIMENTS: readonly Experiment[] = [
     what: "Choose how full screen moves between slides — Push, Fade, Zoom, Depth, Cube, Flip, Morph or None — from the bar and the drawer. Off, a deck of screens dissolves and a deck of pictures pushes.",
   },
   {
+    id: "modules.talk",
+    name: "Voice (Talk to the canvas)",
+    group: "lab",
+    what: "Live two-way voice session in the prompt bar and Chat (also enabled automatically when you click the mic). Turn off here to unload the voice module.",
+  },
+  {
     id: "modules.stickers",
     group: "lab",
     name: "Stickers",
