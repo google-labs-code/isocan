@@ -197,10 +197,17 @@ export function TopNav({
     });
   }, [activeCanvasId, queueLen, activeWorking, unreadCanvases]);
 
+  const navHidden = onMotionRender || onModulePage || capability === "view" || uiHidden;
+
   useEffect(() => {
-    if (!tabsState.activeId) return;
+    if (navHidden || pathname === "/" || !tabsState.activeId) return;
     tabRefs.current.get(tabsState.activeId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [tabsState.activeId]);
+  }, [navHidden, pathname, tabsState.activeId]);
+
+  useEffect(() => {
+    if (navHidden || !editingId) return;
+    tabRefs.current.get(editingId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [navHidden, editingId]);
 
   if (onMotionRender || onModulePage || capability === "view") return null;
 

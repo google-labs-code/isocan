@@ -35,16 +35,53 @@ describe("TopNav inline tab sizing", () => {
       sheet.find((r) => r.selector === selector && r.at.length === 0)?.body ?? "";
 
     const navRules = rules(topNavCss);
+    const activeIdx = navRules.findIndex((r) => r.selector === ".shell-tab.active" && r.at.length === 0);
+    const renameTabIdx = navRules.findIndex(
+      (r) => r.selector === ".shell-tab:has(> .shell-tab-rename)" && r.at.length === 0,
+    );
     expect(bySelector(navRules, ".shell-topnav-inline")).toMatch(/max-width:\s*100%/);
     expect(bySelector(navRules, ".shell-tab")).toMatch(/max-width:\s*100%/);
     expect(bySelector(navRules, ".shell-tab")).toMatch(/flex:\s*0\s+2\s+auto/);
     // Keep min-width unit-only (no `%`), so Blink resolves it during inline-flex max-content sizing.
     expect(bySelector(navRules, ".shell-tab")).toMatch(/min-width:\s*96px\b/);
     expect(bySelector(navRules, ".shell-tab.active")).toMatch(/flex-shrink:\s*1\b/);
+    // Keep `:has(> .shell-tab-rename)` after `.shell-tab.active` to win the (0,2,0) tie.
+    expect(renameTabIdx).toBeGreaterThan(activeIdx);
+    expect(bySelector(navRules, ".shell-tab:has(> .shell-tab-rename)")).toMatch(/flex-shrink:\s*0\b/);
+    expect(bySelector(navRules, ".shell-tab-rename")).toMatch(/flex:\s*1\s+1\s+112px/);
+    expect(bySelector(navRules, ".shell-tab-rename")).toMatch(/min-width:\s*0\b/);
     expect(bySelector(navRules, ".shell-topnav-btn")).toMatch(/flex:\s*none\b/);
     expect(bySelector(navRules, ".shell-tab-close")).toMatch(/flex:\s*none\b/);
     expect(bySelector(navRules, ".shell-topnav-right")).toMatch(/flex:\s*none\b/);
 
     expect(bySelector(rules(), ".presence-cluster")).toMatch(/flex-shrink:\s*0\b/);
+
+    const touchCss = readFileSync(
+      fileURLToPath(new URL("../src/components/touch-controls.css", import.meta.url)),
+      "utf8",
+    );
+    const touchRules = rules(touchCss);
+    const coarseTab = touchRules.find(
+      (r) =>
+        r.selector === ".toolbar .shell-tab" &&
+        r.at.some((a) => a.includes("pointer: coarse") && a.includes("max-width: 639px")),
+    );
+    expect(coarseTab?.body ?? "").toMatch(/min-width:\s*124px\b/);
+
+    const narrowSticky = touchRules.find(
+      (r) =>
+        r.selector === '.toolbar[data-sticky="true"]' &&
+        r.at.some((a) => a.includes("max-width: 639px")),
+    );
+    expect(narrowSticky?.body ?? "").toMatch(/height:\s*auto\b/);
+    expect(narrowSticky?.body ?? "").toMatch(/min-height:\s*44px\b/);
+
+    const canvasListCss = readFileSync(
+      fileURLToPath(new URL("../src/components/canvas-list.css", import.meta.url)),
+      "utf8",
+    );
+    expect(
+      rules(canvasListCss).some((r) => r.selector === ".canvases-head-nav .shell-topnav-inline"),
+    ).toBe(false);
   });
 });
