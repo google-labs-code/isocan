@@ -33,6 +33,7 @@ import {
   parseInstructionHeadings,
   type Item,
 } from "@isocan/core";
+import { findBinding, listable } from "@isocan/server";
 import type { Ctx } from "./ctx.ts";
 import { printJson } from "./output.ts";
 import { onCanvas } from "./run.ts";
@@ -53,38 +54,62 @@ async function readStdinUtf8(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-function normalizeBackingPath(raw: string): string {
+function assertListableSegments(relPosix: string, label: string): void {
+  const segs = relPosix.split("/").filter(Boolean);
+  if (segs.length === 0) throw new Error(`invalid backing path "${label}"`);
+  for (let i = 0; i < segs.length; i++) {
+    const kind = i < segs.length - 1 ? "dir" : "file";
+    if (!listable(segs[i]!, kind)) {
+      throw new Error(
+        `refusing path "${label}": segment "${segs[i]!}" is blocked by the file-tree policy`,
+      );
+    }
+  }
+}
+
+/** Validate and normalize a repo-relative backing path against `cleanFilePath` and daemon `listable()` rules. */
+export function normalizeBackingPath(raw: string): string {
   const cleaned = cleanFilePath(raw);
   if (cleaned === null) {
     throw new Error(
       `invalid backing path "${raw}": must be a relative repo path with no "..", leading "/", or dot segments`,
     );
   }
+  assertListableSegments(cleaned, raw);
   return cleaned;
 }
 
-async function resolveProjectRoot(startDir = process.cwd()): Promise<string> {
-  let dir = path.resolve(startDir);
-  for (;;) {
-    try {
-      await fs.access(path.join(dir, ".isocan", "project.json"));
-      return dir;
-    } catch {
-      const parent = path.dirname(dir);
-      if (parent === dir) return path.resolve(startDir);
-      dir = parent;
-    }
+/** Resolve the directory bound to `expectedCanvasId` via `.isocan/project.json`; never falls back to `cwd`. */
+export async function resolveBoundProjectRoot(
+  expectedCanvasId: string,
+  home: string,
+  startDir = process.cwd(),
+): Promise<string> {
+  const binding = await findBinding(startDir, home);
+  if (!binding) {
+    throw new Error(
+      "no bound project directory found (missing .isocan/project.json) — run inside a directory bound to this canvas, or use `isocan instructions set --file <path>`",
+    );
   }
+  if (binding.canvasId !== expectedCanvasId) {
+    throw new Error(
+      `directory "${binding.root}" is bound to canvas ${binding.canvasId}, not ${expectedCanvasId} — refusing to sync files across canvases`,
+    );
+  }
+  return binding.root;
 }
 
-async function readContainedRepoFile(rootDir: string, backingPath: string): Promise<string> {
+/** Read a regular, listable UTF-8 file contained inside `rootDir` (following symlinks inside the jail) up to 32 KiB. */
+export async function readContainedRepoFile(rootDir: string, backingPath: string): Promise<string> {
+  const cleaned = normalizeBackingPath(backingPath);
   const realRoot = await fs.realpath(rootDir);
-  const candidate = path.resolve(realRoot, backingPath);
+  const candidate = path.resolve(realRoot, cleaned);
   const realFile = await fs.realpath(candidate);
   const rel = path.relative(realRoot, realFile);
   if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
     throw new Error(`refusing to read "${backingPath}": resolves outside ${rootDir}`);
   }
+  assertListableSegments(rel.split(path.sep).join("/"), backingPath);
   const stat = await fs.stat(realFile);
   if (!stat.isFile()) {
     throw new Error(`refusing to read "${backingPath}": not a regular file`);
@@ -372,7 +397,7 @@ constraints, overnight norms, learned preferences — up to 32 KiB).
             `refusing to auto-sync non-Markdown linked file "${backingPath}" — pass \`--path ${backingPath}\` explicitly to confirm`,
           );
         }
-        const rootDir = await resolveProjectRoot();
+        const rootDir = await resolveBoundProjectRoot(handle.id, ctx.home);
         const content = await readContainedRepoFile(rootDir, backingPath);
         if (existing) {
           const current = await readItemText(ctx, handle.id, existing);

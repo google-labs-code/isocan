@@ -379,21 +379,24 @@ export function runLocalCommand(
       }
       void import("./experiments.ts")
         .then(({ EXPERIMENTS }) => {
-          const valid = EXPERIMENTS.some((e) => e.id === id) || Object.hasOwn(PACK_FOR, id);
+          const mappedPack = Object.hasOwn(PACK_FOR, id) ? PACK_FOR[id] : undefined;
+          const targetId = mappedPack ?? id;
+          const valid = EXPERIMENTS.some((e) => e.id === targetId);
           if (!valid) {
             notify(`Unknown experiment "${id}". Valid: ${EXPERIMENTS.map((e) => e.id).join(", ")}`);
             return;
           }
           const current = useUiStore.getState();
-          const next = explicit ?? !current.experiments.includes(id);
-          current.setExperiment(id, next);
+          const next = explicit ?? !current.experiments.includes(targetId);
+          current.setExperiment(targetId, next);
           if (next) {
             for (const child of EXPERIMENTS) {
-              if (child.under === id && child.withParent) current.setExperiment(child.id, true);
+              if (child.under === targetId && child.withParent) current.setExperiment(child.id, true);
             }
           }
           void import("../modules.ts").then((m) => m.loadExperiments()).catch(() => {});
-          notify(`Experiment ${id}: ${next ? "on" : "off"}`);
+          const label = mappedPack ? `${targetId} (covers ${id})` : targetId;
+          notify(`Experiment ${label}: ${next ? "on" : "off"}`);
         })
         .catch(() => {});
       return true;

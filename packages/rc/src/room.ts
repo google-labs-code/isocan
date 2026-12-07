@@ -1126,7 +1126,9 @@ async function room(
       const inst = instructionsItem(snapshot.canvas);
       const ver = inst?.versions.find((v) => v.id === inst.currentVersionId);
       if (inst && ver) {
-        const bytes = await routes.downloadBlob(p.id, ver.blobHash).catch(() => null);
+        const bytes = await routes
+          .downloadBlob(p.id, ver.blobHash, AbortSignal.timeout(5_000))
+          .catch(() => null);
         if (bytes) {
           const text = new TextDecoder().decode(bytes);
           const summary = instructionsSummary(text);
@@ -1136,6 +1138,7 @@ async function room(
               headings: summary.headings,
               excerpt: summary.excerpt,
               truncated: summary.truncated,
+              ...(inst.updatedBy?.name ? { updatedBy: inst.updatedBy.name } : {}),
             };
           }
         }

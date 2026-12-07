@@ -64,6 +64,7 @@ import {
   mergeJoins,
   actorMarks,
   actorKinds,
+  PERSON_HARNESSES,
   AGENT_OWNER,
   agentOwnerMessage,
   personIntoAgent,
@@ -3134,10 +3135,14 @@ export class Engine {
       const { registry } = await this.actors(true);
       const canonical = resolveActor(registry.joined, request.actor.id);
       const kind = actorKinds(registry)[canonical];
-      // Respect `actorKinds`'s "people win a fold" invariant: a human who folded an old agent id stays a person.
-      const hasPersonHarness = [...actorAliases(registry.joined, request.actor.id)].some((id) => {
+      // Respect `actorKinds`'s "people win a fold" invariant without exempting plain `cli`-claimed agents.
+      const foldedPerson = [...actorAliases(registry.joined, request.actor.id)].some((id) => {
         const h = registry.harnesses?.[id];
-        return h !== undefined && h !== null && kind !== "agent";
+        if (typeof h !== "string") return false;
+        const lower = h.toLowerCase();
+        return id === request.actor.id
+          ? lower === "web" || lower === "home" || lower === "person"
+          : PERSON_HARNESSES.has(lower);
       });
       const exactEnrolled = Boolean(
         runtime.state.canvas.agents?.[request.actor.id] ??
@@ -3146,7 +3151,7 @@ export class Engine {
       const isAgent =
         kind === "agent" ||
         request.actor.id.startsWith("ext_") ||
-        (exactEnrolled && !hasPersonHarness);
+        (exactEnrolled && !foldedPerson);
       const stateRefused = instructionsStateMutationRefusal(
         runtime.state.canvas,
         nextState.canvas,

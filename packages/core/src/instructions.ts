@@ -242,6 +242,7 @@ function instructionsRefusalMessage(who: string, opType: string): string {
 
 /** Whether a canvas state transition creates, modifies, re-roles, deletes, restores, or purges any `INSTRUCTIONS.md` item. */
 export function instructionsStateChanged(before: CanvasContents, after: CanvasContents): boolean {
+  if (before.items === after.items && before.trash === after.trash) return false;
   const liveIds = new Set<string>();
   for (const item of Object.values(before.items)) {
     if (isInstructionsItem(item)) liveIds.add(item.id);
