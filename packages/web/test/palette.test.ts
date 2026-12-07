@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_COMMANDS } from "@isocan/core";
 import { ACTIONS, availableActions } from "../src/lib/actions.ts";
+import { useUiStore } from "../src/stores/uiStore.ts";
 import { loadedWith, rules } from "./cssrules.ts";
 
 /**
@@ -84,10 +85,20 @@ describe("the actions the app does itself", () => {
   });
 
   it("offer nothing canvas-shaped when there is no canvas", () => {
+    useUiStore.setState({ experiments: [] });
     const home = availableActions(ctx({ canvasId: null }));
     expect(home.some((a) => a.id === "fit")).toBe(false);
-    // But the ones that still mean something are there.
-    expect(home.some((a) => a.id === "open-lens")).toBe(true);
+    // But the ones that still mean something are there; Lens waits for its experiment.
+    expect(home.some((a) => a.id === "switch-canvas")).toBe(true);
+    expect(home.some((a) => a.id === "open-lens")).toBe(false);
+    expect(availableActions(ctx()).some((a) => a.id === "open-lens")).toBe(false);
+    useUiStore.setState({ experiments: ["lens"] });
+    try {
+      expect(availableActions(ctx({ canvasId: null })).some((a) => a.id === "open-lens")).toBe(true);
+      expect(availableActions(ctx()).some((a) => a.id === "open-lens")).toBe(true);
+    } finally {
+      useUiStore.setState({ experiments: [] });
+    }
   });
 
   it("show the keystroke rather than binding a second one", () => {
