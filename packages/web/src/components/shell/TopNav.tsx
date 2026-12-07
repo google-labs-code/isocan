@@ -31,6 +31,7 @@ import {
   CANVAS_ROUTE,
   MODULE_PAGE_ROUTE,
   MOTION_RENDER_ROUTE,
+  atLeast,
   canvasPath,
   fuzzyMatch,
   isShelved,
@@ -545,6 +546,7 @@ export function TopNav({
       onSpacesChanged?.();
     } catch (err) {
       setErrMsg(errorMessage(err, "Could not move canvas."));
+      onSpacesChanged?.();
     } finally {
       setBusy(false);
     }
@@ -920,7 +922,7 @@ export function TopNav({
                                     {label}
                                   </span>
                                 </button>
-                                {(isOwner || (isActive && capability === "edit")) && (
+                                {(isOwner || (isActive && atLeast(capability, "edit"))) && (
                                   <button
                                     type="button"
                                     className="shell-switcher-icon-btn"

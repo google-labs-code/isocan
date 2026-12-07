@@ -158,9 +158,16 @@ export function HomeCanvasThumb({
   const [visible, setVisible] = useState(false);
   const [blocks, setBlocks] = useState<readonly MiniBlock[] | null>(() => thumbCache.get(cacheKey) ?? null);
 
+  const prevCanvasIdRef = useRef(canvasId);
   useEffect(() => {
-    setBlocks(thumbCache.get(cacheKey) ?? null);
-  }, [cacheKey]);
+    const cached = thumbCache.get(cacheKey);
+    if (cached) {
+      setBlocks(cached);
+    } else if (prevCanvasIdRef.current !== canvasId) {
+      setBlocks(null);
+    }
+    prevCanvasIdRef.current = canvasId;
+  }, [cacheKey, canvasId]);
 
   useEffect(() => {
     if (disabled || visible) return;

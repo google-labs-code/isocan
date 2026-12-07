@@ -234,7 +234,14 @@ export function CanvasListPage({
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+
+  useEffect(() => {
+    setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
+    setConfirmBulkDelete(false);
+    setBulkMoveOpen(false);
+  }, [query, activeChip, activeSpace]);
 
   const [identityOpen, setIdentityOpen] = useState(false);
   const whoRef = useDismissOnOutside<HTMLDivElement>(identityOpen, () => setIdentityOpen(false));
@@ -574,6 +581,7 @@ export function CanvasListPage({
   }
 
   function toggleSelect(canvasId: string): void {
+    setConfirmBulkDelete(false);
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(canvasId)) next.delete(canvasId);
@@ -582,16 +590,44 @@ export function CanvasListPage({
     });
   }
 
+  const selectedVisible = useMemo(
+    () => shown.filter((c) => selectedIds.has(c.id)),
+    [shown, selectedIds],
+  );
+  const allSelectedShelved =
+    selectedVisible.length > 0 && selectedVisible.every((c) => isShelved(c));
+  const ownedSelected = useMemo(
+    () => selectedVisible.filter((c) => ownsCanvas(c, actor.id)),
+    [selectedVisible, actor.id],
+  );
+
   async function runBulkArchive(): Promise<void> {
-    if (bulkBusy || selectedIds.size === 0) return;
+    if (bulkBusy || selectedVisible.length === 0) return;
     setBulkBusy(true);
+    setConfirmBulkDelete(false);
+    setSpaceNote(null);
+    const unarchiving = allSelectedShelved;
+    const targets = selectedVisible.filter((c) =>
+      unarchiving ? isShelved(c) : !isShelved(c),
+    );
+    const failed = new Set<string>();
+    let done = 0;
     try {
-      const targets = (canvases ?? []).filter((c) => selectedIds.has(c.id));
+      const patch = unarchiving ? unshelvePatch() : shelvePatch(new Date().toISOString());
       for (const c of targets) {
-        const patch = isShelved(c) ? unshelvePatch() : shelvePatch(new Date().toISOString());
-        await sendOp(c.id, actor, { type: "project.update", patch });
+        try {
+          await sendOp(c.id, actor, { type: "project.update", patch });
+          done += 1;
+        } catch {
+          failed.add(c.id);
+        }
       }
-      setSelectedIds(new Set());
+      if (failed.size > 0) {
+        setSpaceNote(
+          `${unarchiving ? "Unarchived" : "Archived"} ${done} of ${targets.length} canvases — ${failed.size} failed.`,
+        );
+      }
+      setSelectedIds(failed);
       await refresh();
     } finally {
       setBulkBusy(false);
@@ -599,36 +635,65 @@ export function CanvasListPage({
   }
 
   async function runBulkMove(target: Space | null): Promise<void> {
-    if (bulkBusy || selectedIds.size === 0) return;
+    if (bulkBusy || selectedVisible.length === 0) return;
     setBulkBusy(true);
     setBulkMoveOpen(false);
+    setConfirmBulkDelete(false);
     setSpaceNote(null);
+    const skipped = selectedVisible.length - ownedSelected.length;
+    const targets = ownedSelected.filter(
+      (c) => (spaceOf.get(c.id)?.id ?? null) !== (target?.id ?? null),
+    );
+    const failed = new Set<string>();
+    let done = 0;
     try {
-      const targets = (canvases ?? []).filter((c) => selectedIds.has(c.id) && ownsCanvas(c, actor.id));
       for (const c of targets) {
         const from = spaceOf.get(c.id) ?? null;
-        if ((from?.id ?? null) === (target?.id ?? null)) continue;
-        if (from) await removeFromSpace(from.id, c.id, actor.id);
-        if (target) await addToSpace(target.id, c.id, actor.id);
+        try {
+          if (from) await removeFromSpace(from.id, c.id, actor.id);
+          if (target) await addToSpace(target.id, c.id, actor.id);
+          done += 1;
+        } catch {
+          failed.add(c.id);
+        }
       }
-      setSelectedIds(new Set());
+      if (failed.size > 0 || skipped > 0) {
+        const parts: string[] = [];
+        if (failed.size > 0) parts.push(`Moved ${done} of ${targets.length} canvases (${failed.size} failed)`);
+        if (skipped > 0) parts.push(`skipped ${skipped} you do not own`);
+        setSpaceNote(parts.join("; "));
+      }
+      setSelectedIds(failed);
       await refresh();
-    } catch (err) {
-      setSpaceNote(err instanceof ApiError ? err.message : "could not move selected canvases");
     } finally {
       setBulkBusy(false);
     }
   }
 
   async function runBulkDelete(): Promise<void> {
-    if (bulkBusy || selectedIds.size === 0) return;
+    if (bulkBusy || selectedVisible.length === 0) return;
     setBulkBusy(true);
+    setConfirmBulkDelete(false);
+    setSpaceNote(null);
+    const skipped = selectedVisible.length - ownedSelected.length;
+    const failed = new Set<string>();
+    let done = 0;
     try {
-      const targets = (canvases ?? []).filter((c) => selectedIds.has(c.id));
-      for (const c of targets) {
-        await sendOp(c.id, actor, { type: "project.delete" });
+      for (const c of ownedSelected) {
+        try {
+          await sendOp(c.id, actor, { type: "project.delete" });
+          done += 1;
+        } catch {
+          failed.add(c.id);
+        }
       }
-      setSelectedIds(new Set());
+      if (failed.size > 0 || skipped > 0) {
+        const parts: string[] = [];
+        if (failed.size > 0) parts.push(`Deleted ${done} of ${ownedSelected.length} canvases (${failed.size} failed)`);
+        if (skipped > 0) parts.push(`skipped ${skipped} you do not own`);
+        setSpaceNote(parts.join("; "));
+      }
+      setSelectedIds(failed);
       await refresh();
     } finally {
       setBulkBusy(false);
@@ -1048,16 +1113,19 @@ export function CanvasListPage({
         </div>
       </div>
 
-      {selectedIds.size > 0 && (
+      {selectedVisible.length > 0 && (
         <div className="home-bulk-bar" role="region" aria-label="Selected canvases actions">
-          <span>{selectedIds.size} selected</span>
-          {mine.length > 0 && (
+          <span>{selectedVisible.length} selected</span>
+          {mine.length > 0 && ownedSelected.length > 0 && (
             <div className="identity-anchor">
               <button
                 type="button"
                 className="home-pill-btn"
                 disabled={bulkBusy}
-                onClick={() => setBulkMoveOpen((prev) => !prev)}
+                onClick={() => {
+                  setConfirmBulkDelete(false);
+                  setBulkMoveOpen((prev) => !prev);
+                }}
               >
                 Move to workspace…
               </button>
@@ -1081,17 +1149,51 @@ export function CanvasListPage({
             </div>
           )}
           <button type="button" className="home-pill-btn" disabled={bulkBusy} onClick={() => void runBulkArchive()}>
-            Archive
+            {allSelectedShelved ? "Unarchive" : "Archive"}
           </button>
+          {ownedSelected.length > 0 && (
+            confirmBulkDelete ? (
+              <>
+                <button
+                  type="button"
+                  className="home-pill-btn danger"
+                  disabled={bulkBusy}
+                  onClick={() => void runBulkDelete()}
+                >
+                  Really delete {ownedSelected.length}?
+                </button>
+                <button
+                  type="button"
+                  className="home-pill-btn"
+                  disabled={bulkBusy}
+                  onClick={() => setConfirmBulkDelete(false)}
+                >
+                  Keep
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="home-pill-btn danger"
+                disabled={bulkBusy}
+                onClick={() => {
+                  setBulkMoveOpen(false);
+                  setConfirmBulkDelete(true);
+                }}
+              >
+                Delete
+              </button>
+            )
+          )}
           <button
             type="button"
-            className="home-pill-btn danger"
-            disabled={bulkBusy}
-            onClick={() => void runBulkDelete()}
+            className="home-pill-btn"
+            onClick={() => {
+              setSelectedIds(new Set());
+              setConfirmBulkDelete(false);
+              setBulkMoveOpen(false);
+            }}
           >
-            Delete
-          </button>
-          <button type="button" className="home-pill-btn" onClick={() => setSelectedIds(new Set())}>
             Clear
           </button>
         </div>

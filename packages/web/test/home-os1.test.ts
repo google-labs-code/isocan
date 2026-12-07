@@ -216,4 +216,62 @@ describe("OS1 Home view", () => {
       "spc_design",
     );
   });
+
+  it("requires two-step confirmation for bulk Delete, skips non-owned canvases, handles per-item errors, and clears selection on filter change", async () => {
+    const peer: Actor = { id: "usr_peer", name: "Test Peer" };
+    mocks.canvases = [
+      makeCanvas("cnv_one", "Acme roadmap", "2026-12-07T21:00:00.000Z"),
+      makeCanvas("cnv_two", "Test notes", "2026-12-07T20:00:00.000Z"),
+      {
+        id: "cnv_shared",
+        title: "Shared deck",
+        createdAt: "2026-12-07T19:00:00.000Z",
+        updatedAt: "2026-12-07T19:30:00.000Z",
+        createdBy: peer,
+        updatedBy: peer,
+      } as unknown as Canvas,
+    ];
+    await renderPage();
+
+    // Selecting then changing search clears selection so hidden canvases cannot be deleted.
+    const boxOne = host.querySelector<HTMLInputElement>('input[aria-label="Select Acme roadmap"]')!;
+    await act(async () => boxOne.click());
+    expect(host.querySelector('[aria-label="Selected canvases actions"]')).not.toBeNull();
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search canvases"]')!;
+    await act(async () => setInputValue(search, "Test"));
+    expect(host.querySelector('[aria-label="Selected canvases actions"]')).toBeNull();
+    await act(async () => setInputValue(search, ""));
+
+    // Select 2 owned + 1 non-owned canvas.
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Select Acme roadmap"]')!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Select Test notes"]')!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Select Shared deck"]')!.click());
+
+    const bulkBar = () => host.querySelector('[aria-label="Selected canvases actions"]')!;
+    const findBtn = (label: string) =>
+      [...bulkBar().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
+
+    // First click asks for confirmation without calling sendOp.
+    await act(async () => findBtn("Delete")!.click());
+    expect(mocks.sendOp).not.toHaveBeenCalled();
+    expect(findBtn("Really delete 2?")).toBeDefined();
+
+    // Keep cancels cleanly.
+    await act(async () => findBtn("Keep")!.click());
+    expect(mocks.sendOp).not.toHaveBeenCalled();
+    expect(findBtn("Delete")).toBeDefined();
+
+    // Confirm runs only on owned canvases and reports partial failure cleanly.
+    mocks.sendOp
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("boom"));
+    await act(async () => findBtn("Delete")!.click());
+    await act(async () => findBtn("Really delete 2?")!.click());
+    await flush();
+
+    expect(mocks.sendOp).toHaveBeenCalledTimes(2);
+    expect(mocks.sendOp).not.toHaveBeenCalledWith("cnv_shared", expect.anything(), expect.anything());
+    expect(host.querySelector(".canvases-error")?.textContent).toContain("Deleted 1 of 2");
+    expect(host.querySelector(".canvases-error")?.textContent).toContain("skipped 1 you do not own");
+  });
 });

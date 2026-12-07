@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { isDrawingItem, type Actor, type Item } from "@isocan/core";
+import { isDrawingItem, sameActor, type Actor, type Item } from "@isocan/core";
 import {
   FOLLOW_WORK_RESUME_MS,
   consumeFollowWorkTarget,
@@ -29,7 +29,8 @@ import {
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { useViewportStore } from "../stores/viewportStore.ts";
-import { glideToBox } from "./zoomactions.ts";
+import { useRcPolicies } from "./answerable.ts";
+import { GLIDE_MS, glideToBox } from "./zoomactions.ts";
 
 /** Local storage key for the OS1 "Follow the work" toggle (default ON). */
 export const FOLLOW_WORK_STORAGE_KEY = "isocan.followWork.v1";
@@ -98,6 +99,11 @@ export function useFollowWork(canvasId: string, actor: Actor): {
   toggle: () => void;
 } {
   const [enabled, setEnabled] = useState<boolean>(() => readFollowWorkPref());
+  const policies = useRcPolicies(canvasId);
+  const policiesRef = useRef(policies);
+  useEffect(() => {
+    policiesRef.current = policies;
+  }, [policies]);
   const stateRef = useRef<FollowWorkState>(createFollowWorkState());
   const seenIdsRef = useRef<Set<string> | null>(null);
   const lastCanvasRef = useRef<string>(canvasId);
@@ -105,15 +111,13 @@ export function useFollowWork(canvasId: string, actor: Actor): {
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toggle = () => {
-    setEnabled((prev) => {
-      const next = !prev;
-      writeFollowWorkPref(next);
-      if (next) {
-        useUiStore.getState().setFollow(null);
-        stateRef.current = createFollowWorkState();
-      }
-      return next;
-    });
+    const next = !enabled;
+    setEnabled(next);
+    writeFollowWorkPref(next);
+    if (next) {
+      useUiStore.getState().setFollow(null);
+      stateRef.current = createFollowWorkState();
+    }
   };
 
   useEffect(() => {
@@ -125,7 +129,8 @@ export function useFollowWork(canvasId: string, actor: Actor): {
     };
 
     const resetForCanvas = () => {
-      const items = useCanvasStore.getState().canvas?.items;
+      const snap = useCanvasStore.getState();
+      const items = snap.canvasId === canvasId ? snap.canvas?.items : undefined;
       seenIdsRef.current = items ? new Set(Object.keys(items)) : null;
       stateRef.current = createFollowWorkState();
       lastCanvasRef.current = canvasId;
@@ -153,7 +158,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
         height: typeof window !== "undefined" ? window.innerHeight : 800,
       };
       if (shouldPreserveZoomOnFrame(viewport, view, target)) return;
-      selfGlidingUntilRef.current = now + 450;
+      selfGlidingUntilRef.current = now + GLIDE_MS + 150;
       glideToBox({
         minX: target.x,
         minY: target.y,
@@ -180,18 +185,28 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       for (const s of snap.sessions) {
         if (s.kind === "cli" && s.actor.id !== actor.id) agentIds.add(s.actor.id);
       }
+      const enrolledAgents = snap.canvas?.agents;
+      const livePolicies = policiesRef.current;
+      const joined = snap.actorJoins;
 
       const boxes: WorldBox[] = [];
       for (const [id, item] of Object.entries(items)) {
         if (seen.has(id)) continue;
         seen.add(id);
         const authorId = item.createdBy?.id;
+        const ownerActor =
+          typeof authorId === "string"
+            ? (livePolicies[authorId]?.owner ?? enrolledAgents?.[authorId]?.writtenBy ?? null)
+            : null;
         const isAgentAuthor =
           typeof authorId === "string" &&
           authorId !== actor.id &&
-          (agentIds.has(authorId) || authorId.startsWith("ext_"));
+          (agentIds.has(authorId) || authorId.startsWith("ext_") || enrolledAgents?.[authorId] !== undefined);
+        const ownerAccountId = ownerActor
+          ? (sameActor(joined, ownerActor.id, actor.id) ? actor.id : ownerActor.id)
+          : null;
         const mutationActor = isAgentAuthor
-          ? ({ kind: "agent", accountId: actor.id } as const)
+          ? ({ kind: "agent", accountId: ownerAccountId } as const)
           : ({ kind: "user", accountId: authorId ?? null } as const);
         if (
           !shouldFollowCanvasActor(mutationActor, actor.id, {

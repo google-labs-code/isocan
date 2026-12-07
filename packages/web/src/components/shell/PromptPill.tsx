@@ -38,6 +38,7 @@ import { loadExperiments, modules } from "../../modules.ts";
 import { useShallow } from "zustand/react/shallow";
 import { useCanvasStore } from "../../stores/canvasStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { useViewportStore } from "../../stores/viewportStore.ts";
 import { ChatGlyph } from "../Glyphs.tsx";
 import {
   usePromptDockPreference,
@@ -415,7 +416,31 @@ export function PromptPill({
     const baseBody = activeSlash
       ? `${activeSlash}${trimmed ? ` ${trimmed}` : ""}`
       : trimmed;
-    const attachedIds = chips.map((c) => c.id);
+    const attachedIds = (() => {
+      const ids = new Set(chips.map((c) => c.id));
+      if (shareView) {
+        const items = useCanvasStore.getState().canvas?.items;
+        const vp = useViewportStore.getState().viewport;
+        if (items && vp.scale > 0 && typeof window !== "undefined") {
+          const minX = -vp.tx / vp.scale;
+          const minY = -vp.ty / vp.scale;
+          const maxX = (window.innerWidth - vp.tx) / vp.scale;
+          const maxY = (window.innerHeight - vp.ty) / vp.scale;
+          for (const item of Object.values(items)) {
+            if (ids.size >= 12) break;
+            if (
+              item.x + item.width >= minX &&
+              item.x <= maxX &&
+              item.y + item.height >= minY &&
+              item.y <= maxY
+            ) {
+              ids.add(item.id);
+            }
+          }
+        }
+      }
+      return [...ids];
+    })();
     if (!onSubmit && runLocalCommand(baseBody, canonicalCommands, { canvasId, actor })) {
       setBody("");
       setActiveSlash(null);
@@ -426,7 +451,6 @@ export function PromptPill({
       scheduleFold();
       return;
     }
-    const fullBody = shareView && !onSubmit ? `${baseBody}\n[viewport context attached]` : baseBody;
     setSending(true);
     setSlashNotice(null);
     clearTimers();
@@ -439,7 +463,7 @@ export function PromptPill({
           ...(effectiveCommand ? { slashCommand: effectiveCommand } : {}),
         });
       } else {
-        await postToMain(canvasId, actor, fullBody, attachedIds);
+        await postToMain(canvasId, actor, baseBody, attachedIds);
       }
       if (accepted === false) {
         return;
@@ -450,6 +474,8 @@ export function PromptPill({
       setHovered(false);
       inputRef.current?.blur();
       scheduleFold();
+    } catch (err) {
+      setSlashNotice(err instanceof Error ? err.message : "Could not send message.");
     } finally {
       setSending(false);
     }
@@ -737,8 +763,8 @@ export function PromptPill({
               <button
                 type="button"
                 className={`shell-prompt-icon-btn${shareView ? " active" : ""}`}
-                title={shareView ? "Sharing viewport context" : "Share viewport context"}
-                aria-label="Share viewport context"
+                title={shareView ? "Attaching visible items in viewport" : "Attach visible items in viewport"}
+                aria-label="Attach visible items in viewport"
                 aria-pressed={shareView}
                 onClick={() => setShareView((prev) => !prev)}
               >

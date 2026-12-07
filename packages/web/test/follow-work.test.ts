@@ -27,10 +27,14 @@ const zoomBy = vi.hoisted(() => vi.fn());
 const zoomToFit = vi.hoisted(() => vi.fn());
 const zoomTo100 = vi.hoisted(() => vi.fn());
 vi.mock("../src/lib/zoomactions.ts", () => ({
+  GLIDE_MS: 500,
   glideToBox,
   zoomBy,
   zoomToFit,
   zoomTo100,
+}));
+vi.mock("../src/lib/answerable.ts", () => ({
+  useRcPolicies: () => ({}),
 }));
 
 const { ZoomControls } = await import("../src/components/ZoomControls.tsx");
@@ -40,7 +44,10 @@ const { useUiStore } = await import("../src/stores/uiStore.ts");
 const { useViewportStore } = await import("../src/stores/viewportStore.ts");
 
 const actor: Actor = { id: "usr_human", name: "Acme Owner" };
+const otherHuman: Actor = { id: "usr_other", name: "Test Peer" };
 const agent: Actor = { id: "usr_agent", name: "Acme Agent" };
+const otherAgent: Actor = { id: "usr_other_agent", name: "Peer Agent" };
+const unknownAgent: Actor = { id: "usr_unknown_agent", name: "Unowned Agent" };
 
 function makeItem(id: string, by: Actor, x = 2400, y = 1800): Item {
   return {
@@ -78,13 +85,30 @@ beforeEach(() => {
       id: "prj_acme",
       title: "Acme",
       items: { itm_seed: makeItem("itm_seed", agent, 2200, 1400) },
+      agents: {
+        [agent.id]: { actor: agent, writtenBy: actor },
+        [otherAgent.id]: { actor: otherAgent, writtenBy: otherHuman },
+      },
       threads: {},
       trash: [],
     } as unknown as CanvasContents,
+    actorJoins: {},
     sessions: [
       {
         sessionId: "ses_agent",
         actor: agent,
+        kind: "cli",
+        lastSeen: "2026-12-07T12:00:00.000Z",
+      } as never,
+      {
+        sessionId: "ses_other_agent",
+        actor: otherAgent,
+        kind: "cli",
+        lastSeen: "2026-12-07T12:00:00.000Z",
+      } as never,
+      {
+        sessionId: "ses_unknown_agent",
+        actor: unknownAgent,
         kind: "cli",
         lastSeen: "2026-12-07T12:00:00.000Z",
       } as never,
@@ -148,7 +172,24 @@ describe("ZoomControls vertical OS1 rail & Follow the work", () => {
     vi.advanceTimersByTime(300);
     expect(glideToBox).not.toHaveBeenCalled();
 
-    // Live off-screen agent item triggers glideToBox.
+    // Other people's agents and unknown-owner agents never move your camera (ADR 0321).
+    act(() => {
+      const cur = useCanvasStore.getState().canvas!;
+      useCanvasStore.setState({
+        canvas: {
+          ...cur,
+          items: {
+            ...cur.items,
+            itm_peer_bot: makeItem("itm_peer_bot", otherAgent, 3200, 2100),
+            itm_unknown_bot: makeItem("itm_unknown_bot", unknownAgent, 3400, 2200),
+          },
+        },
+      });
+    });
+    vi.advanceTimersByTime(300);
+    expect(glideToBox).not.toHaveBeenCalled();
+
+    // Live off-screen item from the viewer's own agent triggers glideToBox.
     act(() => {
       const cur = useCanvasStore.getState().canvas!;
       useCanvasStore.setState({
@@ -159,8 +200,8 @@ describe("ZoomControls vertical OS1 rail & Follow the work", () => {
     expect(glideToBox).toHaveBeenCalledTimes(1);
     expect(glideToBox).toHaveBeenCalledWith({ minX: 2600, minY: 1900, maxX: 2920, maxY: 2100 });
 
-    // Advance past self-glide window, then simulate manual pan -> pauses for 8s.
-    vi.advanceTimersByTime(600);
+    // Advance past self-glide window (GLIDE_MS + 150ms), then simulate manual pan -> pauses for 8s.
+    vi.advanceTimersByTime(700);
     act(() => {
       useViewportStore.setState({ viewport: { tx: -100, ty: -50, scale: 1 } });
     });
