@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { EXPERIMENTS } from "../src/lib/experiments.ts";
 import { loadedWith, rules } from "./cssrules.ts";
 
 /**
@@ -260,5 +261,30 @@ describe("here and standing by do not look alike", () => {
 
   it("takes its colour from a token, like everything else", () => {
     for (const r of sheet) expect(r.body, r.selector).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+});
+
+describe("behind the experiment", () => {
+  const canvasList = readFileSync(
+    fileURLToPath(new URL("../src/pages/CanvasListPage.tsx", import.meta.url)),
+    "utf8",
+  );
+
+  it("is offered in Settings with a name and a sentence, off by default", () => {
+    const experiment = EXPERIMENTS.find((e) => e.id === "lens");
+    expect(experiment).toBeDefined();
+    expect(experiment!.name).toBe("Lens");
+    expect(experiment!.what.length).toBeGreaterThan(40);
+  });
+
+  it("hides the home screen link until the experiment is on", () => {
+    expect(canvasList).toContain('const lensOn = useUiStore((s) => s.experiments.includes("lens"))');
+    expect(canvasList).toMatch(/\{lensOn && \(\s*<Link className="btn quiet" to="\/lens">/);
+  });
+
+  it("does not mount the page body or fetch canvases while the experiment is off", () => {
+    expect(bare).toContain('useUiStore((s) => s.experiments.includes("lens"))');
+    expect(bare).toContain("if (!lensOn)");
+    expect(bare).toContain("return <LensPageBody />;");
   });
 });

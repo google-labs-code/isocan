@@ -118,6 +118,8 @@ export function CanvasListPage({
   /** The home's half of the Inbox experiment; `Navigation` owns the reading,
    * and with the experiment off nothing here asks for one. */
   const inboxOn = useUiStore((s) => s.experiments.includes("inbox"));
+  /** Lens is behind an experiment (off by default) to keep the home screen simpler. */
+  const lensOn = useUiStore((s) => s.experiments.includes("lens"));
   const [canvases, setCanvases] = useState<Canvas[] | null>(null);
   const [title, setTitle] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
@@ -948,13 +950,15 @@ export function CanvasListPage({
           </div>
         </div>
         <div className="canvases-head-actions">
-          {/* The way to the lens. On the home screen because the question it
-              answers — what has this agent been doing — is asked ABOUT the
-              canvases rather than inside one, and there is nowhere else it
-              belongs. */}
-          <Link className="btn quiet" to="/lens">
-            Lens
-          </Link>
+          {/* The way to the lens (behind the `lens` experiment). On the home
+              screen because the question it answers — what has this agent been
+              doing — is asked ABOUT the canvases rather than inside one, and
+              there is nowhere else it belongs. */}
+          {lensOn && (
+            <Link className="btn quiet" to="/lens">
+              Lens
+            </Link>
+          )}
           {/* **New space** (roles journey 4, step 1): a named set of canvases
               access is set on once. A private act until it is shared, so
               anybody with a name may make one. */}

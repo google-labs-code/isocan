@@ -99,6 +99,11 @@ export const EXPERIMENTS: readonly Experiment[] = [
     what: "Everything addressed to you, across every canvas at this home. Off while its shape settles: what a row shows, what the count counts, and what a whole-home read costs on a busy home are all still moving.",
   },
   {
+    id: "lens",
+    name: "Lens",
+    what: "See everything one person or agent has made, across every canvas at this home. Off by default to keep the home screen and command palette simpler; turn it on to restore the Lens link, command, and /lens page.",
+  },
+  {
     id: "modules.anatomy",
     name: "Anatomy",
     what: "Explore a codebase as a map of concepts, files and evidence on the canvas. The workspace slot and its four lenses are still taking shape.",

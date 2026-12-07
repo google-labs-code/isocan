@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { InboxResponse } from "@isocan/core";
 import { INBOX_POLL_MS, startInboxPoll } from "../src/lib/inboxpoll.ts";
 import { availableActions } from "../src/lib/actions.ts";
+import { useUiStore } from "../src/stores/uiStore.ts";
 
 const empty = (): InboxResponse => ({ entries: [], marks: {}, homes: {}, unavailable: [] });
 class Visibility extends EventTarget {
@@ -71,7 +72,15 @@ describe("the one visible-tab inbox poll", () => {
     poll.stop();
   });
   it("offers exactly the actions home and lens can execute, even with stale canvas selection", () => {
-    const actions = availableActions({ canvasId: null, actor: { id: "u", name: "Acme" }, selection: ["stale-item"], navigate: () => {} });
-    expect(actions.map((action) => action.id)).toEqual(["open-lens", "switch-canvas", "open-canvases", "open-public"]);
+    useUiStore.setState({ experiments: [] });
+    const off = availableActions({ canvasId: null, actor: { id: "u", name: "Acme" }, selection: ["stale-item"], navigate: () => {} });
+    expect(off.map((action) => action.id)).toEqual(["switch-canvas", "open-canvases", "open-public"]);
+    useUiStore.setState({ experiments: ["lens"] });
+    try {
+      const on = availableActions({ canvasId: null, actor: { id: "u", name: "Acme" }, selection: ["stale-item"], navigate: () => {} });
+      expect(on.map((action) => action.id)).toEqual(["open-lens", "switch-canvas", "open-canvases", "open-public"]);
+    } finally {
+      useUiStore.setState({ experiments: [] });
+    }
   });
 });
