@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 /**
- * **Calibrated per-kind sizing** (Open Stitch phase 1B, ADR 0257).
+ * **Calibrated per-kind sizing** (Open Stitch phase 1B, ADR 0257, amended by
+ * ADR 0358 `5988c369`).
  *
- * Zoom 1.0 is reading distance: media items land at their true pixels up to a
- * 1280px long edge so a 1024px image is not shrunk into a postage stamp;
- * documents live in a readable 480/640/800 width band; screens default to a
- * native desktop viewport (1280×800) or their declared natural viewport; text
- * notes default to a calibrated 240×240 square.
+ * Zoom 1.0 is reading distance: media items land at 100% of their natural
+ * pixels (halved for `@2x` / 144 dpi Retina screenshots) bounded only by the
+ * `8192×8192` safety guardrail; documents live in a readable 480/640/800 width
+ * band; screens default to a native desktop viewport (1280×800) or their
+ * declared natural viewport; manual resize caps are lifted to `8192×8192`.
  *
  * Keeping defaults, clamps, caps and reading bands in one table per built-in
  * kind stops initial placement, resizer bounds, and `--actual-size` from
@@ -53,8 +54,14 @@ interface KindSizePolicy {
     /** Preserve aspect ratio when scaling natural dimensions into bounds. */
     lockAspect?: boolean;
 }
-/** Long-edge cap in world pixels for calibrated media placement (ADR 0257). */
-export declare const MEDIA_CALIBRATED_LONG_EDGE = 1280;
+/** Universal manual-resize & native-media safety guardrail in world pixels (ADR 0358). */
+export declare const CONTENT_NODE_MAX_EDGE = 8192;
+/**
+ * Long-edge cap in world pixels for calibrated media placement.
+ * Lifted to `undefined` in ADR 0358 (`5988c369`) so native media lands at 100%
+ * pixels bounded only by {@link CONTENT_NODE_MAX_EDGE}.
+ */
+export declare const MEDIA_CALIBRATED_LONG_EDGE: number | undefined;
 /** Readable width stops for document items at zoom 1.0 (ADR 0257). */
 export declare const DOCUMENT_WIDTH_BAND: readonly number[];
 /** Single source of truth for per-kind calibrated defaults, bounds, and caps. */
@@ -62,22 +69,33 @@ export declare const KIND_SIZE_POLICY: Record<BuiltinKind, KindSizePolicy>;
 /** Look up the sizing policy for any built-in or module-contributed item kind. */
 export declare function sizePolicyFor(kind: ItemKind): KindSizePolicy;
 /**
+ * Determine whether a media asset is a 2× Retina capture (`@2x` filename or
+ * `>= 140` dpi PNG `pHYs` metadata) so 100% native placement lands at 1×
+ * logical screen size (ADR 0358 `5988c369`).
+ */
+export declare function hiDpiScaleFor(opts: {
+    filename?: string | null | undefined;
+    dpiX?: number | null | undefined;
+    dpiY?: number | null | undefined;
+}): 1 | 2;
+/**
  * Calibrated reading-distance size for an item on initial drop (zoom 1.0).
  *
- * - Media kinds (`image`, `video`, `drawing`) use true natural pixels capped at
- *   a 1280px long edge so high-res assets do not swallow the board.
+ * - Media kinds (`image`, `video`, `drawing`) land at 100% natural pixels
+ *   (halved when `opts.nativeScale === 2` for Retina captures) bounded only by
+ *   {@link CONTENT_NODE_MAX_EDGE} (`8192×8192`; ADR 0358).
  * - Documents snap to the nearest width in the 480 / 640 / 800 reading band.
  * - Screens and sites keep their natural viewport (or 1280×800 by default).
  * - Missing or invalid natural dimensions fall back to the kind's default box.
  */
-export declare function calibratedSizeFor(kind: ItemKind, natural?: Size2D): Size2D;
+export declare function calibratedSizeFor(kind: ItemKind, natural?: Size2D, opts?: {
+    nativeScale?: 1 | 2;
+}): Size2D;
 /**
  * 100% natural ("Actual size") box for an item, capped cleanly only by the
- * kind's hard max bounds so an oversized 8K asset stays controllable.
- *
- * Unlike `calibratedSizeFor`, media kinds do NOT stop at the 1280px initial-drop
- * cap — a 1600×1200 image resets to 1600×1200 — while items without a natural
- * size reset to their calibrated reading-distance default.
+ * kind's `8192×8192` hard guardrail so oversized 8K+ assets stay controllable.
  */
-export declare function actualSizeFor(kind: ItemKind, natural?: Size2D): Size2D;
+export declare function actualSizeFor(kind: ItemKind, natural?: Size2D, opts?: {
+    nativeScale?: 1 | 2;
+}): Size2D;
 export {};

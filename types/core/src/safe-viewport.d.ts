@@ -157,4 +157,20 @@ export declare function consumeFollowWorkTarget(state: FollowWorkState, nowMs: n
     target: WorldBox | null;
     state: FollowWorkState;
 };
+/** Minimum comfortable zoom at which framing an already-visible card preserves zoom (OS1 `bc981a44`). */
+export declare const FRAME_SHOWN_PRESERVE_MIN_ZOOM = 0.75;
+/**
+ * Decide whether framing a single target should preserve the viewer's current
+ * zoom instead of zooming out (OS1 `bc981a44`): true when `viewport.scale >= minZoom`
+ * (`0.75`) and `target` fits comfortably inside the unobstructed safe rect.
+ */
+export declare function shouldPreserveZoomOnFrame(viewport: {
+    tx: number;
+    ty: number;
+    scale: number;
+}, view: ScreenSize, target: WorldBox, opts?: {
+    insets?: SafeInsets;
+    padding?: number;
+    minZoom?: number;
+}): boolean;
 export {};

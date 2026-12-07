@@ -115,3 +115,23 @@ export declare function sanitizeMarkdownUrl(rawUrl: string, key?: string): strin
  * and zero embedded userinfo (`username`/`password`).
  */
 export declare function isStrictGoogleWorkspaceUrl(rawUrl: string): boolean;
+/** Maximum command-line length accepted by Careful Mode Allow forwarding (OS1 ADR 0355 `db67b480`). */
+export declare const RUN_COMMAND_LINE_MAX = 8000;
+/**
+ * Fail-closed check for forwarded `run_command` Allow lines (OS1 `db67b480`):
+ * rejects empty, unreadable, or over-long commands instead of truncating.
+ */
+export declare function assertRunCommandLineFits(cmd: unknown, maxLen?: number): string;
+/** Single-player Google Workspace CLIs eligible for private-create bypass (OS1 ADR 0355 `d85c3260`). */
+export declare const PRIVATE_CREATE_CLIS: ReadonlySet<string>;
+/**
+ * Strict positive allowlist for single-player private Google Workspace creates
+ * under Careful Mode (OS1 ADR 0355 `d85c3260` / `db67b480`):
+ * - Always returns `false` on shared canvases (fail closed).
+ * - Permits only `gdocs|gslides|gsheets create` with safe title/content flags
+ *   (or one `gsheets create <title>` positional), with zero shell chaining,
+ *   pipes, redirects, `@` mentions/emails, or sharing/folder/file/impersonation flags.
+ */
+export declare function isPrivateCreateEligible(commandLine: string, opts?: {
+    sharedCanvas?: boolean;
+}): boolean;

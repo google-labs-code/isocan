@@ -218,12 +218,18 @@ export declare function shouldEmitPresenceContextNote(state: PresenceNoteTracker
     emit: boolean;
     next: PresenceNoteTrackerState;
 };
-/** Wire capabilities that vary across Gemini Live model families (Stitch `editor/live/config.ts`). */
+/** Wire capabilities that vary across Gemini Live model families (Stitch `editor/live/config.ts` + OS1 ADR 0356). */
 export interface LiveModelCapabilities {
     readonly model: string;
     readonly supportsResponseScheduling: boolean;
     readonly usesAsyncReasoning: boolean;
+    /**
+     * False on `gemini-3.8-live`: empirically verified (`2026-12-05`, OS1 ADR 0356)
+     * to ignore `realtimeInput.video` (`0/4`); images must be pulled via Path A
+     * `functionResponse.parts[].inlineData`.
+     */
     readonly includesAllVideoInTurn: boolean;
+    readonly liveVisionTransport: "function_response" | "none";
     readonly reGreetOnResume: false;
 }
 /** Resolve Live wire capabilities from a model ID without ad-hoc string branching at call sites. */
@@ -326,4 +332,72 @@ export declare function validateListenFidelity(source: string, distilled: string
  * fails `validateListenFidelity` (OS1 ADR 0354 D7).
  */
 export declare function fallbackRawBullets(transcript: string): string;
+/** Strict 5-outcome terminal settlement for delegated agent tasks (OS1 ADR 0355). */
+export type DelegationOutcome = "landed" | "landed_with_errors" | "landed_no_changes" | "blocked" | "failed";
+/** Measured canvas and step inputs used to settle a delegated run honestly. */
+interface DelegationSettlementInput {
+    readonly landedCount: number;
+    readonly removedCount?: number;
+    readonly failedSteps?: number;
+    readonly blockedSteps?: number;
+    readonly terminalError?: string | null;
+}
+/**
+ * Classify a delegated run into one of 5 truthful terminal outcomes so voice
+ * and status cards never claim `"ready on the canvas"` after failed, blocked,
+ * or zero-delta runs (OS1 ADR 0355 `9bf32987`).
+ */
+export declare function classifyDelegationOutcome(input: DelegationSettlementInput): DelegationOutcome;
+/** Build a compact, honest summary line for a settled delegation outcome. */
+export declare function formatDelegationOutcomeNote(outcome: DelegationOutcome, counts?: {
+    landed?: number;
+    removed?: number;
+    failed?: number;
+    blocked?: number;
+}): string;
+/** Post-tool quiet re-arm window so read calls (`inspect_canvas`, `status`) always speak findings (ADR 0355). */
+export declare const POST_TOOL_QUIET_MS = 3500;
+/**
+ * True when an utterance is a bare passive listener backchannel ("Okay.",
+ * "Uh-huh.", "Got it.") with no question mark or task request (OS1 `ac989337`).
+ */
+export declare function isBarePassiveBackchannel(text: string): boolean;
+/**
+ * Skip preflight `/api/decide` calls on short fragments (< 4 words) or
+ * dangling prepositions when Listen/Write-Together is off (OS1 `ac989337`).
+ */
+export declare function shouldSkipPreflightDecide(text: string): boolean;
+/** Window after a vague delegated run in which follow-up speech coalesces into steer (OS1 `ac989337` / `1104b433`). */
+export declare const DELEGATED_FOLLOWUP_STEER_WINDOW_MS = 2000;
+/** True when a delegated brief is short or underspecified enough that rapid follow-up should steer it. */
+export declare function isVagueDelegatedBrief(text: string): boolean;
+/**
+ * True when a rapid follow-up after a vague delegated run should coalesce into
+ * `steer` instead of spawning an orphan task (OS1 `1104b433` P1-1: never
+ * swallows unrelated follow-ups after detailed briefs).
+ */
+export declare function shouldCoalesceDelegatedFollowup(opts: {
+    prevCreatedAt: number;
+    prevBrief: string;
+    nextBrief: string;
+    userText?: string;
+    nowMs: number;
+    parallel?: boolean;
+}): boolean;
+/** Maximum visual inputs attached to a single model turn (OS1 ADR 0356). */
+export declare const VISUAL_INPUT_LIMIT = 4;
+/** Source category for visual inputs attached to a turn. */
+export type VisualInputSource = "screen" | "selection" | "marks" | "canvas_sight" | "viewport";
+/**
+ * Filter and prioritize visual inputs for a model turn (OS1 ADR 0356):
+ * - Fail-closed on shared canvases: excludes `canvas_sight` and `screen`.
+ * - Prioritizes active `screen` share ahead of `canvas_sight` / `viewport`
+ *   within the `VISUAL_INPUT_LIMIT` (`4`) cap.
+ */
+export declare function selectVisualInputsForTurn<T extends {
+    readonly source: VisualInputSource;
+}>(inputs: readonly T[], opts?: {
+    sharedCanvas?: boolean;
+    limit?: number;
+}): T[];
 export {};

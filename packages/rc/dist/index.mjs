@@ -3021,7 +3021,7 @@ var init_context_graph = __esm({
 });
 
 // packages/core/src/voice-choreography.ts
-var DEFAULT_AGENT_DISPOSITION;
+var DEFAULT_AGENT_DISPOSITION, PASSIVE_BACKCHANNEL_PHRASE, PASSIVE_BACKCHANNEL_RE;
 var init_voice_choreography = __esm({
   "packages/core/src/voice-choreography.ts"() {
     "use strict";
@@ -3032,6 +3032,11 @@ var init_voice_choreography = __esm({
       depth: 0.5,
       partnering: 0.5
     });
+    PASSIVE_BACKCHANNEL_PHRASE = "(?:ok(?:ay)?|uh[- ]huh|mm[- ]hmm|mhm|got it|right|yeah|yep|yes|sure|cool|alright|all right|sounds good|thank you|thanks|nice|great|hmm|fine|fair enough)";
+    PASSIVE_BACKCHANNEL_RE = new RegExp(
+      `^${PASSIVE_BACKCHANNEL_PHRASE}(?:[.!,\\s]+${PASSIVE_BACKCHANNEL_PHRASE})*[.!\\s]*$`,
+      "i"
+    );
   }
 });
 

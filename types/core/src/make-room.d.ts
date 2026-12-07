@@ -18,9 +18,11 @@
  *
  * Moves colliding neighbours clear of a moved or grown rectangle with minimal
  * motion, cascading via BFS so pushed items never land on top of further
- * neighbours. Pinned/protected IDs never move (movable items slide around them
- * instead). A 512px spatial grid index keeps neighbour lookups O(1) locally so
- * 500-item canvases resolve in sub-millisecond time.
+ * neighbours. Explicitly locked/protected IDs never move (movable items slide
+ * around them instead); semantic `pinned` flags are agent-role markers rather
+ * than XY position locks (OS1 ADR 0358 `1fc43793`). A 512px spatial grid index
+ * keeps neighbour lookups O(1) locally so 500-item canvases resolve in
+ * sub-millisecond time.
  */
 import type { Rect } from "./resize-geometry.js";
 /** Rectangle paired with its item ID. */
@@ -33,7 +35,7 @@ export interface NamedRect extends Rect {
 export interface MakeRoomOptions {
     /** Minimum clearance gap kept between boxes after pushing (default 24). */
     gap?: number;
-    /** Item IDs that must never be moved (pinned, locked, or actively edited). */
+    /** Item IDs that must never be moved (explicitly locked, non-draggable, or actively edited). */
     protectedIds?: ReadonlySet<string>;
     /** Safety cap on BFS push iterations to guarantee termination. */
     maxIterations?: number;

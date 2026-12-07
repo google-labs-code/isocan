@@ -119,6 +119,22 @@ export declare function groupDropPolicy(group: Item, point: {
     x: number;
     y: number;
 }): "auto" | "preserve";
+/** Screen-pixel distance outside a group's drag-start box that detaches an auto-layout member (OS1 ADR 0358 Wave 2). */
+export declare const AUTO_LAYOUT_DETACH_THRESHOLD_PX = 40;
+/**
+ * Zoom-constant hysteresis predicate for plain drag-out from an auto-layout
+ * group (OS1 ADR 0358 Wave 2 `5acb2b22`): detaches once the pointer clears
+ * `thresholdPx` screen pixels outside `groupBox` (zoom clamped to `0.25..4`),
+ * and stays detached until the pointer re-enters `groupBox`.
+ */
+export declare function isAutoLayoutPulledOut(point: {
+    x: number;
+    y: number;
+}, groupBox: GroupBox, opts?: {
+    zoom?: number;
+    currentlyPulledOut?: boolean;
+    thresholdPx?: number;
+}): boolean;
 /** Preview the same resolved whole act, including ancestor frame repair and any drop transfer. */
 export declare function groupPreviewBoxes(state: CanvasState, action: Exclude<GroupAction, {
     kind: "apply";

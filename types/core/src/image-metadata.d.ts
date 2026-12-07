@@ -33,6 +33,10 @@ export interface ImageBinaryMetadata {
     bitDepth?: number;
     colorType?: string;
     hasAlpha?: boolean;
+    /** Physical horizontal resolution in DPI (from PNG `pHYs` meter units, when present). */
+    dpiX?: number;
+    /** Physical vertical resolution in DPI (from PNG `pHYs` meter units, when present). */
+    dpiY?: number;
     /** PNG `tEXt` / uncompressed `iTXt` keyword-value pairs (e.g. `Software`, `Description`, `parameters`, `prompt`). */
     textTags: Record<string, string>;
     /** JPEG `APP1` EXIF TIFF tags (e.g. `Make`, `Model`, `Software`, `DateTime`, `ImageDescription`, `Artist`). */
