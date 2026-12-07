@@ -634,7 +634,7 @@ export function isPrivateCreateEligible(
   const bin = tokens[0]!;
   if (bin.includes("/")) return false;
   if (!PRIVATE_CREATE_CLIS.has(bin)) return false;
-  if (tokens[1]!.toLowerCase() !== "create") return false;
+  if (tokens[1] !== "create") return false;
 
   let positionals = 0;
   for (let i = 2; i < tokens.length; i++) {
@@ -645,6 +645,7 @@ export function isPrivateCreateEligible(
       if (!ALLOWED_PRIVATE_CREATE_FLAGS.has(flag)) return false;
       if (eq === -1 && (flag === "--title" || flag === "--markdown")) {
         if (i + 1 >= tokens.length) return false;
+        if (tokens[i + 1]!.startsWith("-")) return false;
         i++;
       }
     } else {
