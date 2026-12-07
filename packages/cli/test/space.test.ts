@@ -200,6 +200,12 @@ describe("isocan space", () => {
     const missing = await cli("space", "add", "Marketing", a);
     expect(missing.code).toBe(1);
     expect(missing.stderr).toContain("no space called Marketing");
+
+    // Rename forwards to the home and keeps id and membership intact.
+    const renamed = await cli("space", "rename", "Design", "Studio");
+    expect(renamed.code, renamed.stderr).toBe(0);
+    expect((await homeDaemon.desk.space(spaceId))?.name).toBe("Studio");
+    expect((await homeDaemon.desk.space(spaceId))?.canvasIds).toEqual([a]);
   }, 90_000);
 
   it("share --space --link off reaches every canvas at the home, and one canvas can open wider again", async () => {

@@ -35,7 +35,7 @@ import {
 } from "@isocan/core";
 import type { Desk } from "./desk.ts";
 import { heldRungOnSpace } from "./grants.ts";
-import type { HomeLinks } from "./home-link.ts";
+import type { HomeLinks } from "./home-links.ts";
 import { refuseAmbiguousHome } from "./route-helpers.ts";
 
 /** Collaborators handed in from `registerRoutes` for space lifecycle handlers. */
@@ -44,7 +44,7 @@ export interface SpaceCoreRouteScope {
   homes?: HomeLinks;
   actingActor: (req: FastifyRequest, said: unknown) => Promise<string | undefined>;
   actorNamed: (actorId: string | undefined) => Promise<Actor | undefined>;
-  refuseAgentOwner: (reply: FastifyReply, what: string, actorId: string | undefined) => Promise<boolean>;
+  refuseAgentOwner: (reply: FastifyReply, what: "group" | "space", actorId: string | undefined) => Promise<boolean>;
   spaceNotFound: (reply: FastifyReply, spaceId: string) => FastifyReply;
   ownedSpace: (
     req: FastifyRequest,

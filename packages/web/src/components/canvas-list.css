@@ -444,7 +444,6 @@
   justify-content: center;
   gap: var(--pill-inset);
   color: var(--ink-soft);
-  opacity: 0.6;
 }
 .home-thumb-empty-label {
   font-size: 10px;

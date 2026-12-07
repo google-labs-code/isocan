@@ -51,6 +51,7 @@ import {
   serializeCollapsedIds,
   toggleCollapsedId,
   type CanvasActivityMap,
+  type CanvasActivitySignal,
   type HomeFilter,
 } from "@isocan/core/home-activity";
 import { useInboxStore } from "../stores/inboxStore.ts";
@@ -365,9 +366,12 @@ export function CanvasListPage({
 
   const inboxStore = useInboxStore();
   const openedAtById = useMemo(() => {
-    const map = new Map<string, string>();
+    const map = new Map<string, number>();
+    if (!canvases) return map;
     for (const r of readRecents()) {
-      if (r.lastOpenedAt) map.set(r.id, r.lastOpenedAt);
+      if (!r.lastOpenedAt) continue;
+      const ms = Date.parse(r.lastOpenedAt);
+      if (Number.isFinite(ms)) map.set(r.id, ms);
     }
     return map;
   }, [canvases]);
@@ -379,18 +383,18 @@ export function CanvasListPage({
         unreadIds.add(entry.canvasId);
       }
     }
-    const map: Record<string, { working?: boolean; needsYou?: boolean; shared?: boolean; lastOpenedAt?: string }> = {};
+    const map: Record<string, CanvasActivitySignal> = {};
     for (const canvas of canvases ?? []) {
       const working = workingIds.has(canvas.id);
       const needsYou = unreadIds.has(canvas.id);
       const shared = !ownsCanvas(canvas, actor.id);
       const lastOpenedAt = openedAtById.get(canvas.id);
-      if (working || needsYou || shared || lastOpenedAt) {
+      if (working || needsYou || shared || lastOpenedAt !== undefined) {
         map[canvas.id] = {
           ...(working ? { working: true } : {}),
           ...(needsYou ? { needsYou: true } : {}),
           ...(shared ? { shared: true } : {}),
-          ...(lastOpenedAt ? { lastOpenedAt } : {}),
+          ...(lastOpenedAt !== undefined ? { lastOpenedAt } : {}),
         };
       }
     }

@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import type { Actor, Item, WorldBox } from "@isocan/core";
+import { isDrawingItem, type Actor, type Item } from "@isocan/core";
 import {
   FOLLOW_WORK_RESUME_MS,
   consumeFollowWorkTarget,
@@ -53,7 +53,20 @@ function writeFollowWorkPref(on: boolean): void {
   }
 }
 
+interface WorldBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 const EXCLUDED_KINDS = new Set(["ink", "stroke"]);
+
+function isExcludedItem(item: Item): boolean {
+  if (item.properties && isDrawingItem(item)) return true;
+  const kind = item.properties?.kind;
+  return typeof kind === "string" && EXCLUDED_KINDS.has(kind);
+}
 
 function itemWorldBox(item: Item): WorldBox | null {
   const x = item.x;
@@ -96,7 +109,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       const next = !prev;
       writeFollowWorkPref(next);
       if (next) {
-        useUiStore.getState().setFollowSessionId(null);
+        useUiStore.getState().setFollow(null);
         stateRef.current = createFollowWorkState();
       }
       return next;
@@ -184,7 +197,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
           !shouldFollowCanvasActor(mutationActor, actor.id, {
             isLiveDelta: true,
             isNewInsertion: true,
-            isExcludedKind: EXCLUDED_KINDS.has(item.kind),
+            isExcludedKind: isExcludedItem(item),
           })
         ) {
           continue;

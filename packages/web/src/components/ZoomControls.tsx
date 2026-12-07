@@ -171,29 +171,35 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
       onPointerDown={(e) => e.stopPropagation()}
       onContextMenu={(e) => showMenu(e, "the zoom cluster")}
     >
-      {canEdit && !undoHidden && (
+      {canEdit && (
         <>
-          <button
-            className="btn icon zoom-btn"
-            ref={undoRef}
-            data-tip={`Undo (${shortcut("Z")})`}
-            aria-label={`Undo (${shortcut("Z")})`}
-            onClick={() => void undo(canvasId, actor).catch(sayWhy)}
-            onContextMenu={(e) => hideMenu(e, "zoom.undo")}
-          >
-            {UNDO_GLYPH}
-          </button>
-          <button
-            className="btn icon zoom-btn"
-            ref={redoRef}
-            data-tip={`Redo (${shortcut("Z", { shift: true })})`}
-            aria-label={`Redo (${shortcut("Z", { shift: true })})`}
-            onClick={() => void redo(canvasId, actor).catch(sayWhy)}
-            onContextMenu={(e) => hideMenu(e, "zoom.undo")}
-          >
-            {REDO_GLYPH}
-          </button>
-          <div className="zoom-sep" />
+          {!undoHidden && (
+            <button
+              className="btn icon"
+              ref={undoRef}
+              data-tip={`Undo (${shortcut("Z")})`}
+              aria-label={`Undo (${shortcut("Z")})`}
+              onClick={() => void undo(canvasId, actor).catch(sayWhy)}
+              onContextMenu={(e) => hideMenu(e, "zoom.undo")}
+            >
+              {UNDO_GLYPH}
+            </button>
+          )}
+          {!undoHidden && (
+            <>
+              <button
+                className="btn icon"
+                ref={redoRef}
+                data-tip={`Redo (${shortcut("Z", { shift: true })})`}
+                aria-label={`Redo (${shortcut("Z", { shift: true })})`}
+                onClick={() => void redo(canvasId, actor).catch(sayWhy)}
+                onContextMenu={(e) => hideMenu(e, "zoom.undo")}
+              >
+                {REDO_GLYPH}
+              </button>
+              <div className="zoom-sep" />
+            </>
+          )}
         </>
       )}
       <button

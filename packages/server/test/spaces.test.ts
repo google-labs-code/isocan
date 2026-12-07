@@ -24,6 +24,7 @@ import type {
   Grant,
   GrantResponse,
   GrantsResponse,
+  Space,
   SpaceCanvasResponse,
   SpaceLinkResponse,
   SpaceResponse,

@@ -17,6 +17,7 @@
 import "./touch-controls.css";
 import "./canvas-tools.css";
 import { selectCreatedItems } from "../lib/groupplacement.ts";
+import { railSpan } from "../lib/stage.ts";
 import {
   lazy,
   Suspense,
@@ -289,7 +290,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
   const tools = useCanvasTools(canvasId);
   const historyOpen = useUiStore((s) => s.historyOpen);
   const onHistory = useUiStore((s) => s.setHistoryOpen);
-  const openPanel = useUiStore((s) => s.openPanel);
+  const setContextPanelOpen = useUiStore((s) => s.setContextPanelOpen);
   const leftDockOpen = useUiStore(
     (s) =>
       s.mainPanelOpen ||
@@ -299,7 +300,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       s.personasPanelOpen ||
       s.extensionPanelOpen,
   );
-  const panelWidth = useUiStore((s) => s.panelWidth);
+  const chatDrawerSpan = railSpan(useUiStore((s) => s.panelWidth));
   const chatAt = useUiStore((s) => s.chatAt);
   const zoomToolHidden = useChromeHidden("rail.zoom");
   const designHidden = useChromeHidden("rail.design");
@@ -368,7 +369,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       const file = new File(["# Plan\n\n- [ ] \n"], "plan.md", { type: "text/markdown" });
       void addFilesAndReveal([file], "Could not add plan note.");
     } else if (id === "memory") {
-      openPanel(canvasId, "context");
+      setContextPanelOpen(true);
     } else if (id === "session" || id === "terminal") {
       navigate(workbenchPath(canvasId));
     } else if (id === "log") {
@@ -445,7 +446,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
           viewportWidth: window.innerWidth,
           viewportHeight: window.innerHeight,
           chatDock,
-          chatDrawerWidth: panelWidth,
+          chatDrawerWidth: chatDrawerSpan,
           currentOrientation: orientation,
           fallbackEdge: storedPlacement.mode === "chat-top" ? storedPlacement.fallbackEdge : "left",
         });
@@ -467,7 +468,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       window.addEventListener("pointerup", finish);
       window.addEventListener("pointercancel", finish);
     },
-    [chatDock, orientation, panelWidth, storedPlacement],
+    [chatDock, chatDrawerSpan, orientation, storedPlacement],
   );
 
   const onRailDoubleClick = useCallback(
