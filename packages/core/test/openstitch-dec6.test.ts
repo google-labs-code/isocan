@@ -212,14 +212,22 @@ describe("OpenStitch Dec 6 Wave 2 sync (OS1 66ffa577..bcef6d50)", () => {
       expect(PRIVATE_CREATE_CLIS.has("gdocs")).toBe(true);
       expect(isPrivateCreateEligible('gdocs create --title "Weekly Notes" --markdown "# Hi"')).toBe(true);
       expect(isPrivateCreateEligible('gdocs create --title="Weekly Notes" --pageless')).toBe(true);
-      expect(isPrivateCreateEligible('gsheets create "Q4 Budget"')).toBe(true);
+      expect(isPrivateCreateEligible('gdocs create --title "Q4 {draft}"')).toBe(true);
+      expect(isPrivateCreateEligible('gslides create --title "Deck"')).toBe(true);
+      expect(isPrivateCreateEligible('gsheets create --json "Q4 Budget"')).toBe(true);
       expect(isPrivateCreateEligible('gdocs create --title "Notes"', { sharedCanvas: true })).toBe(false);
       expect(isPrivateCreateEligible('gdocs create --title "Notes" --share user@example.com')).toBe(false);
+      expect(isPrivateCreateEligible('gdocs create --title "Notes" --share=public')).toBe(false);
       expect(isPrivateCreateEligible('gdocs create --title "Notes" && rm -rf /')).toBe(false);
       expect(isPrivateCreateEligible("gdocs edit --id 123")).toBe(false);
       expect(isPrivateCreateEligible('/tmp/evil/gdocs create --title "Notes"')).toBe(false);
+      expect(isPrivateCreateEligible('GDOCS create --title "Notes"')).toBe(false);
+      expect(isPrivateCreateEligible('gdocs\u00a0create --title "Notes"')).toBe(false);
       expect(isPrivateCreateEligible('gdocs create --title "unterminated')).toBe(false);
       expect(isPrivateCreateEligible("gdocs create --title 'unterminated")).toBe(false);
+      expect(isPrivateCreateEligible("gsheets create {--share=bob@evil.com,x}")).toBe(false);
+      expect(isPrivateCreateEligible("gdocs create --title {Notes,--share=public}")).toBe(false);
+      expect(isPrivateCreateEligible("gsheets create *")).toBe(false);
     });
 
     it("fails closed on empty or over-long run_command lines and preserves ordinary prose in scrubSecrets", () => {
