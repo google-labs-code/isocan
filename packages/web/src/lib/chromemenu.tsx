@@ -15,12 +15,80 @@
  */
 
 import type React from "react";
+import type { MenuAction, MenuAnchor } from "../components/ContextMenu.tsx";
+import { canEditNow } from "./capability.ts";
 import { openContextMenu } from "./contextmenu.ts";
 import { useUiStore } from "../stores/uiStore.ts";
-import { HIDEABLE, hideableEntry, hideChrome, showChrome, useChromeHidden } from "./hideable.ts";
+import {
+  HIDEABLE,
+  REDO_GLYPH,
+  UNDO_GLYPH,
+  hideableEntry,
+  hideChrome,
+  queueChromeFlight,
+  showChrome,
+  useChromeHidden,
+  type ChromeFlightRect,
+} from "./hideable.ts";
 import { openUiDevtools, startUiPiecePicker } from "./uitweaks.ts";
 
 export { useChromeHidden };
+
+const MENU_GAP = 8;
+
+function readRect(el: Element | null): ChromeFlightRect | null {
+  if (!el || !el.isConnected) return null;
+  const r = el.getBoundingClientRect();
+  if (r.width <= 0 && r.height <= 0) return null;
+  return { left: r.left, top: r.top, width: r.width, height: r.height };
+}
+
+/** Anchor a context menu cleanly above a bottom-docked control, flush with its
+ *  right edge (matching `.zoom-menu`), so it stays out of the control's way. */
+function anchorAbove(el: Element | null, fallback: { x: number; y: number }): MenuAnchor {
+  const r = readRect(el);
+  if (r) {
+    return { x: r.left + r.width, y: r.top - MENU_GAP, above: true, alignRight: true };
+  }
+  return { x: fallback.x, y: fallback.y - MENU_GAP, above: true, alignRight: true };
+}
+
+function restoreEntry(id: string, name: string, anchor: Element | null): MenuAction {
+  const label = `Show ${name.toLowerCase()}`;
+  if (id !== "zoom.undo") {
+    return { label, run: () => showChrome(id) };
+  }
+  let undoChip: HTMLSpanElement | null = null;
+  let redoChip: HTMLSpanElement | null = null;
+  return {
+    label,
+    icon: (
+      <span className="restore-chips" aria-hidden>
+        <span className="restore-chip" data-restore-chip="undo" ref={(el) => { undoChip = el; }}>
+          {UNDO_GLYPH}
+        </span>
+        <span className="restore-chip" data-restore-chip="redo" ref={(el) => { redoChip = el; }}>
+          {REDO_GLYPH}
+        </span>
+      </span>
+    ),
+    run: () => {
+      const parts: Record<string, ChromeFlightRect> = {};
+      const undoRect = readRect(undoChip);
+      const redoRect = readRect(redoChip);
+      if (undoRect) parts.undo = undoRect;
+      if (redoRect) parts.redo = redoRect;
+      if (parts.undo || parts.redo) {
+        const containerWidth = readRect(anchor)?.width;
+        queueChromeFlight(id, parts, {
+          ...(containerWidth !== undefined ? { containerWidth } : {}),
+          ...(anchor ? { anchor } : {}),
+        });
+      }
+      showChrome(id);
+    },
+  };
+}
 
 const CHROME_PIECES: readonly { selector: string; id: string; label: string; glass?: boolean }[] = [
   { selector: ".toolbar", id: "toolbar", label: "Top Bar", glass: true },
@@ -45,13 +113,22 @@ const CHROME_PIECES: readonly { selector: string; id: string; label: string; gla
  * with nothing to show does not grow a menu that says nothing.
  */
 export function showMenu(e: React.MouseEvent, where: string): void {
-  const hidden = HIDEABLE.filter((entry) => entry.where === where && useUiStore.getState().hiddenChrome.includes(entry.id));
+  const hidden = HIDEABLE.filter(
+    (entry) =>
+      entry.where === where &&
+      useUiStore.getState().hiddenChrome.includes(entry.id) &&
+      (entry.id !== "zoom.undo" || canEditNow()),
+  );
   if (hidden.length === 0) return;
   e.preventDefault();
   e.stopPropagation();
+  const anchor = e.currentTarget instanceof Element ? e.currentTarget : null;
+  const at = where === "the zoom cluster"
+    ? anchorAbove(anchor, { x: e.clientX, y: e.clientY })
+    : { x: e.clientX, y: e.clientY };
   openContextMenu(
-    { x: e.clientX, y: e.clientY },
-    hidden.map((entry) => ({ label: `Show ${entry.name.toLowerCase()}`, run: () => showChrome(entry.id) })),
+    at,
+    hidden.map((entry) => restoreEntry(entry.id, entry.name, anchor)),
   );
 }
 
@@ -62,7 +139,10 @@ export function hideMenu(e: React.MouseEvent, id: string): void {
   e.stopPropagation();
   const target = e.target instanceof Element ? e.target : null;
   const piece = CHROME_PIECES.find((p) => target?.closest(p.selector));
-  openContextMenu({ x: e.clientX, y: e.clientY }, [
+  const at = id === "zoom.undo"
+    ? anchorAbove(target?.closest(".zoom-controls") ?? null, { x: e.clientX, y: e.clientY })
+    : { x: e.clientX, y: e.clientY };
+  openContextMenu(at, [
     {
       label: `Hide ${entry.name.toLowerCase()} — ${entry.stillReachable}`,
       run: () => hideChrome(id),

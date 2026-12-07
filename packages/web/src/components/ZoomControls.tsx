@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { shortcut } from "@isocan/core";
 import type { Actor } from "@isocan/core";
 import { OfflineError, redo, undo } from "../lib/api.ts";
@@ -25,6 +25,15 @@ import { useDismissOnOutside } from "../lib/dismiss.ts";
 import { zoomBy, zoomTo100, zoomToFit, zoomToSelection } from "../lib/zoomactions.ts";
 import { useCanEdit } from "../lib/capability.ts";
 import { hideMenu, showMenu, useChromeHidden } from "../lib/chromemenu.tsx";
+import {
+  REDO_GLYPH,
+  UNDO_GLYPH,
+  clearChromeFlight,
+  computeFlightKeyframes,
+  consumeChromeFlight,
+  isChromeFlightFresh,
+  type PendingChromeFlight,
+} from "../lib/hideable.ts";
 
 /**
  * Bottom-right navigation cluster (Stitch-style): undo/redo, then a zoom group
@@ -46,6 +55,66 @@ function sayWhy(err: unknown): void {
   if (err instanceof OfflineError) setNotice(err.message);
 }
 
+function runUndoRedoFlight(
+  bar: HTMLDivElement | null,
+  undoBtn: HTMLButtonElement | null,
+  redoBtn: HTMLButtonElement | null,
+  flight: PendingChromeFlight,
+): { animations: Animation[]; restorePointerEvents: () => void } {
+  const noop = () => {};
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return { animations: [], restorePointerEvents: noop };
+  }
+  const animations: Animation[] = [];
+  const mutedButtons: { btn: HTMLButtonElement; prev: string }[] = [];
+
+  if (bar && typeof bar.animate === "function" && flight.containerWidth && flight.containerWidth > 0) {
+    const toWidth = bar.getBoundingClientRect().width;
+    if (toWidth > 0 && Math.abs(toWidth - flight.containerWidth) > 1) {
+      animations.push(
+        bar.animate(
+          [{ width: `${flight.containerWidth}px` }, { width: `${toWidth}px` }],
+          { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" },
+        ),
+      );
+    }
+  }
+
+  const pairs: readonly [HTMLButtonElement | null, string, number][] = [
+    [undoBtn, "undo", 0],
+    [redoBtn, "redo", 45],
+  ];
+  for (const [btn, key, delay] of pairs) {
+    const from = flight.parts[key];
+    if (!btn || !from || typeof btn.animate !== "function") continue;
+    const r = btn.getBoundingClientRect();
+    const keyframes = computeFlightKeyframes(from, {
+      left: r.left,
+      top: r.top,
+      width: r.width,
+      height: r.height,
+    });
+    if (!keyframes) continue;
+    const anim = btn.animate(keyframes, {
+      duration: 380,
+      delay,
+      fill: "backwards",
+      easing: "cubic-bezier(0.2, 0.9, 0.28, 1)",
+    });
+    // Prevent an accidental fast double-click over the vanishing menu chip from firing undo/redo mid-flight.
+    mutedButtons.push({ btn, prev: btn.style.pointerEvents });
+    btn.style.pointerEvents = "none";
+    animations.push(anim);
+  }
+  let restored = false;
+  const restorePointerEvents = () => {
+    if (restored) return;
+    restored = true;
+    for (const { btn, prev } of mutedButtons) btn.style.pointerEvents = prev;
+  };
+  return { animations, restorePointerEvents };
+}
+
 export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Actor }) {
   const scale = useViewportStore((s) => s.viewport.scale);
   const hasSelection = useUiStore((s) => s.selectedItemIds.length > 0);
@@ -53,6 +122,49 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
   const undoHidden = useChromeHidden("zoom.undo");
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useDismissOnOutside<HTMLDivElement>(menuOpen, () => setMenuOpen(false));
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const undoRef = useRef<HTMLButtonElement | null>(null);
+  const redoRef = useRef<HTMLButtonElement | null>(null);
+  // Held across StrictMode's dev double-invocation of layout effects so the
+  // single-use queued flight still replays on the second setup pass.
+  const activeFlightRef = useRef<PendingChromeFlight | null>(null);
+
+  useLayoutEffect(() => {
+    if (!canEdit || undoHidden) {
+      activeFlightRef.current = null;
+      if (!canEdit) clearChromeFlight("zoom.undo");
+      return;
+    }
+    if (activeFlightRef.current && !isChromeFlightFresh(activeFlightRef.current)) {
+      activeFlightRef.current = null;
+    }
+    const flight = activeFlightRef.current ?? consumeChromeFlight("zoom.undo", barRef.current);
+    if (!flight) return;
+    activeFlightRef.current = flight;
+    const { animations, restorePointerEvents } = runUndoRedoFlight(
+      barRef.current,
+      undoRef.current,
+      redoRef.current,
+      flight,
+    );
+    let cancelled = false;
+    const finish = () => {
+      restorePointerEvents();
+      if (!cancelled && activeFlightRef.current === flight) activeFlightRef.current = null;
+    };
+    if (animations.length === 0) {
+      finish();
+      return;
+    }
+    void Promise.all(
+      animations.map((a) => (a.finished ? a.finished.catch(() => {}) : Promise.resolve())),
+    ).then(finish);
+    return () => {
+      cancelled = true;
+      restorePointerEvents();
+      for (const a of animations) a.cancel();
+    };
+  }, [canEdit, undoHidden]);
 
   const rows: { label: string; keys: string; run: () => void; disabled?: boolean }[] = [
     { label: "Zoom in", keys: "⌘ +", run: () => zoomBy(1.25) },
@@ -64,6 +176,7 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
 
   return (
     <div
+      ref={barRef}
       className="zoom-controls floats"
       onPointerDown={(e) => e.stopPropagation()}
       // Chrome you can turn off, door 2: the cluster's empty left edge offers
@@ -79,21 +192,23 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
           {!undoHidden && (
             <button
               className="btn icon"
+              ref={undoRef}
               title={`Undo (${shortcut("Z")})`}
               onClick={() => void undo(canvasId, actor).catch(sayWhy)}
               onContextMenu={(e) => hideMenu(e, "zoom.undo")}
             >
-              ↩︎
+              {UNDO_GLYPH}
             </button>
           )}
           {!undoHidden && (
             <button
               className="btn icon"
+              ref={redoRef}
               title={`Redo (${shortcut("Z", { shift: true })})`}
               onClick={() => void redo(canvasId, actor).catch(sayWhy)}
               onContextMenu={(e) => hideMenu(e, "zoom.undo")}
             >
-              ↪︎
+              {REDO_GLYPH}
             </button>
           )}
         </>

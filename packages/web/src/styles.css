@@ -3337,12 +3337,15 @@ img { height: auto; }
 /* ---------- bottom-right navigation (zoom + history) ---------- */
 .zoom-controls {
   position: absolute; right: var(--edge); bottom: var(--edge); z-index: var(--z-float);
-  display: flex; align-items: center; gap: 5px; padding: 5px 7px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 5px 7px;
   border-radius: 12px;
   /* Its own height, declared, so the minimap can clear it on a narrow window
      without a second opinion about how tall this is (`--zoom-row`). */
   box-sizing: border-box; min-height: var(--zoom-row);
 }
+/* Keep the zoom pill stationary and the restored buttons un-squished while
+   `.zoom-controls` smoothly widens leftward to receive undo and redo. */
+.zoom-controls > * { flex: none; }
 .zoom-controls .btn:not(.primary):not(.active) {
   background: var(--glass-chip); border-color: var(--glass-border);
 }
@@ -4682,7 +4685,7 @@ img { height: auto; }
      one thing nothing else outranks, and a right-click menu floating over the
      who-are-you dialog would be that reservation spent for nothing. */
   position: fixed; z-index: var(--z-popover);
-  min-width: 208px; padding: 5px; max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box;
+  min-width: 208px; max-width: calc(100vw - 16px); padding: 5px; max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box;
   /**
    * **Glass menu with a translucent hover** (8 Sep 2026; unified to `--glass`
    * on 16 Oct 2026).

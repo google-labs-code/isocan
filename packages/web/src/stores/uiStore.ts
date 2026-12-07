@@ -20,7 +20,7 @@ import { shallow } from "zustand/shallow";
 import type { AddKind, InkPoint, InkStroke, TextFace, TextStyle, Paper, TextColourValue } from "@isocan/core";
 import { TEXT_FACES, TEXT_STYLES, isPaper, textFontFrom, textInk } from "@isocan/core";
 import type { Clipboard } from "../lib/clipboard.ts";
-import type { MenuEntry } from "../components/ContextMenu.tsx";
+import type { MenuAnchor, MenuEntry } from "../components/ContextMenu.tsx";
 import type { Guide, SpacingGuide } from "../lib/snap.ts";
 import type { Viewport } from "../lib/viewport.ts";
 import { publishGesturePatch, syncUiDerivedStores } from "./gestureStore.ts";
@@ -174,7 +174,7 @@ interface UiStore {
   clipboard: Clipboard | null;
   /** The open right-click menu, if any — where it is and what it offers.
    *  Local and ephemeral: a menu is a thing one person is looking at. */
-  contextMenu: { at: { x: number; y: number }; entries: MenuEntry[] } | null;
+  contextMenu: { at: MenuAnchor; entries: MenuEntry[] } | null;
   /** The step and face the next new text node opens with — this client's
    *  memory of what you were last writing in, never a canvas fact. */
   lastTextStyle: TextStyle;
@@ -404,7 +404,7 @@ interface UiStore {
   setPendingComment: (pending: PendingComment | null) => void;
   setPendingText: (pending: PendingText | null) => void;
   setClipboard: (clipboard: Clipboard | null) => void;
-  setContextMenu: (menu: { at: { x: number; y: number }; entries: MenuEntry[] } | null) => void;
+  setContextMenu: (menu: { at: MenuAnchor; entries: MenuEntry[] } | null) => void;
   setLastText: (style: TextStyle, face: TextFace, paper: Paper | null) => void;
   setLastTextInk: (colour: TextColourValue | null, font: string | null) => void;
   setSketchError: (message: string | null) => void;
