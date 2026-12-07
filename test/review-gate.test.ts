@@ -187,4 +187,38 @@ describe("evaluateReviewGate", () => {
     expect(evaluateReviewGate({ headSha: HEAD, author: "renovate[bot]" }).pass).toBe(true);
     expect(evaluateReviewGate({ headSha: HEAD, author: "dependabot[bot]" }).pass).toBe(true);
   });
+
+  it("trusts private org members verified via trustedLogins even when REST author_association is CONTRIBUTOR", () => {
+    const res = evaluateReviewGate({
+      headSha: HEAD,
+      author: "dalmaer",
+      comments: [
+        {
+          user: { login: "dalmaer" },
+          author_association: "CONTRIBUTOR",
+          body: "Claude review of 12673859\n<!-- agent-review: 12673859 pass -->",
+          created_at: "2026-12-07T04:36:56Z",
+        },
+      ],
+      trustedLogins: ["dalmaer"],
+    });
+    expect(res.pass).toBe(true);
+    expect(res.reason).toContain("1267385");
+
+    // External contributor NOT in trustedLogins still fails closed.
+    const untrusted = evaluateReviewGate({
+      headSha: HEAD,
+      author: "dalmaer",
+      comments: [
+        {
+          user: { login: "driveby" },
+          author_association: "CONTRIBUTOR",
+          body: "<!-- agent-review: 12673859 pass -->",
+          created_at: "2026-12-07T04:36:56Z",
+        },
+      ],
+      trustedLogins: ["dalmaer"],
+    });
+    expect(untrusted.pass).toBe(false);
+  });
 });
