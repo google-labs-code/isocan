@@ -19,7 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { PROJECT_TABS_STORAGE_KEY } from "@isocan/core/project-tabs";
 import { buildHomeInbox, type InlineReplyPayload } from "@isocan/core/inbox-model";
 import { TopNav } from "../src/components/shell/TopNav.tsx";
@@ -144,12 +144,20 @@ describe("TopNav shell component", () => {
     expect(host.querySelector('[role="tablist"]')).toBeTruthy();
   });
 
-  it("exposes full tab title tooltips and scrolls the active tab into view", async () => {
+  it("exposes full tab title tooltips and scrolls the active or editing tab into view", async () => {
     const longTitle = "Acme Long Canvas — how people and agents collaborate together";
-    const scrolled: string[] = [];
+    const expectedOpts = { block: "nearest", inline: "nearest" };
+    const scrolled: Array<{ title: string; editing: boolean; opts: unknown }> = [];
     const origScrollIntoView = Element.prototype.scrollIntoView;
-    Element.prototype.scrollIntoView = function scrollIntoViewStub() {
-      scrolled.push(this.querySelector(".shell-tab-title")?.textContent ?? "");
+    Element.prototype.scrollIntoView = function scrollIntoViewStub(
+      opts?: boolean | ScrollIntoViewOptions,
+    ) {
+      const input = this.querySelector<HTMLInputElement>(".shell-tab-rename");
+      scrolled.push({
+        title: input ? input.value : (this.querySelector(".shell-tab-title")?.textContent ?? ""),
+        editing: Boolean(input),
+        opts,
+      });
     };
     try {
       await act(async () => {
@@ -174,15 +182,138 @@ describe("TopNav shell component", () => {
 
       const titles = Array.from(host.querySelectorAll<HTMLElement>(".shell-tab-title"));
       expect(titles.map((el) => el.getAttribute("title"))).toEqual(["Acme Alpha", longTitle]);
+      expect(scrolled).toEqual([{ title: "Acme Alpha", editing: false, opts: expectedOpts }]);
+
+      const tabs = () => Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]'));
+      await act(async () => {
+        tabs()[1]!.click();
+      });
+      expect(scrolled[scrolled.length - 1]).toEqual({
+        title: longTitle,
+        editing: false,
+        opts: expectedOpts,
+      });
+
+      // Restoring from Hide-UI remounts the tablist at scrollLeft = 0 and re-scrolls the active tab.
+      const beforeHide = scrolled.length;
+      await act(async () => {
+        useUiStore.setState({ uiHidden: true });
+      });
+      expect(scrolled).toHaveLength(beforeHide);
+      await act(async () => {
+        useUiStore.setState({ uiHidden: false });
+      });
+      expect(scrolled).toHaveLength(beforeHide + 1);
+      expect(scrolled[scrolled.length - 1]).toEqual({
+        title: longTitle,
+        editing: false,
+        opts: expectedOpts,
+      });
+
+      // Starting inline rename scrolls the widened editing tab (and its close button) into view.
+      await act(async () => {
+        tabs()[1]!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      });
+      expect(scrolled[scrolled.length - 1]).toEqual({
+        title: longTitle,
+        editing: true,
+        opts: expectedOpts,
+      });
+    } finally {
+      if (origScrollIntoView === undefined) {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      } else {
+        Element.prototype.scrollIntoView = origScrollIntoView;
+      }
+    }
+  });
+
+  it("does not scroll a stale persisted activeId on cold load at /", async () => {
+    const scrolled: unknown[] = [];
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoViewStub(
+      opts?: boolean | ScrollIntoViewOptions,
+    ) {
+      scrolled.push(opts);
+    };
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            MemoryRouter,
+            { initialEntries: ["/"] },
+            h(TopNav, {
+              inline: true,
+              actor,
+              initialState: {
+                tabs: [
+                  { id: "prj_alpha", title: "Acme Alpha", activity: "idle" },
+                  { id: "prj_beta", title: "Acme Beta", activity: "idle" },
+                ],
+                activeId: "prj_beta",
+              },
+            }),
+          ),
+        );
+      });
+      expect(scrolled).toEqual([]);
+    } finally {
+      if (origScrollIntoView === undefined) {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      } else {
+        Element.prototype.scrollIntoView = origScrollIntoView;
+      }
+    }
+  });
+
+  it("does not re-scroll on intra-canvas sub-route navigation", async () => {
+    let navTo: ((path: string) => void) | null = null;
+    function Harness() {
+      navTo = useNavigate();
+      return h(TopNav, {
+        inline: true,
+        actor,
+        initialState: {
+          tabs: [
+            { id: "prj_alpha", title: "Acme Alpha", activity: "idle" },
+            { id: "prj_beta", title: "Acme Beta", activity: "idle" },
+          ],
+          activeId: "prj_alpha",
+        },
+      });
+    }
+
+    const scrolled: string[] = [];
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoViewStub() {
+      scrolled.push(this.querySelector(".shell-tab-title")?.textContent ?? "");
+    };
+    try {
+      await act(async () => {
+        root.render(h(MemoryRouter, { initialEntries: ["/p/prj_alpha"] }, h(Harness)));
+      });
       expect(scrolled).toEqual(["Acme Alpha"]);
 
-      const tabs = Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]'));
       await act(async () => {
-        tabs[1]!.click();
+        navTo?.("/p/prj_alpha/item/itm_1");
       });
-      expect(scrolled).toEqual(["Acme Alpha", longTitle]);
+      expect(scrolled).toEqual(["Acme Alpha"]);
+
+      await act(async () => {
+        navTo?.("/");
+      });
+      expect(scrolled).toEqual(["Acme Alpha"]);
+
+      await act(async () => {
+        navTo?.("/p/prj_alpha");
+      });
+      expect(scrolled).toEqual(["Acme Alpha", "Acme Alpha"]);
     } finally {
-      Element.prototype.scrollIntoView = origScrollIntoView;
+      if (origScrollIntoView === undefined) {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      } else {
+        Element.prototype.scrollIntoView = origScrollIntoView;
+      }
     }
   });
 });

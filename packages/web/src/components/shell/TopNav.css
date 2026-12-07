@@ -107,6 +107,10 @@
   font-weight: 600;
 }
 
+.shell-tab:has(> .shell-tab-rename) {
+  flex-shrink: 0;
+}
+
 .shell-tab-title {
   min-width: 0;
   overflow: hidden;
@@ -115,6 +119,8 @@
 }
 
 .shell-tab-rename {
+  flex: 1 1 112px;
+  min-width: 0;
   width: 112px;
   border: 1px solid var(--accent);
   border-radius: 6px;
