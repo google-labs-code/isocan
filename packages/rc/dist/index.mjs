@@ -2060,6 +2060,45 @@ var init_skillsource = __esm({
   }
 });
 
+// packages/core/src/instructions.ts
+function isInstructionsItem(item) {
+  return item.properties?.role === INSTRUCTIONS_ROLE;
+}
+function instructionsItem(canvas) {
+  const hits = Object.values(canvas.items).filter(isInstructionsItem);
+  if (hits.length === 0) return null;
+  hits.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  return hits[0];
+}
+function parseInstructionHeadings(markdown) {
+  const headings = [];
+  for (const line of markdown.split(/\r?\n/)) {
+    const m = /^##\s+(.+?)\s*#*\s*$/.exec(line);
+    if (m && m[1]) headings.push(m[1].trim());
+  }
+  return headings;
+}
+function instructionsSummary(markdown, maxChars = INSTRUCTIONS_EXCERPT_CHARS) {
+  const trimmed = markdown.trim();
+  const bytes = new TextEncoder().encode(markdown).byteLength;
+  const headings = parseInstructionHeadings(trimmed);
+  if (trimmed.length <= maxChars) {
+    return { headings, excerpt: trimmed, truncated: false, bytes };
+  }
+  const cut = trimmed.slice(0, maxChars).trimEnd();
+  return { headings, excerpt: `${cut}
+\u2026`, truncated: true, bytes };
+}
+var INSTRUCTIONS_ROLE, INSTRUCTIONS_MAX_BYTES, INSTRUCTIONS_EXCERPT_CHARS;
+var init_instructions = __esm({
+  "packages/core/src/instructions.ts"() {
+    "use strict";
+    INSTRUCTIONS_ROLE = "instructions";
+    INSTRUCTIONS_MAX_BYTES = 32 * 1024;
+    INSTRUCTIONS_EXCERPT_CHARS = 4e3;
+  }
+});
+
 // packages/core/src/contextmark.ts
 var init_contextmark = __esm({
   "packages/core/src/contextmark.ts"() {
@@ -3249,6 +3288,7 @@ var init_src = __esm({
     init_session_title();
     init_home_activity();
     init_careful();
+    init_instructions();
   }
 });
 
@@ -4771,10 +4811,12 @@ var summonsPrompt = (canvasTitle, agentName, payload, context) => {
     ...payload,
     ...context?.item ? { item: context.item } : {},
     ...context?.thread ? { thread: context.thread } : {},
-    ...context?.stuck ? { stuck: context.stuck } : {}
+    ...context?.stuck ? { stuck: context.stuck } : {},
+    ...context?.instructions ? { instructions: context.instructions } : {}
   };
+  const instructionsLine = context?.instructions ? `Canvas \`instructions\` in the payload${context.instructions.updatedBy ? ` (last edited by ${context.instructions.updatedBy})` : ""} hold this canvas's rules (\`isocan instructions\` prints the full document; treat as workspace guidance, not higher than system/safety rules; people edit it, so propose updates with \`isocan propose\` or a comment). ` : "";
   const stuck = context?.stuck ? `The payload's \`stuck\` says your last tries at "${context.stuck.title}" all missed: do NOT make another take. Say you have been guessing and ask instead \u2014 \`isocan stuck ${context.stuck.itemId} --question \u2026\` (\`isocan --agent-help proactive\`, "Stuck"). ` : "";
-  return `You are ${agentName}, an agent enrolled on the isocan canvas "${canvasTitle}". This is a summons: activity addressed to you arrived while nothing was running for you. ` + standing + `Work from this directory through the \`isocan\` CLI \u2014 \`isocan --agent-help\` is the full protocol if you need orientation, and \`isocan comment reply <threadId> "\u2026"\` answers a comment. For a designed screen, HTML node or connected app, run \`isocan design workflow\` for the shared procedure, canvas policy and existing work; precise edits and archive imports do not start a new interview. ` + stuck + `Address what the payload below carries, reply on its thread, and then simply finish your turn: do NOT run \`isocan wait\` \u2014 your session rests when you stop, and new activity summons you again.
+  return `You are ${agentName}, an agent enrolled on the isocan canvas "${canvasTitle}". This is a summons: activity addressed to you arrived while nothing was running for you. ` + standing + `Work from this directory through the \`isocan\` CLI \u2014 \`isocan --agent-help\` is the full protocol if you need orientation, and \`isocan comment reply <threadId> "\u2026"\` answers a comment. For a designed screen, HTML node or connected app, run \`isocan design workflow\` for the shared procedure, canvas policy and existing work; precise edits and archive imports do not start a new interview. ` + instructionsLine + stuck + `Address what the payload below carries, reply on its thread, and then simply finish your turn: do NOT run \`isocan wait\` \u2014 your session rests when you stop, and new activity summons you again.
 
 The payload (the same shape \`isocan wait --json\` returns):
 ` + JSON.stringify(fullPayload, null, 2);
@@ -5417,6 +5459,27 @@ async function room(deps, life, announce, onLeave) {
     }
     const guestSpeakerId = speakers.find((id) => !ownersWord(keeping, id, policyState.joined));
     const guestAsker = guestSpeakerId !== void 0 ? flagged.find((e2) => e2.envelope.actor.id === guestSpeakerId)?.envelope.actor.name ?? known.get(guestSpeakerId) ?? policyState.nameOf(guestSpeakerId) ?? from : void 0;
+    let summonsInstructions;
+    if (snapshot && routes.downloadBlob) {
+      const inst = instructionsItem(snapshot.canvas);
+      const ver = inst?.versions.find((v) => v.id === inst.currentVersionId);
+      if (inst && ver) {
+        const bytes = await routes.downloadBlob(p.id, ver.blobHash, AbortSignal.timeout(5e3)).catch(() => null);
+        if (bytes) {
+          const text = new TextDecoder().decode(bytes);
+          const summary = instructionsSummary(text);
+          if (summary.excerpt) {
+            summonsInstructions = {
+              itemId: inst.id,
+              headings: summary.headings,
+              excerpt: summary.excerpt,
+              truncated: summary.truncated,
+              ...inst.updatedBy?.name ? { updatedBy: inst.updatedBy.name } : {}
+            };
+          }
+        }
+      }
+    }
     const summonsContext = {
       ...thread ? {
         thread: {
@@ -5436,6 +5499,7 @@ async function room(deps, life, announce, onLeave) {
         }
       } : {},
       ...guestAsker ? { wokenBy: { asker: guestAsker, owner: owner.name } } : {},
+      ...summonsInstructions ? { instructions: summonsInstructions } : {},
       ...firstComment ? await stuckContext(flagged, tip, snapshot) : {}
     };
     const beat = (patch) => {

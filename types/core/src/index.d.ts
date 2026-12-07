@@ -194,3 +194,4 @@ export * from "./voice-choreography.js";
 export * from "./session-title.js";
 export * from "./home-activity.js";
 export * from "./careful.js";
+export * from "./instructions.js";

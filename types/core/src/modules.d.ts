@@ -761,6 +761,10 @@ export interface InspectorFacts {
 export interface ModuleInspector<I> {
     /** The kinds it inspects — built-in ids or a module's. */
     kinds: readonly string[];
+    /** Optional item property that must be present (non-empty) for the inspector to mount. */
+    property?: string;
+    /** Optional predicate for when this inspector applies to a specific item. */
+    matches?: (item: Item) => boolean;
     label: string;
     component: I;
 }

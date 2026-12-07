@@ -32,6 +32,8 @@ interface ContextGraphOptions {
     viewport?: PresenceViewport | null | undefined;
     /** Explicit selected item ids (merged with live presence selections). */
     selection?: readonly string[] | undefined;
+    /** Optional decoded Markdown content of the canvas's `INSTRUCTIONS.md` item. */
+    instructionsText?: string | undefined;
 }
 /** One typed item node inside a {@link ContextGraph}. */
 interface ContextGraphItem {
@@ -125,6 +127,15 @@ export interface ContextGraph {
         ts: string;
     }>;
     suggestedFreeRegions: FreeRegion[];
+    /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
+    instructions?: {
+        itemId: string;
+        title: string;
+        versionId: string;
+        headings: string[];
+        excerpt?: string | undefined;
+        truncated?: boolean | undefined;
+    } | undefined;
 }
 /**
  * Compute clean empty world-space regions beside existing canvas content so an

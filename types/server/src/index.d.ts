@@ -71,6 +71,8 @@ export { modulesDir, readRuntimeModules, type RuntimeModule } from "./modules.js
  */
 export { bindableRoot, dirsOf, findBinding, markerFile, readMarker, recordDir, removeMarker, writeMarker, } from "./binding.js";
 export type { DirBinding, DirMarker } from "./binding.js";
+/** Shared file/directory tree filter (blocks dotfiles, noise dirs, and secret-shaped filenames). */
+export { listable } from "./tree.js";
 export * from "./personas.js";
 export * from "./personal-desk.js";
 export type { CanvasLifecycle } from "./store.js";

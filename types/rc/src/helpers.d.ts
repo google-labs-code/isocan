@@ -81,6 +81,15 @@ export interface SummonsContext {
         at: string;
         facts: string[];
     };
+    /** Governing canvas instructions (`INSTRUCTIONS.md`), when present on the canvas. */
+    instructions?: {
+        itemId: string;
+        headings: string[];
+        excerpt: string;
+        truncated: boolean;
+        /** Display name of the actor who last updated `INSTRUCTIONS.md`. */
+        updatedBy?: string;
+    };
 }
 /** The fixed brief around the wait-shaped payload (phase 4's door):
  * identical for fresh and loaded sessions — delivery differs, content

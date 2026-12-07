@@ -69,6 +69,8 @@ export interface RoomRoutes {
      * parameters (client id, home, group…) it never passes. */
     sendOp(canvasId: string | null, actor: Actor, op: Operation): Promise<PostOpResponse>;
     snapshot(canvasId: string, signal?: AbortSignal): Promise<CanvasSnapshotResponse>;
+    /** Optional raw blob fetch used to inline `INSTRUCTIONS.md` into summons. */
+    downloadBlob?(canvasId: string, blobHash: string, signal?: AbortSignal): Promise<Uint8Array>;
     updateSession(canvasId: string, sessionId: string, patch: UpdateSessionRequest): Promise<{
         ok: true;
         cancelled?: {
