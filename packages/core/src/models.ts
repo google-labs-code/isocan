@@ -464,3 +464,21 @@ export function thinkingFor(
   }
   return level;
 }
+
+/**
+ * Empirically verified Live vision transport per model (OS1 ADR 0356, re-verified
+ * `2026-12-05` via `probe-live-vision.mjs`): `gemini-3.8-live` ignores
+ * `realtimeInput.video` (`0/4`) and reads images reliably only via Path A
+ * (`functionResponse.parts[].inlineData`).
+ */
+type LiveVisionTransport = "function_response" | "none";
+
+export const LIVE_VISION_TRANSPORT: Readonly<Record<string, LiveVisionTransport>> = {
+  "gemini-3.8-live": "function_response",
+};
+
+/** Resolve the Live vision transport for a model id (strips `models/` prefix; defaults to `"function_response"`). */
+export function liveVisionTransportFor(modelId: string = MODELS.live.id): LiveVisionTransport {
+  const bare = bareModelId(resolveRetiredModelAlias(modelId)).replace(/^models\//, "").toLowerCase();
+  return LIVE_VISION_TRANSPORT[bare] ?? (bare.includes("3.8-live") ? "function_response" : "none");
+}

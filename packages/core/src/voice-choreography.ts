@@ -598,12 +598,18 @@ export function shouldEmitPresenceContextNote(
 /* Live model capability flags & serialized send scheduler (Stitch editor/live) */
 /* -------------------------------------------------------------------------- */
 
-/** Wire capabilities that vary across Gemini Live model families (Stitch `editor/live/config.ts`). */
+/** Wire capabilities that vary across Gemini Live model families (Stitch `editor/live/config.ts` + OS1 ADR 0356). */
 export interface LiveModelCapabilities {
   readonly model: string;
   readonly supportsResponseScheduling: boolean;
   readonly usesAsyncReasoning: boolean;
+  /**
+   * False on `gemini-3.8-live`: empirically verified (`2026-12-05`, OS1 ADR 0356)
+   * to ignore `realtimeInput.video` (`0/4`); images must be pulled via Path A
+   * `functionResponse.parts[].inlineData`.
+   */
   readonly includesAllVideoInTurn: boolean;
+  readonly liveVisionTransport: "function_response" | "none";
   readonly reGreetOnResume: false;
 }
 
@@ -616,7 +622,8 @@ export function resolveLiveModelCapabilities(modelId: string): LiveModelCapabili
     model: modelId,
     supportsResponseScheduling: !isExtendedThinking,
     usesAsyncReasoning: isExtendedThinking,
-    includesAllVideoInTurn: is38,
+    includesAllVideoInTurn: false,
+    liveVisionTransport: is38 ? "function_response" : "none",
     reGreetOnResume: false,
   };
 }
@@ -912,4 +919,200 @@ export function fallbackRawBullets(transcript: string): string {
     .map((s) => s.trim())
     .filter(Boolean);
   return sentences.map((s) => `- ${s}`).join("\n");
+}
+
+/* -------------------------------------------------------------------------- */
+/* Truthful 5-outcome delegation settlement (OS1 ADR 0355, `9bf32987`)        */
+/* -------------------------------------------------------------------------- */
+
+/** Strict 5-outcome terminal settlement for delegated agent tasks (OS1 ADR 0355). */
+export type DelegationOutcome =
+  | "landed"
+  | "landed_with_errors"
+  | "landed_no_changes"
+  | "blocked"
+  | "failed";
+
+/** Measured canvas and step inputs used to settle a delegated run honestly. */
+interface DelegationSettlementInput {
+  readonly landedCount: number;
+  readonly removedCount?: number;
+  readonly failedSteps?: number;
+  readonly blockedSteps?: number;
+  readonly terminalError?: string | null;
+}
+
+/**
+ * Classify a delegated run into one of 5 truthful terminal outcomes so voice
+ * and status cards never claim `"ready on the canvas"` after failed, blocked,
+ * or zero-delta runs (OS1 ADR 0355 `9bf32987`).
+ */
+export function classifyDelegationOutcome(input: DelegationSettlementInput): DelegationOutcome {
+  const landed = Math.max(0, input.landedCount);
+  const removed = Math.max(0, input.removedCount ?? 0);
+  const failed = Math.max(0, input.failedSteps ?? 0);
+  const blocked = Math.max(0, input.blockedSteps ?? 0);
+  const hasCanvasDelta = landed > 0 || removed > 0;
+
+  if (blocked > 0 && !hasCanvasDelta) return "blocked";
+  if ((input.terminalError || failed > 0) && !hasCanvasDelta) return "failed";
+  if (hasCanvasDelta && (failed > 0 || blocked > 0 || Boolean(input.terminalError))) {
+    return "landed_with_errors";
+  }
+  if (hasCanvasDelta) return "landed";
+  return "landed_no_changes";
+}
+
+/** Build a compact, honest summary line for a settled delegation outcome. */
+export function formatDelegationOutcomeNote(
+  outcome: DelegationOutcome,
+  counts: { landed?: number; removed?: number; failed?: number; blocked?: number } = {},
+): string {
+  const landed = counts.landed ?? 0;
+  const removed = counts.removed ?? 0;
+  const failed = counts.failed ?? 0;
+  const blocked = counts.blocked ?? 0;
+  switch (outcome) {
+    case "landed":
+      return `Landed on canvas (${landed} updated${removed > 0 ? `, ${removed} removed` : ""}).`;
+    case "landed_with_errors":
+      return `Partially landed (${landed} updated, ${failed + blocked} step${failed + blocked === 1 ? "" : "s"} failed or blocked).`;
+    case "landed_no_changes":
+      return "Finished with no canvas changes.";
+    case "blocked":
+      return `Blocked awaiting approval (${blocked || 1} step${blocked === 1 || blocked === 0 ? "" : "s"}).`;
+    case "failed":
+      return `Failed before landing canvas changes (${failed || 1} error${failed === 1 || failed === 0 ? "" : "s"}).`;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Voice turn-taking guardrails (OS1 Phase 6 Wave C, `ac989337` / `1104b433`)  */
+/* -------------------------------------------------------------------------- */
+
+/** Post-tool quiet re-arm window so read calls (`inspect_canvas`, `status`) always speak findings (ADR 0355). */
+export const POST_TOOL_QUIET_MS = 3_500;
+
+const PASSIVE_BACKCHANNEL_PHRASE =
+  "(?:ok(?:ay)?|uh[- ]huh|mm[- ]hmm|mhm|got it|right|yeah|yep|yes|sure|cool|alright|all right|sounds good|thank you|thanks|nice|great|hmm|fine|fair enough)";
+
+const PASSIVE_BACKCHANNEL_RE = new RegExp(
+  `^${PASSIVE_BACKCHANNEL_PHRASE}(?:[.!,\\s]+${PASSIVE_BACKCHANNEL_PHRASE})*[.!\\s]*$`,
+  "i",
+);
+
+/**
+ * True when an utterance is a bare passive listener backchannel ("Okay.",
+ * "Uh-huh.", "Got it.") with no question mark or task request (OS1 `ac989337`).
+ */
+export function isBarePassiveBackchannel(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.includes("?")) return false;
+  return PASSIVE_BACKCHANNEL_RE.test(trimmed);
+}
+
+/** Trailing prepositions marking an incomplete mid-clause voice fragment (OS1 `ac989337`). */
+const TRAILING_PREPOSITIONS: ReadonlySet<string> = new Set([
+  "to", "for", "with", "about", "on", "in", "at", "of", "from", "into",
+]);
+
+function voiceWordTokens(s: string): string[] {
+  return String(s ?? "")
+    .toLowerCase()
+    .replace(/[^a-z0-9'\s-]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+/**
+ * Skip preflight `/api/decide` calls on short fragments (< 4 words) or
+ * dangling prepositions when Listen/Write-Together is off (OS1 `ac989337`).
+ */
+export function shouldSkipPreflightDecide(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  const tokens = voiceWordTokens(trimmed);
+  if (tokens.length < 4) return true;
+  const last = tokens[tokens.length - 1];
+  return Boolean(last && TRAILING_PREPOSITIONS.has(last));
+}
+
+/** Window after a vague delegated run in which follow-up speech coalesces into steer (OS1 `ac989337` / `1104b433`). */
+export const DELEGATED_FOLLOWUP_STEER_WINDOW_MS = 2_000;
+
+const EXPLICIT_PARALLEL_TASK_RE = /\b(?:in parallel|parallel task|separate task|new task|different task)\b/i;
+
+/** True when a delegated brief is short or underspecified enough that rapid follow-up should steer it. */
+export function isVagueDelegatedBrief(text: string): boolean {
+  const tokens = voiceWordTokens(text);
+  if (tokens.length <= 6) return true;
+  const trimmed = text.trim();
+  if (TRAILING_PREPOSITIONS.has(tokens[tokens.length - 1] ?? "")) return true;
+  return /\b(?:it|this|that|something|stuff|things?)\s*[.!]?$/i.test(trimmed) && tokens.length <= 10;
+}
+
+/**
+ * True when a rapid follow-up after a vague delegated run should coalesce into
+ * `steer` instead of spawning an orphan task (OS1 `1104b433` P1-1: never
+ * swallows unrelated follow-ups after detailed briefs).
+ */
+export function shouldCoalesceDelegatedFollowup(opts: {
+  prevCreatedAt: number;
+  prevBrief: string;
+  nextBrief: string;
+  userText?: string;
+  nowMs: number;
+  parallel?: boolean;
+}): boolean {
+  if (opts.parallel) return false;
+  if (opts.prevCreatedAt <= 0) return false;
+  const elapsed = opts.nowMs - opts.prevCreatedAt;
+  if (elapsed < 0 || elapsed >= DELEGATED_FOLLOWUP_STEER_WINDOW_MS) return false;
+  if (
+    EXPLICIT_PARALLEL_TASK_RE.test(opts.nextBrief) ||
+    (opts.userText && EXPLICIT_PARALLEL_TASK_RE.test(opts.userText))
+  ) {
+    return false;
+  }
+  return isVagueDelegatedBrief(opts.prevBrief);
+}
+
+/* -------------------------------------------------------------------------- */
+/* Unified 3-layer perception slot selection (OS1 ADR 0356, `e868d419`)       */
+/* -------------------------------------------------------------------------- */
+
+/** Maximum visual inputs attached to a single model turn (OS1 ADR 0356). */
+export const VISUAL_INPUT_LIMIT = 4;
+
+/** Source category for visual inputs attached to a turn. */
+export type VisualInputSource = "screen" | "selection" | "marks" | "canvas_sight" | "viewport";
+
+const VISUAL_INPUT_PRIORITY: Readonly<Record<VisualInputSource, number>> = {
+  screen: 0,
+  selection: 1,
+  marks: 2,
+  canvas_sight: 3,
+  viewport: 4,
+};
+
+/**
+ * Filter and prioritize visual inputs for a model turn (OS1 ADR 0356):
+ * - Fail-closed on shared canvases: excludes `canvas_sight` and `screen`.
+ * - Prioritizes active `screen` share ahead of `canvas_sight` / `viewport`
+ *   within the `VISUAL_INPUT_LIMIT` (`4`) cap.
+ */
+export function selectVisualInputsForTurn<T extends { readonly source: VisualInputSource }>(
+  inputs: readonly T[],
+  opts: { sharedCanvas?: boolean; limit?: number } = {},
+): T[] {
+  const limit = Math.max(0, opts.limit ?? VISUAL_INPUT_LIMIT);
+  if (limit === 0 || inputs.length === 0) return [];
+  const allowed = opts.sharedCanvas
+    ? inputs.filter((item) => item.source !== "canvas_sight" && item.source !== "screen")
+    : [...inputs];
+  return allowed
+    .map((item, index) => ({ item, index, prio: VISUAL_INPUT_PRIORITY[item.source] ?? 99 }))
+    .sort((a, b) => a.prio - b.prio || a.index - b.index)
+    .slice(0, limit)
+    .map((entry) => entry.item);
 }

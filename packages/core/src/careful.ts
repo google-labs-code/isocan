@@ -535,3 +535,77 @@ export function isStrictGoogleWorkspaceUrl(rawUrl: string): boolean {
   if (parsed.username || parsed.password) return false;
   return STRICT_WORKSPACE_HOSTS.has(parsed.hostname.toLowerCase());
 }
+
+/** Maximum command-line length accepted by Careful Mode Allow forwarding (OS1 ADR 0355 `db67b480`). */
+export const RUN_COMMAND_LINE_MAX = 8_000;
+
+/**
+ * Fail-closed check for forwarded `run_command` Allow lines (OS1 `db67b480`):
+ * rejects empty, unreadable, or over-long commands instead of truncating.
+ */
+export function assertRunCommandLineFits(cmd: unknown, maxLen = RUN_COMMAND_LINE_MAX): string {
+  if (typeof cmd !== "string") throw new Error("Unreadable run_command line.");
+  const trimmed = cmd.trim();
+  if (!trimmed) throw new Error("Empty run_command line.");
+  if (trimmed.length > maxLen) {
+    throw new Error(`run_command line exceeds ${maxLen} characters (${trimmed.length}).`);
+  }
+  return trimmed;
+}
+
+/** Single-player Google Workspace CLIs eligible for private-create bypass (OS1 ADR 0355 `d85c3260`). */
+export const PRIVATE_CREATE_CLIS: ReadonlySet<string> = new Set(["gdocs", "gslides", "gsheets"]);
+
+const SHELL_METACHAR_RE = /[;&|><`$()\\\r\n]/;
+const FORBIDDEN_PRIVATE_CREATE_FLAG_RE =
+  /(?:^|\s)(?:--?(?:share|shared|recipient|recipients|to|cc|bcc|folder|parent|file|id|doc|spreadsheet|presentation|impersonate|as|acl|permission|public|anyone|domain)\b|@)/i;
+const ALLOWED_PRIVATE_CREATE_FLAGS = new Set([
+  "--title",
+  "--json",
+  "--markdown",
+  "--pageless",
+]);
+
+/**
+ * Strict positive allowlist for single-player private Google Workspace creates
+ * under Careful Mode (OS1 ADR 0355 `d85c3260` / `db67b480`):
+ * - Always returns `false` on shared canvases (fail closed).
+ * - Permits only `gdocs|gslides|gsheets create` with safe title/content flags
+ *   (or one `gsheets create <title>` positional), with zero shell chaining,
+ *   pipes, redirects, `@` mentions/emails, or sharing/folder/file/impersonation flags.
+ */
+export function isPrivateCreateEligible(
+  commandLine: string,
+  opts: { sharedCanvas?: boolean } = {},
+): boolean {
+  if (opts.sharedCanvas) return false;
+  const trimmed = commandLine.trim();
+  if (!trimmed || trimmed.length > RUN_COMMAND_LINE_MAX) return false;
+  if (SHELL_METACHAR_RE.test(trimmed)) return false;
+  if (FORBIDDEN_PRIVATE_CREATE_FLAG_RE.test(trimmed)) return false;
+
+  const tokens = trimmed.match(/(?:"[^"]*"|'[^']*'|\S+)/g);
+  if (!tokens || tokens.length < 2) return false;
+
+  const bin = tokens[0]!.replace(/^.*\//, "").toLowerCase();
+  if (!PRIVATE_CREATE_CLIS.has(bin)) return false;
+  if (tokens[1]!.toLowerCase() !== "create") return false;
+
+  let positionals = 0;
+  for (let i = 2; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    if (tok.startsWith("-")) {
+      const eq = tok.indexOf("=");
+      const flag = (eq === -1 ? tok : tok.slice(0, eq)).toLowerCase();
+      if (!ALLOWED_PRIVATE_CREATE_FLAGS.has(flag)) return false;
+      if (eq === -1 && (flag === "--title" || flag === "--markdown")) {
+        if (i + 1 >= tokens.length) return false;
+        i++;
+      }
+    } else {
+      positionals++;
+      if (bin !== "gsheets" || positionals > 1) return false;
+    }
+  }
+  return true;
+}

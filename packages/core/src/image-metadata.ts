@@ -36,6 +36,10 @@ export interface ImageBinaryMetadata {
   bitDepth?: number;
   colorType?: string;
   hasAlpha?: boolean;
+  /** Physical horizontal resolution in DPI (from PNG `pHYs` meter units, when present). */
+  dpiX?: number;
+  /** Physical vertical resolution in DPI (from PNG `pHYs` meter units, when present). */
+  dpiY?: number;
   /** PNG `tEXt` / uncompressed `iTXt` keyword-value pairs (e.g. `Software`, `Description`, `parameters`, `prompt`). */
   textTags: Record<string, string>;
   /** JPEG `APP1` EXIF TIFF tags (e.g. `Make`, `Model`, `Software`, `DateTime`, `ImageDescription`, `Artist`). */
@@ -150,6 +154,8 @@ function parsePng(bytes: Uint8Array): ImageBinaryMetadata {
   let bitDepth: number | undefined;
   let colorType: string | undefined;
   let hasAlpha: boolean | undefined;
+  let dpiX: number | undefined;
+  let dpiY: number | undefined;
   const textTags: Record<string, string> = {};
 
   let offset = 8;
@@ -169,6 +175,14 @@ function parsePng(bytes: Uint8Array): ImageBinaryMetadata {
       if (info) {
         colorType = info.name;
         hasAlpha = info.alpha;
+      }
+    } else if (type === "pHYs" && length >= 9) {
+      const pxPerUnitX = readU32BE(bytes, dataStart);
+      const pxPerUnitY = readU32BE(bytes, dataStart + 4);
+      const unit = bytes[dataStart + 8];
+      if (unit === 1 && pxPerUnitX > 0 && pxPerUnitY > 0) {
+        dpiX = Math.round(pxPerUnitX * 0.0254);
+        dpiY = Math.round(pxPerUnitY * 0.0254);
       }
     } else if (type === "tRNS") {
       hasAlpha = true;
@@ -214,6 +228,8 @@ function parsePng(bytes: Uint8Array): ImageBinaryMetadata {
     ...(bitDepth !== undefined ? { bitDepth } : {}),
     ...(colorType !== undefined ? { colorType } : {}),
     ...(hasAlpha !== undefined ? { hasAlpha } : {}),
+    ...(dpiX !== undefined ? { dpiX } : {}),
+    ...(dpiY !== undefined ? { dpiY } : {}),
     textTags,
     exifTags: {},
   };

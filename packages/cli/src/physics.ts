@@ -114,7 +114,8 @@ export function applyTitleSourceOption(
 
 /**
  * Compute neighbour displacements for `isocan mv --make-room` within the same
- * container scope, preserving pinned/locked items as immovable obstacles.
+ * container scope, preserving explicitly locked items as immovable obstacles
+ * (semantic `pinned` flags remain movable per OS1 ADR 0358 `1fc43793`).
  */
 export function planMakeRoomDisplacements(
   canvas: CanvasContents,
@@ -132,7 +133,7 @@ export function planMakeRoomDisplacements(
     if ((other.containerId ?? null) !== parent) continue;
     if (other.properties?.annotates && movedIds.has(other.properties.annotates)) continue;
     siblings.push({ id: other.id, x: other.x, y: other.y, width: other.width, height: other.height });
-    if (other.properties?.pinned === "true" || other.properties?.locked === "true") {
+    if (other.properties?.locked === "true") {
       protectedIds.add(other.id);
     }
   }
