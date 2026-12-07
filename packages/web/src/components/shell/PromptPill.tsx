@@ -30,6 +30,7 @@ import {
 import { type Actor } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
 import { useCommands } from "../../lib/commands.ts";
+import { useDismissOnOutside } from "../../lib/dismiss.ts";
 import { LOCAL_SLASH_HINTS, runLocalCommand } from "../../lib/localcommands.ts";
 import { postToMain } from "../../lib/mainthread.ts";
 import { chatHiddenNow, openPanel } from "../../lib/panels.ts";
@@ -47,7 +48,7 @@ const ModuleComposerControls = lazy(() =>
   import("../ModuleComposer.tsx").then((m) => ({ default: m.ModuleComposerControls })),
 );
 
-/** Fold delay after idle or submit before collapsing to the 270×42 pill (OS1 ADR 0214). */
+/** Fold delay constant kept for shell timing compatibility (OS1 ADR 0214). */
 export const PROMPT_FOLD_DELAY_MS = 3_000;
 
 /** Compact pill dimensions when folded (OS1 ADR 0214 + `1ac79e35` 302px floor). */
@@ -55,6 +56,9 @@ export const PROMPT_FOLDED_SIZE = { width: 302, height: 42 } as const;
 
 /** Expanded card width tiers in pixels (OS1 ADR 0214). */
 export const PROMPT_EXPANDED_WIDTHS = { compact: 480, wide: 640 } as const;
+
+/** Default OS1 placeholder revealed when the compact pill unfolds on hover or focus. */
+const DEFAULT_PLACEHOLDER = "Ask, brainstorm, or describe what to make";
 
 export interface PromptSelectionChip {
   id: string;
@@ -69,7 +73,6 @@ export interface PromptSlashCommand {
   readonly localOnly?: boolean;
 }
 
-/** Local-only slash commands gated on shared canvases (OS1 `b6581fd9`). */
 const LOCAL_ONLY_COMMANDS = new Set(["/review-agent"]);
 
 const SHELL_EXTRA_COMMANDS: readonly PromptSlashCommand[] = [
@@ -77,6 +80,13 @@ const SHELL_EXTRA_COMMANDS: readonly PromptSlashCommand[] = [
   { command: "/plan", label: "/plan", description: "Draft a structured plan before editing" },
   { command: "/goal", label: "/goal", description: "Run a multi-step goal on this canvas" },
   { command: "/review-agent", label: "/review-agent", description: "Review local workstation changes", localOnly: true },
+];
+
+const MODE_PRESETS: ReadonlyArray<{ id: string | null; label: string; hint: string }> = [
+  { id: null, label: "Default", hint: "General ask, brainstorm, or make" },
+  { id: "/plan", label: "Plan", hint: "Draft a structured plan first" },
+  { id: "/goal", label: "Goal", hint: "Run a multi-step goal on this canvas" },
+  { id: "/learn", label: "Learn", hint: "Update canvas instructions with a rule" },
 ];
 
 /** Parse a leading `/command` from plain or pasted prompt text (OS1 `a43bfc1a`). */
@@ -89,10 +99,8 @@ export function parseLeadingSlashCommand(raw: string): { command: string | null;
 export interface PromptPillProps {
   canvasId: string;
   actor: Actor;
-  /** Initial folded state (defaults to false so immediate typing works, folds after 3s idle). */
+  /** Initial folded state (defaults to false in isolated tests; true on CanvasPage). */
   initialFolded?: boolean;
-  /** Override auto-fold delay in ms (defaults to `PROMPT_FOLD_DELAY_MS` = 3000). */
-  foldDelayMs?: number;
   /** Optional dock override for isolated tests; otherwise reads/writes localStorage. */
   initialDock?: PromptDock;
   /** Optional selection chip override (defaults to `useUiStore` selection + canvas item titles). */
@@ -101,8 +109,6 @@ export interface PromptPillProps {
   sharedCanvas?: boolean;
   /** Optional submit override (defaults to `postToMain`). Returning `false` preserves the active draft/token. */
   onSubmit?: (payload: { body: string; attachedIds: string[]; slashCommand?: string }) => Promise<unknown> | unknown;
-  /** Optional dock change callback. */
-  onDockChange?: (dock: PromptDock) => void;
   /** Optional corp-auth (`gcert`) health for proactive `<2h` warnings and offline recovery popover (OS1 `fa11a206`). */
   gcertStatus?: GcertStatusInput;
   /** Callback triggered by "Check connection" inside the offline/gcert recovery popover. */
@@ -110,12 +116,46 @@ export interface PromptPillProps {
   placeholder?: string;
 }
 
+const PLUS_ICON = (
+  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <path d="M8 3.2v9.6M3.2 8h9.6" />
+  </svg>
+);
+
+const GRID_ICON = (
+  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+    <rect x="2.5" y="2.5" width="4.4" height="4.4" rx="0.9" />
+    <rect x="9.1" y="2.5" width="4.4" height="4.4" rx="0.9" />
+    <rect x="2.5" y="9.1" width="4.4" height="4.4" rx="0.9" />
+    <rect x="9.1" y="9.1" width="4.4" height="4.4" rx="0.9" />
+  </svg>
+);
+
+const EYE_ICON = (
+  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M1.8 8s2.3-3.8 6.2-3.8S14.2 8 14.2 8s-2.3 3.8-6.2 3.8S1.8 8 1.8 8Z" />
+    <circle cx="8" cy="8" r="1.7" />
+  </svg>
+);
+
+const WAVE_ICON = (
+  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <path d="M2.5 6.8v2.4M5.2 4.8v6.4M8 3v10M10.8 4.8v6.4M13.5 6.8v2.4" />
+  </svg>
+);
+
+const SEND_ARROW = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M8 12.2V3.8M4.5 7.2 8 3.7l3.5 3.5" />
+  </svg>
+);
+
 /**
- * Stitch-styled floating prompt composer (OS1 ADR 0214):
- * - folds cleanly to a compact pill on blur/Esc/submit when empty
+ * OS1-aligned compact bottom prompt pill:
+ * - at rest (`data-folded="true"`), displays compact controls (`+`, `Default`, blocks, chat, vision, live voice, mic, `↑`)
+ * - on mouseover, tap, or focus, unfolds upward to reveal `"Ask, brainstorm, or describe what to make"`
+ * - keeps `ModuleComposerControls` at one stable render site so live voice never remounts
  * - auto-widens between 480px and 640px based on draft length and selection chips
- * - dock side (`bottom | left | right`) lives in Settings → Preferences
- * - reads the canonical slash command catalogue + module commands and runs local commands
  */
 export function PromptPill({
   canvasId,
@@ -127,11 +167,14 @@ export function PromptPill({
   onSubmit,
   gcertStatus,
   onCheckConnection,
-  placeholder = "Ask the canvas…",
+  placeholder = DEFAULT_PLACEHOLDER,
 }: PromptPillProps) {
   const formId = useId();
   const [dock] = usePromptDockPreference(initialDock);
   const [folded, setFolded] = useState(initialFolded);
+  const [hovered, setHovered] = useState(false);
+  const [modeOpen, setModeOpen] = useState(false);
+  const [shareView, setShareView] = useState(false);
   const [body, setBody] = useState("");
   const [activeSlash, setActiveSlash] = useState<string | null>(null);
   const [slashNotice, setSlashNotice] = useState<string | null>(null);
@@ -146,6 +189,8 @@ export function PromptPill({
   const voiceHostRef = useRef<HTMLDivElement>(null);
   const autoStartVoiceRef = useRef(false);
   const foldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const modeRef = useDismissOnOutside<HTMLDivElement>(modeOpen, () => setModeOpen(false));
 
   const selectedIds = useUiStore((s) => s.selectedItemIds);
   const selectedTitles = useCanvasStore(
@@ -155,7 +200,6 @@ export function PromptPill({
         : selectedIds.map((id) => s.canvas?.items[id]?.title?.trim() || id),
     ),
   );
-  // Subscribe to module & experiment changes so `composerOffered` updates live.
   const modulesGeneration = useUiStore((s) => s.modulesGeneration);
   const experiments = useUiStore((s) => s.experiments);
   const composerOffered = useMemo(
@@ -186,16 +230,15 @@ export function PromptPill({
     return base.filter((chip) => !hidden.has(chip.id));
   }, [selectedItems, selectedIds, selectedTitles, dismissedIds]);
 
-  // Reset per-selection dismissals whenever the selection set changes.
   const selectionKey = (selectedItems ? selectedItems.map((c) => c.id) : selectedIds).join(",");
   useEffect(() => {
     setDismissedIds([]);
   }, [selectionKey]);
 
-  // Clear stale slash token across canvas switches or shared-canvas transitions (OS1 `b6581fd9`).
   useEffect(() => {
     setActiveSlash(null);
     setSlashNotice(null);
+    setModeOpen(false);
   }, [canvasId, sharedCanvas]);
 
   const canonicalCommands = useCommands();
@@ -233,61 +276,75 @@ export function PromptPill({
     return availableSlashCommands.filter((c) => c.command.startsWith(prefix));
   }, [activeSlash, body, availableSlashCommands]);
 
-  const clearFoldTimer = useCallback(() => {
+  const clearTimers = useCallback(() => {
     if (foldTimer.current !== null) {
       clearTimeout(foldTimer.current);
       foldTimer.current = null;
     }
+    if (hoverTimer.current !== null) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
   }, []);
 
   const scheduleFold = useCallback(() => {
-    clearFoldTimer();
+    if (foldTimer.current !== null) clearTimeout(foldTimer.current);
     foldTimer.current = setTimeout(() => {
       foldTimer.current = null;
       setFolded(true);
-    }, 150);
-  }, [clearFoldTimer]);
+    }, 180);
+  }, []);
 
-  useEffect(() => () => clearFoldTimer(), [clearFoldTimer]);
+  useEffect(() => () => clearTimers(), [clearTimers]);
 
-  // Fold only once unfocused and empty (never while focused mid-thought).
+  // Fold once unhovered, unfocused, no menu open, and draft is empty.
   useEffect(() => {
     if (folded || voiceActive || enablingVoice) {
-      clearFoldTimer();
+      if (foldTimer.current !== null) {
+        clearTimeout(foldTimer.current);
+        foldTimer.current = null;
+      }
       return;
     }
-    if (!focused && body.trim() === "" && !activeSlash && !sending) {
+    if (!focused && !hovered && !modeOpen && body.trim() === "" && !activeSlash && !sending) {
       scheduleFold();
       return;
     }
-    clearFoldTimer();
-  }, [folded, voiceActive, enablingVoice, focused, body, activeSlash, sending, scheduleFold, clearFoldTimer]);
+    if (foldTimer.current !== null) {
+      clearTimeout(foldTimer.current);
+      foldTimer.current = null;
+    }
+  }, [folded, voiceActive, enablingVoice, focused, hovered, modeOpen, body, activeSlash, sending, scheduleFold]);
 
   const takeComposer = useCallback(
     (moduleName: string, active: boolean) => {
       setComposerHolder(active ? moduleName : null);
       if (active) {
-        clearFoldTimer();
+        clearTimers();
         setFolded(false);
       }
     },
-    [clearFoldTimer],
+    [clearTimers],
   );
 
   const enableAndStartVoice = useCallback(() => {
-    clearFoldTimer();
+    clearTimers();
     setFolded(false);
+    if (composerOffered.length > 0) {
+      const mic = voiceHostRef.current?.querySelector<HTMLButtonElement>(".talk-composer-mic, [data-testid='voice-btn']");
+      if (mic) {
+        mic.click();
+        return;
+      }
+    }
     setEnablingVoice(true);
     autoStartVoiceRef.current = true;
     useUiStore.getState().setExperiment("modules.talk", true);
     void loadExperiments().finally(() => {
       setEnablingVoice(false);
     });
-  }, [clearFoldTimer]);
+  }, [clearTimers, composerOffered.length]);
 
-  // Once the user clicked the lightweight mic to enable `modules.talk`, trigger
-  // the real ComposerMic button as soon as its lazy chunk mounts so one click
-  // enters Gemini Live directly.
   useEffect(() => {
     if (!autoStartVoiceRef.current || composerOffered.length === 0) return;
     const host = voiceHostRef.current;
@@ -307,11 +364,36 @@ export function PromptPill({
     return () => observer.disconnect();
   }, [composerOffered.length]);
 
-  const expand = useCallback(() => {
-    clearFoldTimer();
-    setFolded(false);
-    queueMicrotask(() => inputRef.current?.focus());
-  }, [clearFoldTimer]);
+  const expand = useCallback(
+    (focusInput = true) => {
+      clearTimers();
+      setFolded(false);
+      if (focusInput) queueMicrotask(() => inputRef.current?.focus());
+    },
+    [clearTimers],
+  );
+
+  const onHoverEnter = useCallback(() => {
+    setHovered(true);
+    if (foldTimer.current !== null) {
+      clearTimeout(foldTimer.current);
+      foldTimer.current = null;
+    }
+    if (!folded) return;
+    if (hoverTimer.current !== null) clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      hoverTimer.current = null;
+      setFolded(false);
+    }, 60);
+  }, [folded]);
+
+  const onHoverLeave = useCallback(() => {
+    setHovered(false);
+    if (hoverTimer.current !== null) {
+      clearTimeout(hoverTimer.current);
+      hoverTimer.current = null;
+    }
+  }, []);
 
   const effectiveSize: "compact" | "wide" =
     body.includes("\n") || body.length > 72 || chips.length >= 3 ? "wide" : "compact";
@@ -325,33 +407,34 @@ export function PromptPill({
     if (!trimmed && !activeSlash) return;
     if (sending) return;
 
-    // Fail closed on shared canvases for local-only commands, including pasted un-tokenized commands (OS1 `b6581fd9`, `a43bfc1a`).
     if (sharedCanvas && effectiveCommand && LOCAL_ONLY_COMMANDS.has(effectiveCommand)) {
       setSlashNotice(`${effectiveCommand} is unavailable on shared canvases.`);
       return;
     }
 
-    const fullBody = activeSlash
+    const baseBody = activeSlash
       ? `${activeSlash}${trimmed ? ` ${trimmed}` : ""}`
       : trimmed;
     const attachedIds = chips.map((c) => c.id);
-    if (!onSubmit && runLocalCommand(fullBody, canonicalCommands, { canvasId, actor })) {
+    if (!onSubmit && runLocalCommand(baseBody, canonicalCommands, { canvasId, actor })) {
       setBody("");
       setActiveSlash(null);
       setSlashNotice(null);
       setFocused(false);
+      setHovered(false);
       inputRef.current?.blur();
       scheduleFold();
       return;
     }
+    const fullBody = shareView && !onSubmit ? `${baseBody}\n[viewport context attached]` : baseBody;
     setSending(true);
     setSlashNotice(null);
-    clearFoldTimer();
+    clearTimers();
     try {
       let accepted: unknown = true;
       if (onSubmit) {
         accepted = await onSubmit({
-          body: fullBody,
+          body: baseBody,
           attachedIds,
           ...(effectiveCommand ? { slashCommand: effectiveCommand } : {}),
         });
@@ -359,18 +442,18 @@ export function PromptPill({
         await postToMain(canvasId, actor, fullBody, attachedIds);
       }
       if (accepted === false) {
-        // Preserve active inline token & draft when submit rejects (OS1 `89987eeb`).
         return;
       }
       setBody("");
       setActiveSlash(null);
       setFocused(false);
+      setHovered(false);
       inputRef.current?.blur();
       scheduleFold();
     } finally {
       setSending(false);
     }
-  }, [body, activeSlash, sending, sharedCanvas, chips, clearFoldTimer, onSubmit, canonicalCommands, canvasId, actor, scheduleFold]);
+  }, [body, activeSlash, sending, sharedCanvas, chips, clearTimers, onSubmit, canonicalCommands, canvasId, actor, shareView, scheduleFold]);
 
   function handleFormSubmit(e: FormEvent): void {
     e.preventDefault();
@@ -401,6 +484,8 @@ export function PromptPill({
     } else if (e.key === "Escape") {
       e.preventDefault();
       setFocused(false);
+      setHovered(false);
+      setModeOpen(false);
       inputRef.current?.blur();
       setFolded(true);
     }
@@ -413,6 +498,9 @@ export function PromptPill({
     [gcertStatus],
   );
   const showAuthPill = authHealth !== null && authHealth.level !== "ok";
+  const activeModeLabel =
+    MODE_PRESETS.find((m) => m.id === activeSlash)?.label ??
+    (activeSlash ? activeSlash.slice(1) : "Default");
 
   async function copyGcertCommand(): Promise<void> {
     if (!authHealth) return;
@@ -433,6 +521,13 @@ export function PromptPill({
         data-size={isFolded ? "pill" : effectiveSize}
         data-dock={dock}
         data-voice-active={voiceActive ? "true" : "false"}
+        onMouseEnter={onHoverEnter}
+        onMouseLeave={onHoverLeave}
+        onClick={(e) => {
+          if (isFolded && !(e.target as HTMLElement | null)?.closest("button")) {
+            expand(true);
+          }
+        }}
       >
         {showAuthPill && authHealth && (
           <div className="shell-auth-wrap">
@@ -466,6 +561,7 @@ export function PromptPill({
             )}
           </div>
         )}
+
         {!isFolded && chips.length > 0 && (
           <div className="shell-prompt-chips" aria-label="Selected items">
             {chips.map((chip) => (
@@ -511,7 +607,7 @@ export function PromptPill({
               value={body}
               disabled={sending}
               onFocus={() => {
-                clearFoldTimer();
+                clearTimers();
                 setFocused(true);
               }}
               onBlur={() => setFocused(false)}
@@ -544,7 +640,7 @@ export function PromptPill({
               </div>
             )}
             {slashNotice && (
-              <div role="alert" style={{ fontSize: 11, opacity: 0.85, padding: "2px 4px" }}>
+              <div role="alert" className="shell-prompt-notice">
                 {slashNotice}
               </div>
             )}
@@ -552,31 +648,112 @@ export function PromptPill({
         )}
 
         <div className="shell-prompt-row">
-          {isFolded && (
+          {!voiceActive && (
             <button
               type="button"
-              className="shell-prompt-folded-btn"
-              aria-label="Expand prompt composer"
-              onClick={expand}
-              onFocus={expand}
+              className="shell-prompt-icon-btn"
+              title="Add to canvas"
+              aria-label="Add to canvas"
+              onClick={() => useUiStore.getState().setAdding("any")}
             >
-              <span>{placeholder}</span>
-              {chips.length > 0 && (
-                <span className="shell-prompt-folded-count">{chips.length} selected</span>
-              )}
+              {PLUS_ICON}
             </button>
           )}
 
-          {!isFolded && !voiceActive && !chatHiddenNow() && (
+          {isFolded && chips.length > 0 && (
+            <button
+              type="button"
+              className="shell-prompt-folded-count"
+              aria-label={`Expand prompt with ${chips.length} selected`}
+              onClick={() => expand(true)}
+            >
+              {chips.length}
+            </button>
+          )}
+
+          {!voiceActive && !isFolded && <span className="shell-prompt-spacer" />}
+
+          {!voiceActive && (
             <div className="shell-prompt-controls">
+              <div className="shell-prompt-mode-wrap" ref={modeRef}>
+                <button
+                  type="button"
+                  className={`shell-prompt-mode-btn${activeSlash ? " active" : ""}`}
+                  title="Choose prompt mode"
+                  aria-label="Prompt mode"
+                  aria-haspopup="menu"
+                  aria-expanded={modeOpen}
+                  onClick={() => {
+                    expand(false);
+                    setModeOpen((prev) => !prev);
+                  }}
+                >
+                  {activeModeLabel}
+                </button>
+                {modeOpen && (
+                  <div className="shell-prompt-mode-menu" role="menu" aria-label="Prompt mode">
+                    {MODE_PRESETS.map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        role="menuitem"
+                        className={`shell-prompt-mode-row${activeSlash === preset.id ? " active" : ""}`}
+                        onClick={() => {
+                          setActiveSlash(preset.id);
+                          setModeOpen(false);
+                          expand(true);
+                        }}
+                      >
+                        <span>{preset.label}</span>
+                        <span className="shell-prompt-mode-hint">{preset.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
-                className="shell-prompt-size-btn"
-                title="Open Chat thread (⌘J)"
-                aria-label="Open Chat thread"
-                onClick={() => openPanel(canvasId, "main")}
+                className="shell-prompt-icon-btn"
+                title="Commands and blocks (⌘K)"
+                aria-label="Commands and blocks"
+                onClick={() => useUiStore.getState().setPaletteOpen("commands")}
               >
-                <ChatGlyph size={14} />
+                {GRID_ICON}
+              </button>
+
+              {!chatHiddenNow() && (
+                <button
+                  type="button"
+                  className="shell-prompt-icon-btn"
+                  title="Open Chat thread (⌘J)"
+                  aria-label="Open Chat thread"
+                  onClick={() => openPanel(canvasId, "main")}
+                >
+                  <ChatGlyph size={14} />
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={`shell-prompt-icon-btn${shareView ? " active" : ""}`}
+                title={shareView ? "Sharing viewport context" : "Share viewport context"}
+                aria-label="Share viewport context"
+                aria-pressed={shareView}
+                onClick={() => setShareView((prev) => !prev)}
+              >
+                {EYE_ICON}
+              </button>
+
+              <button
+                type="button"
+                className="shell-prompt-icon-btn"
+                title="Live voice conversation"
+                aria-label="Live voice conversation"
+                disabled={enablingVoice}
+                onClick={enableAndStartVoice}
+              >
+                {WAVE_ICON}
               </button>
             </div>
           )}
@@ -604,7 +781,7 @@ export function PromptPill({
                 disabled={enablingVoice}
                 onClick={enableAndStartVoice}
               >
-                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
                   <path
                     fill="currentColor"
                     d="M12 14a3 3 0 0 0 3-3V6a3 3 0 1 0-6 0v5a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"
@@ -613,14 +790,17 @@ export function PromptPill({
               </button>
             )}
 
-            {!isFolded && !voiceActive && (composerOffered.length === 0 || typing) && (
+            {!voiceActive && (composerOffered.length === 0 || typing) && (
               <button
-                type="submit"
-                form={formId}
+                type={isFolded ? "button" : "submit"}
+                form={isFolded ? undefined : formId}
                 className="shell-prompt-send"
-                disabled={(!body.trim() && !activeSlash) || sending}
+                aria-label={sending ? "Sending…" : "Send"}
+                title={isFolded ? "Expand prompt composer" : "Send"}
+                disabled={!isFolded && ((!body.trim() && !activeSlash) || sending)}
+                onClick={isFolded ? () => expand(true) : undefined}
               >
-                {sending ? "Sending…" : "Send"}
+                {SEND_ARROW}
               </button>
             )}
           </div>
