@@ -131,7 +131,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `model ls|fetch` — local judge model (SHA-256); `models` — role→model map and keys
 
 **Sharing** (`sharing`)
-- `share`, `space new|ls|add|remove|rm`, `group new|ls|add|remove|rm` — who may enter
+- `share`, `space new|ls|rename|add|remove|rm`, `group new|ls|add|remove|rm` — who may enter
 - `pass`, `embed`, `badges` — another machine, a pane beside you, your surfaces
 - `operator` — the home operator's, never yours
 
@@ -3975,6 +3975,8 @@ floor its canvases can only add to, never a ceiling.
 - `isocan share` on a canvas in a space prints the space's rows marked *from
   space* — read here, changed with `--space`. A canvas row below what the
   space gives says so; it takes effect if the canvas leaves the space.
+- `isocan space rename <name> <new-name>` — rename one you own; its id,
+  canvases, and sharing rows stay put.
 - `isocan space delete <name>` — every canvas stays, with its own sharing.
 - Names are unique among the spaces you own, not across the home. A name
   you can see twice is refused with both ids; use the id.

@@ -11,8 +11,6 @@
 }
 @media (pointer: coarse), (max-width: 639px) {
   .toolbar button, .toolbar a.home, .rail-strip button, .context-menu .context-item, .minimap-fold { min-width: 44px; min-height: 44px; }
-  /* Pay for the 44px close button (+28px over 16px desktop) so tab titles keep the 48px/36px floor. */
-  .toolbar .shell-tab { min-width: 124px; }
   .tool-rail .tool-btn, .zoom-controls button, .zoom-menu-row { min-width: 44px; min-height: 44px; }
   .tool-rail .tool-btn { width: 44px; height: 44px; flex-shrink: 0; }
   .tool-rail .ink-swatch { width: 44px; height: 44px; }

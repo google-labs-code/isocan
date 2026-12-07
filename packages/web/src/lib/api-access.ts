@@ -163,6 +163,11 @@ export function createSpace(name: string, actorId?: string): Promise<SpaceRespon
   return request("POST", SPACES_ROUTE, { name, ...(actorId ? { actorId } : {}) });
 }
 
+/** Rename an owned space/workspace, keeping its id, canvases, and grants. */
+export function renameSpace(spaceId: string, name: string, actorId?: string): Promise<SpaceResponse> {
+  return request("PATCH", spaceRoute(spaceId), { name, ...(actorId ? { actorId } : {}) });
+}
+
 /** No body, for `revokeGrant`'s reason; the actor rides the query. */
 export function deleteSpace(spaceId: string, actorId?: string): Promise<SpaceCanvasResponse> {
   return request("DELETE", spaceActingRoute(spaceRoute(spaceId), actorId));

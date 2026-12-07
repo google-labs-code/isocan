@@ -968,6 +968,11 @@ export class DaemonRoutes {
     return this.request("POST", SPACES_ROUTE, { name, ...(actorId ? { actorId } : {}) });
   }
 
+  /** Rename an owned space without touching its id, canvases, or grants. */
+  renameSpace(spaceId: string, name: string, actorId?: string): Promise<SpaceResponse> {
+    return this.request("PATCH", spaceRoute(spaceId), { name, ...(actorId ? { actorId } : {}) });
+  }
+
   /** No body, for `revokeGrant`'s reason; the actor rides the query. */
   deleteSpace(spaceId: string, actorId?: string): Promise<SpaceCanvasResponse> {
     return this.request("DELETE", spaceActingRoute(spaceRoute(spaceId), actorId));

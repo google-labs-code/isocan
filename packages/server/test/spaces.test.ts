@@ -110,6 +110,12 @@ const put = (badge: TestBadge, url: string, body: unknown) =>
     headers: { "Content-Type": "application/json", ...badge.headers },
     body: JSON.stringify(body),
   });
+const patch = (badge: TestBadge, url: string, body: unknown) =>
+  fetch(`${base}${url}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", ...badge.headers },
+    body: JSON.stringify(body),
+  });
 const del = (badge: TestBadge, url: string) =>
   fetch(`${base}${url}`, { method: "DELETE", headers: badge.headers });
 const get = (badge: TestBadge, url: string) => fetch(`${base}${url}`, { headers: badge.headers });
@@ -276,6 +282,7 @@ describe("what a space holds", () => {
       await put(editor, spaceCanvasRoute(design.id, canvasId), {}),
       await del(editor, spaceCanvasRoute(design.id, canvasId)),
       await del(editor, spaceRoute(design.id)),
+      await patch(editor, spaceRoute(design.id), { name: "Hijacked" }),
       await post(editor, spaceLinkRoute(design.id), { capability: "off" }),
     ];
     for (const refused of refusals) {
@@ -292,11 +299,39 @@ describe("what a space holds", () => {
       await get(outsider, spaceGrantsRoute(design.id)),
       await inviteOnSpace(design.id, SAM, "edit", outsider),
       await del(outsider, spaceRoute(design.id)),
+      await patch(outsider, spaceRoute(design.id), { name: "Snooped" }),
       await get(outsider, spaceGrantsRoute("spc_never")),
     ]) {
       expect(refused.status).toBe(404);
       expect((await body(refused)).code).toBe("space-not-found");
     }
+  });
+
+  it("renames an owned space while preserving id, canvases, and per-owner uniqueness", async () => {
+    const design = await makeSpace("Design");
+    const product = await makeSpace("Product");
+    const canvasId = await makeCanvas();
+    await addTo(design.id, canvasId);
+
+    const bad = await patch(owner, spaceRoute(design.id), { name: "   " });
+    expect(bad.status).toBe(400);
+    expect((await body(bad)).code).toBe("bad-space");
+
+    const dup = await patch(owner, spaceRoute(design.id), { name: " product " });
+    expect(dup.status).toBe(409);
+    expect((await body(dup)).code).toBe("space-name-taken");
+
+    const recased = await patch(owner, spaceRoute(design.id), { name: "DESIGN" });
+    expect(recased.status).toBe(200);
+    expect(((await recased.json()) as { space: Space }).space.name).toBe("DESIGN");
+
+    const renamed = await patch(owner, spaceRoute(design.id), { name: "Brand Studio" });
+    expect(renamed.status).toBe(200);
+    const updated = ((await renamed.json()) as { space: Space }).space;
+    expect(updated.id).toBe(design.id);
+    expect(updated.name).toBe("Brand Studio");
+    expect(updated.canvasIds).toEqual([canvasId]);
+    expect(product.id).not.toBe(design.id);
   });
 });
 

@@ -1232,6 +1232,15 @@ img { height: auto; }
    the leading side, and a trailing space here would double the gap the faces
    are meant to sit against. */
 .presence-cluster .conn { margin-left: 4px; margin-right: 0; }
+.btn.share-pill {
+  background: var(--ink);
+  color: var(--card);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn.share-pill:hover:not(:disabled) {
+  opacity: 0.9;
+}
 /* Hover is the same story: a flat button gets a chip behind it, and one that
    already carries a fill keeps its own — otherwise `--accent-ink` ends up on
    `--chip`, which is white on pale grey. */
