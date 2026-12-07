@@ -20,7 +20,7 @@ import { deckJump, deckTransitionOf, sourceOf, deck, deckStep, isDesignSystem, i
 import { connectToCanvas, disconnect, useCanvasStore } from "../stores/canvasStore.ts";
 import { VersionContent } from "./ItemView.tsx";
 import { KindIcon } from "./KindIcon.tsx";
-import { MorphStage } from "./MorphStage.tsx";
+import { LazyMorphStage } from "./LazyMorphStage.tsx";
 import { iconKindFor } from "../lib/kinds.ts";
 import { isTyping } from "../lib/keys.ts";
 import { FLIP_NEXT, FLIP_PREV, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
@@ -229,7 +229,7 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
       </>}
       {/* The morph's twins (MorphStage), before the stage so they paint
           beneath the live slide until a morph raises them. */}
-      {!phone && itemId && <MorphStage canvasId={canvasId} itemId={itemId} />}
+      {!phone && itemId && <LazyMorphStage canvasId={canvasId} itemId={itemId} />}
       <div className="fullscreen-stage" {...gestures}>
         {!canvas ? (
           <div className="page-note">Finding the presentation…</div>
