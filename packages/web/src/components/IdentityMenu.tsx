@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./identity-menu.css";
 import { attestedEmail, faceMark } from "@isocan/core";
 import { lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 import type { Actor } from "@isocan/core";
@@ -30,15 +31,10 @@ import { faceMarkClass, faceMarkStyle } from "../lib/face.ts";
 import { setActorColor, setActorMark } from "../lib/identitycolor.ts";
 import { invalidateOwnActors, useOwnActors } from "../lib/ownactors.ts";
 import { refreshActorMarks, useActorMarks } from "../lib/marks.ts";
-import { type ThemePref, useTheme } from "../lib/theme.ts";
-import { DISPLAY_SWITCHES, HIDEABLE, showAllChrome } from "../lib/hideable.ts";
 import { openUiDevtools } from "../lib/uitweaks.ts";
-import { EXPERIMENTS } from "../lib/experiments.ts";
-import type { TextPictures } from "@isocan/core/text";
-import { fetchTextPictures } from "../lib/api.ts";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
-import { loadExperiments } from "../modules.ts";
 import { useUiStore } from "../stores/uiStore.ts";
+import { ChromeControls, ExperimentsList, ThemePicker } from "./SettingsControls.tsx";
 import { EmojiPicker } from "./EmojiPicker.tsx";
 import { TerminalDialog } from "./TerminalDialog.tsx";
 import { CloudAgentDialog } from "./CloudAgentDialog.tsx";
@@ -60,12 +56,6 @@ const KeysDialog = lazy(() => import("./KeysDialog.tsx").then((m) => ({ default:
  * sentence instead of a door that would 404.
  */
 const servedByThisMachine = () => typeof location !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
-
-const THEME_OPTS: { value: ThemePref; label: string }[] = [
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-  { value: "system", label: "System" },
-];
 
 /**
  * Who you are, and how to be someone else (#43). Three verbs, deliberately
@@ -171,48 +161,6 @@ export function IdentityMenu({
   const sso = isSsoHome();
   const ssoEmail = sso && offer ? attestedEmail(offer.attestations) : null;
   const canProve = !sso && offer !== null && canVerifyEmail(offer);
-  const themePref = useTheme((s) => s.pref);
-  const setThemePref = useTheme((s) => s.setPref);
-  const hiddenChrome = useUiStore((s) => s.hiddenChrome);
-  /* The glow's switch moved here from the `···` menu on 13 Sep: one category
-     had two homes. The store is unchanged — this reads and writes the same
-     `isocan.cursorGlow` the menu row did. */
-  const cursorGlow = useUiStore((s) => s.cursorGlow);
-  const setCursorGlow = useUiStore((s) => s.setCursorGlow);
-  const minimapOpen = useUiStore((s) => s.minimapOpen);
-  const setMinimapOpen = useUiStore((s) => s.setMinimapOpen);
-  /**
-   * Each switch's current answer and how to change it, by the id the registry
-   * uses. Written out rather than derived: two entries is not a mechanism, and
-   * `hideable.test.ts` fails on a switch the registry names and this map does
-   * not — so a row that would render as permanently off cannot ship.
-   */
-  const display: Record<string, { on: boolean; set: (on: boolean) => void }> = {
-    "cursor.glow": { on: cursorGlow, set: setCursorGlow },
-    "canvas.minimap": { on: minimapOpen, set: setMinimapOpen },
-  };
-  const setChromeHidden = useUiStore((s) => s.setChromeHidden);
-  const experiments = useUiStore((s) => s.experiments);
-  const setExperiment = useUiStore((s) => s.setExperiment);
-  /**
-   * Whether the home's text model looks at pictures, asked only while a row
-   * that needs it could show (Semantic Zoom's "look at pictures", design
-   * §11): with a model that takes none the row says so and stays off. Null
-   * until the home answers; an unanswered ask reads as "not here".
-   */
-  const askPictures = EXPERIMENTS.some((entry) => entry.needsPictures && (!entry.under || experiments.includes(entry.under)));
-  const [pictures, setPictures] = useState<TextPictures | null>(null);
-  useEffect(() => {
-    if (!askPictures) return;
-    let live = true;
-    fetchTextPictures().then(
-      (answer) => live && setPictures(answer),
-      () => live && setPictures({ pictures: false, why: "This home did not say whether its text model takes pictures, so this stays off." }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [askPictures]);
   const trimmed = name.trim();
   /**
    * **Is there a rename to do?** — the same question the submit handler
@@ -544,117 +492,26 @@ export function IdentityMenu({
         })}
       </div>
       <div className="identity-menu-head">Theme</div>
-      <div className="theme-switch segmented" role="group" aria-label="Theme">
-        {THEME_OPTS.map((opt) => (
-          <button
-            key={opt.value}
-            className={`theme-opt${themePref === opt.value ? " active" : ""}`}
-            aria-pressed={themePref === opt.value}
-            onClick={() => setThemePref(opt.value)}
-          >
-            {opt.label}
-          </button>
-        ))}
-      </div>
-      {/* Chrome you can turn off — the one place the whole list is visible,
-          which is what makes hiding by right-click safe to do casually. Every
-          entry names its other door, so a switch off never strands anyone. */}
+      <ThemePicker variant="menu" />
       <div className="identity-menu-head">Controls</div>
-      <div className="chrome-list" role="group" aria-label="Controls you can hide">
-        {HIDEABLE.map((entry) => {
-          const hidden = hiddenChrome.includes(entry.id);
-          return (
-            <label key={entry.id} className="chrome-row">
-              <input type="checkbox" checked={!hidden} onChange={(e) => setChromeHidden(entry.id, !e.target.checked)} />
-              <span className="chrome-name">{entry.name}</span>
-              <span className="chrome-where">{entry.where} · {entry.stillReachable}</span>
-            </label>
-          );
-        })}
-        {/* The effects, in the same list and read the same way. They are a
-            separate registry because `HIDEABLE`'s rule is that a control may
-            be hidden only when what it does is reachable another way, and an
-            effect does nothing — see `DISPLAY_SWITCHES`. Below the controls
-            because a person looking for a control is looking for something
-            they lost, and a person looking for the glow is deciding about
-            taste. */}
-        {DISPLAY_SWITCHES.map((entry) => {
-          const shown = display[entry.id];
-          return (
-            <label key={entry.id} className="chrome-row">
-              <input
-                type="checkbox"
-                checked={shown?.on ?? false}
-                onChange={(e) => shown?.set(e.target.checked)}
-              />
-              <span className="chrome-name">{entry.name}</span>
-              <span className="chrome-where">{entry.what}</span>
-            </label>
-          );
-        })}
-        {hiddenChrome.length > 0 && (
-          /* It said "Show everything", which reads as an action on the CANVAS
-             — reveal what is hidden out there, or select the lot. It acts on
-             this list and nothing else, so it says which list and how many:
-             "Turn all 3 back on" is a sentence about the boxes above it. */
-          <button type="button" className="btn chrome-show-all" onClick={showAllChrome}>
-            Turn all {hiddenChrome.length} back on
-          </button>
-        )}
-        {canvasId && (
-          <button
-            type="button"
-            className="btn chrome-show-all"
-            onClick={() => {
-              openUiDevtools("glass");
-              onClose();
-            }}
-          >
-            Customize UI (Devtools)…
-          </button>
-        )}
-      </div>
-      {/**
-        * **Experiments** (#156, 9 Sep 2026) — unfinished work you switched on.
-        *
-        * Beneath Controls and shaped like it, because it is the same kind of
-        * thing: a list of named switches this browser remembers. The
-        * difference is which way the default runs. A control is on until you
-        * hide it; an experiment is off until you ask for it, because what is
-        * behind one is something we intend to CHANGE, and a person should have
-        * said yes to that before it appears on their screen.
-        *
-        * Rendered only when there are any. A heading over an empty list is a
-        * promise the app is not keeping.
-        */}
-      {EXPERIMENTS.length > 0 && (
-        <>
-          <div className="identity-menu-head">Experiments</div>
-          <div className="chrome-list" role="group" aria-label="Experiments you can turn on">
-            {EXPERIMENTS.filter((entry) => !entry.under || experiments.includes(entry.under)).map((entry) => {
-              // A row that needs pictures, at a home whose model takes none (or has not said yet), is off and says why.
-              const refused = entry.needsPictures && !pictures?.pictures;
-              return (
-                <label key={entry.id} className="chrome-row">
-                  <input
-                    type="checkbox"
-                    checked={!refused && experiments.includes(entry.id)}
-                    disabled={refused}
-                    onChange={(e) => {
-                      setExperiment(entry.id, e.target.checked);
-                      // A refinement that is the default once its parent is asked for comes on with it (exact phase 2).
-                      if (e.target.checked) for (const child of EXPERIMENTS) if (child.under === entry.id && child.withParent) setExperiment(child.id, true);
-                      void loadExperiments();
-                    }}
-                  />
-                  <span className="chrome-name">{entry.name}</span>
-                  <span className="chrome-where">{entry.what}{refused && pictures?.why ? ` ${pictures.why}` : ""}</span>
-                </label>
-              );
-            })}
-          </div>
-        </>
-      )}
+      <ChromeControls
+        variant="menu"
+        footer={
+          canvasId ? (
+            <button
+              type="button"
+              className="btn chrome-show-all"
+              onClick={() => {
+                openUiDevtools("glass");
+                onClose();
+              }}
+            >
+              Customize UI (Devtools)…
+            </button>
+          ) : null
+        }
+      />
+      <ExperimentsList variant="menu" />
       {!sso && (
         <button
           className="btn identity-leave"

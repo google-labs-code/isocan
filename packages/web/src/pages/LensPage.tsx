@@ -56,6 +56,7 @@ import { ItemThumb } from "../components/ItemThumb.tsx";
 import { HomeGlyph } from "../components/Glyphs.tsx";
 import { useActorMarks } from "../lib/marks.ts";
 import { everyWhileVisible } from "../lib/whilevisible.ts";
+import { useUiStore } from "../stores/uiStore.ts";
 
 /**
  * **What somebody has made, across every canvas — and it is not a canvas.**
@@ -118,6 +119,39 @@ const BY_LABEL: Record<LensBy, string> = {
 };
 
 export function LensPage() {
+  const lensOn = useUiStore((s) => s.experiments.includes("lens"));
+  const setExperiment = useUiStore((s) => s.setExperiment);
+  if (!lensOn) {
+    return (
+      <div className="canvases-page">
+        <div className="canvases-head">
+          <div className="head-mark">
+            <Link to="/" className="home-mark" aria-label="Every canvas">
+              <HomeGlyph size={16} />
+            </Link>
+            <h1>Lens</h1>
+            <i className="panel-hint">who has made what, across every canvas</i>
+          </div>
+        </div>
+        <p className="lens-note">
+          Lens is behind an experiment (off by default). Turn it on here or in Settings → Experiments to browse what
+          each person or agent has made across canvases.
+        </p>
+        <div className="lens-narrow">
+          <button type="button" className="btn primary" onClick={() => setExperiment("lens", true)}>
+            Turn on Lens
+          </button>
+          <Link className="btn quiet" to="/">
+            All canvases
+          </Link>
+        </div>
+      </div>
+    );
+  }
+  return <LensPageBody />;
+}
+
+function LensPageBody() {
   const { actorId } = useParams();
   const [sources, setSources] = useState<LensSource[] | null>(null);
   const [failed, setFailed] = useState<string | null>(null);

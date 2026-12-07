@@ -15,13 +15,14 @@
  */
 
 /**
- * **Calibrated per-kind sizing** (Open Stitch phase 1B, ADR 0257).
+ * **Calibrated per-kind sizing** (Open Stitch phase 1B, ADR 0257, amended by
+ * ADR 0358 `5988c369`).
  *
- * Zoom 1.0 is reading distance: media items land at their true pixels up to a
- * 1280px long edge so a 1024px image is not shrunk into a postage stamp;
- * documents live in a readable 480/640/800 width band; screens default to a
- * native desktop viewport (1280×800) or their declared natural viewport; text
- * notes default to a calibrated 240×240 square.
+ * Zoom 1.0 is reading distance: media items land at 100% of their natural
+ * pixels (halved for `@2x` / 144 dpi Retina screenshots) bounded only by the
+ * `8192×8192` safety guardrail; documents live in a readable 480/640/800 width
+ * band; screens default to a native desktop viewport (1280×800) or their
+ * declared natural viewport; manual resize caps are lifted to `8192×8192`.
  *
  * Keeping defaults, clamps, caps and reading bands in one table per built-in
  * kind stops initial placement, resizer bounds, and `--actual-size` from
@@ -58,8 +59,15 @@ interface KindSizePolicy {
   lockAspect?: boolean;
 }
 
-/** Long-edge cap in world pixels for calibrated media placement (ADR 0257). */
-export const MEDIA_CALIBRATED_LONG_EDGE = 1280;
+/** Universal manual-resize & native-media safety guardrail in world pixels (ADR 0358). */
+export const CONTENT_NODE_MAX_EDGE = 8192;
+
+/**
+ * Long-edge cap in world pixels for calibrated media placement.
+ * Lifted to `undefined` in ADR 0358 (`5988c369`) so native media lands at 100%
+ * pixels bounded only by {@link CONTENT_NODE_MAX_EDGE}.
+ */
+export const MEDIA_CALIBRATED_LONG_EDGE: number | undefined = undefined;
 
 /** Readable width stops for document items at zoom 1.0 (ADR 0257). */
 export const DOCUMENT_WIDTH_BAND: readonly number[] = [480, 640, 800];
@@ -71,9 +79,8 @@ export const KIND_SIZE_POLICY: Record<BuiltinKind, KindSizePolicy> = {
     defaultHeight: 480,
     minWidth: 64,
     minHeight: 64,
-    maxWidth: 2560,
-    maxHeight: 2560,
-    mediaCapLongEdge: MEDIA_CALIBRATED_LONG_EDGE,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
     lockAspect: true,
   },
   video: {
@@ -81,9 +88,8 @@ export const KIND_SIZE_POLICY: Record<BuiltinKind, KindSizePolicy> = {
     defaultHeight: 360,
     minWidth: 160,
     minHeight: 90,
-    maxWidth: 2560,
-    maxHeight: 2560,
-    mediaCapLongEdge: MEDIA_CALIBRATED_LONG_EDGE,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
     lockAspect: true,
   },
   screen: {
@@ -91,24 +97,24 @@ export const KIND_SIZE_POLICY: Record<BuiltinKind, KindSizePolicy> = {
     defaultHeight: 800,
     minWidth: 240,
     minHeight: 200,
-    maxWidth: 2560,
-    maxHeight: 2400,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
   },
   site: {
     defaultWidth: 1280,
     defaultHeight: 800,
     minWidth: 320,
     minHeight: 240,
-    maxWidth: 2560,
-    maxHeight: 2400,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
   },
   document: {
     defaultWidth: 640,
     defaultHeight: 480,
     minWidth: 240,
     minHeight: 160,
-    maxWidth: 1280,
-    maxHeight: 2400,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
     widthBand: DOCUMENT_WIDTH_BAND,
   },
   text: {
@@ -116,33 +122,33 @@ export const KIND_SIZE_POLICY: Record<BuiltinKind, KindSizePolicy> = {
     defaultHeight: 240,
     minWidth: 120,
     minHeight: 48,
-    maxWidth: 1200,
-    maxHeight: 1600,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
   },
   drawing: {
     defaultWidth: 480,
     defaultHeight: 360,
     minWidth: 48,
     minHeight: 48,
-    maxWidth: 2560,
-    maxHeight: 2560,
-    mediaCapLongEdge: MEDIA_CALIBRATED_LONG_EDGE,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
+    lockAspect: true,
   },
   canvas: {
     defaultWidth: 480,
     defaultHeight: 320,
     minWidth: 200,
     minHeight: 140,
-    maxWidth: 1600,
-    maxHeight: 1200,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
   },
   other: {
     defaultWidth: 360,
     defaultHeight: 240,
     minWidth: 120,
     minHeight: 80,
-    maxWidth: 1600,
-    maxHeight: 1600,
+    maxWidth: CONTENT_NODE_MAX_EDGE,
+    maxHeight: CONTENT_NODE_MAX_EDGE,
   },
 };
 
@@ -205,23 +211,49 @@ export function sizePolicyFor(kind: ItemKind): KindSizePolicy {
   return isBuiltinKind(kind) ? KIND_SIZE_POLICY[kind] : KIND_SIZE_POLICY.other;
 }
 
+const HI_DPI_FILENAME_RE = /@2x(?:\.[^./\\]+)?$/i;
+const HI_DPI_MIN_THRESHOLD = 140;
+
+/**
+ * Determine whether a media asset is a 2× Retina capture (`@2x` filename or
+ * `>= 140` dpi PNG `pHYs` metadata) so 100% native placement lands at 1×
+ * logical screen size (ADR 0358 `5988c369`).
+ */
+export function hiDpiScaleFor(opts: {
+  filename?: string | null | undefined;
+  dpiX?: number | null | undefined;
+  dpiY?: number | null | undefined;
+}): 1 | 2 {
+  if (opts.filename && HI_DPI_FILENAME_RE.test(opts.filename.trim())) return 2;
+  const x = opts.dpiX ?? 0;
+  const y = opts.dpiY ?? 0;
+  if (x >= HI_DPI_MIN_THRESHOLD && (y === 0 || y >= HI_DPI_MIN_THRESHOLD)) return 2;
+  return 1;
+}
+
 /**
  * Calibrated reading-distance size for an item on initial drop (zoom 1.0).
  *
- * - Media kinds (`image`, `video`, `drawing`) use true natural pixels capped at
- *   a 1280px long edge so high-res assets do not swallow the board.
+ * - Media kinds (`image`, `video`, `drawing`) land at 100% natural pixels
+ *   (halved when `opts.nativeScale === 2` for Retina captures) bounded only by
+ *   {@link CONTENT_NODE_MAX_EDGE} (`8192×8192`; ADR 0358).
  * - Documents snap to the nearest width in the 480 / 640 / 800 reading band.
  * - Screens and sites keep their natural viewport (or 1280×800 by default).
  * - Missing or invalid natural dimensions fall back to the kind's default box.
  */
-export function calibratedSizeFor(kind: ItemKind, natural?: Size2D): Size2D {
+export function calibratedSizeFor(
+  kind: ItemKind,
+  natural?: Size2D,
+  opts?: { nativeScale?: 1 | 2 },
+): Size2D {
   const policy = sizePolicyFor(kind);
   if (!validNatural(natural)) {
     return { width: policy.defaultWidth, height: policy.defaultHeight };
   }
 
-  let w = natural.width;
-  let h = natural.height;
+  const div = opts?.nativeScale === 2 ? 2 : 1;
+  let w = natural.width / div;
+  let h = natural.height / div;
 
   if (policy.mediaCapLongEdge !== undefined) {
     const longEdge = Math.max(w, h);
@@ -243,16 +275,22 @@ export function calibratedSizeFor(kind: ItemKind, natural?: Size2D): Size2D {
 
 /**
  * 100% natural ("Actual size") box for an item, capped cleanly only by the
- * kind's hard max bounds so an oversized 8K asset stays controllable.
- *
- * Unlike `calibratedSizeFor`, media kinds do NOT stop at the 1280px initial-drop
- * cap — a 1600×1200 image resets to 1600×1200 — while items without a natural
- * size reset to their calibrated reading-distance default.
+ * kind's `8192×8192` hard guardrail so oversized 8K+ assets stay controllable.
  */
-export function actualSizeFor(kind: ItemKind, natural?: Size2D): Size2D {
+export function actualSizeFor(
+  kind: ItemKind,
+  natural?: Size2D,
+  opts?: { nativeScale?: 1 | 2 },
+): Size2D {
   const policy = sizePolicyFor(kind);
   if (!validNatural(natural)) {
     return { width: policy.defaultWidth, height: policy.defaultHeight };
   }
-  return fitWithinBounds(natural.width, natural.height, policy, Boolean(policy.lockAspect || policy.mediaCapLongEdge));
+  const div = opts?.nativeScale === 2 ? 2 : 1;
+  return fitWithinBounds(
+    natural.width / div,
+    natural.height / div,
+    policy,
+    Boolean(policy.lockAspect || policy.mediaCapLongEdge),
+  );
 }

@@ -26,23 +26,48 @@
  * Works on a plain object as well as a real element, so the rule can be tested
  * without a DOM.
  */
+/**
+ * Marks a surface (e.g. interactive terminal) that owns the entire keyboard
+ * while focused so canvas shortcuts stay silent (OS1 decision 0232 / `84a6d517`).
+ */
+export const KEYBOARD_ISOLATE_ATTR = "data-keyboard-isolate";
+
 interface KeyTarget {
   tagName?: string;
   isContentEditable?: boolean;
+  getAttribute?: (name: string) => string | null;
   closest?: (selector: string) => unknown;
 }
 
+/** True when `target` sits inside a `[data-keyboard-isolate]` surface. */
+export function isKeyboardIsolatedTarget(target: EventTarget | KeyTarget | null | undefined): boolean {
+  const el = target as KeyTarget | null | undefined;
+  return Boolean(el && typeof el.closest === "function" && el.closest(`[${KEYBOARD_ISOLATE_ATTR}]`) !== null);
+}
+
 const TYPING_TAGS = new Set(["INPUT", "TEXTAREA", "SELECT"]);
+const TYPING_ROLES = new Set(["combobox", "spinbutton"]);
+const MODAL_DIALOG_SELECTOR =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), dialog[open]';
 
 export function isTyping(target: EventTarget | KeyTarget | null | undefined): boolean {
   const el = target as KeyTarget | null | undefined;
   if (!el) return false;
   if (el.tagName && TYPING_TAGS.has(el.tagName.toUpperCase())) return true;
+  if (typeof el.getAttribute === "function") {
+    const role = el.getAttribute("role");
+    if (role && TYPING_ROLES.has(role)) return true;
+  }
   if (el.isContentEditable) return true;
-  // A click inside a rich-text editor lands on a child of the editable node,
-  // which is not itself editable — ask the ancestors too.
+  if (isKeyboardIsolatedTarget(el)) return true;
+  // A click inside a rich-text editor or modal dialog lands on a child node,
+  // which is not itself editable — ask the ancestors too (OS1 `84a6d517`, `deecdf94`).
   if (typeof el.closest === "function") {
-    return el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]') !== null;
+    return (
+      el.closest(
+        `input, textarea, select, [role="combobox"], [role="spinbutton"], [contenteditable=""], [contenteditable="true"], ${MODAL_DIALOG_SELECTOR}`,
+      ) !== null
+    );
   }
   return false;
 }
@@ -101,4 +126,62 @@ interface CoverKey {
 export function crossesCover(e: CoverKey): boolean {
   const key = e.key.toLowerCase();
   return Boolean(e.metaKey || e.ctrlKey) && (key === "k" || key === "o");
+}
+
+const CLOSED_OVERLAY_ANCESTOR_SELECTOR =
+  '[hidden], [inert], [aria-hidden="true"], [data-closed]';
+const BLOCKING_OVERLAY_SELECTOR =
+  '[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"]:not([aria-modal="false"]), dialog[open], [role="menu"], [role="listbox"]';
+const SPACE_INTERACTIVE_SELECTOR =
+  'button, a[href], summary, [role="button"], [role="checkbox"], [role="combobox"], [role="link"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="radio"], [role="slider"], [role="switch"], [role="tab"]';
+
+interface OverlayDoc {
+  querySelectorAll(selector: string): Iterable<{
+    hasAttribute?: (name: string) => boolean;
+    closest?: (selector: string) => unknown;
+  }>;
+}
+
+/**
+ * True when a visible modal dialog, menu, or listbox is mounted — ignoring
+ * `keepMounted` closed/hidden/inert portals (Stitch `inputGuards.ts`).
+ */
+export function hasOpenBlockingOverlay(doc?: OverlayDoc | null): boolean {
+  const d = doc === undefined ? (typeof document !== "undefined" ? document : null) : doc;
+  if (!d) return false;
+  for (const el of d.querySelectorAll(BLOCKING_OVERLAY_SELECTOR)) {
+    const closed =
+      Boolean(el.hasAttribute?.("data-closed")) ||
+      (typeof el.closest === "function" && el.closest(CLOSED_OVERLAY_ANCESTOR_SELECTOR) !== null);
+    if (!closed) return true;
+  }
+  return false;
+}
+
+/**
+ * Unified guard for bare `Space` shortcuts (pan / focus toggle): yields Space
+ * to text inputs, native/ARIA interactive controls, and open blocking overlays.
+ */
+export function isSpaceKeyBlocked(
+  target: EventTarget | KeyTarget | null | undefined,
+  activeElement?: EventTarget | KeyTarget | null,
+  doc?: OverlayDoc | null,
+): boolean {
+  const check = (node: EventTarget | KeyTarget | null | undefined): boolean => {
+    if (!node) return false;
+    if (isTyping(node)) return true;
+    const el = node as KeyTarget;
+    if (typeof el.closest === "function" && el.closest(SPACE_INTERACTIVE_SELECTOR) !== null) {
+      return true;
+    }
+    return false;
+  };
+  const active =
+    activeElement === undefined
+      ? typeof document !== "undefined"
+        ? document.activeElement
+        : null
+      : activeElement;
+  if (check(target) || check(active)) return true;
+  return hasOpenBlockingOverlay(doc);
 }

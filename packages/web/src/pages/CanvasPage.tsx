@@ -95,7 +95,19 @@ const PromptPill = lazy(() => import("../components/shell/PromptPill.tsx"));
 const AgentDock = lazy(() => import("../components/shell/AgentDock.tsx"));
 const FullScreenChat = lazy(() => import("../components/shell/FullScreenChat.tsx"));
 import { useChromeHidden } from "../lib/hideable.ts";
-import { Viewer } from "../components/LazyViewer.tsx";
+import {
+  AgentTray,
+  CommentToasts,
+  ContextPanel,
+  ExtensionPanel,
+  FilesPanel,
+  OfflineBar,
+  PersonasPanel,
+  ReactionBar,
+  SprintChip,
+  TrashPanel,
+  Viewer,
+} from "../components/LazyPanels.tsx";
 import { usePhone } from "../lib/phone.ts";
 import type { PriorVisit } from "../lib/visitdigest.ts";
 import type { PhoneVisit } from "../components/PhoneFace.tsx";
@@ -125,21 +137,11 @@ import { Minimap } from "../components/Minimap.tsx";
 import { revealItem, zoomBy, zoomTo100, zoomToFit, zoomToSelection } from "../lib/zoomactions.ts";
 import { findNextItem, nearestToPoint, type Direction } from "../lib/spatialnav.ts";
 import { screenToWorld } from "../lib/viewport.ts";
-import { TrashPanel } from "../components/LazyTrashPanel.tsx";
 import { DesignComparisonHost } from "../components/DesignComparisonButton.tsx";
-import { MainThreadPanel } from "../components/MainThreadPanel.tsx";
+import { MainThreadPanel } from "../components/LazyMainThreadPanel.tsx";
 import { RailStrip } from "../components/RailStrip.tsx";
 import { chatHiddenNow, embeddedNow, openPanel } from "../lib/panels.ts";
-import { FilesPanel } from "../components/LazyFilesPanel.tsx";
-import { AgentTray } from "../components/LazyAgentTray.tsx";
-import { ContextPanel } from "../components/LazyContextPanel.tsx";
-import { PersonasPanel } from "../components/LazyPersonasPanel.tsx";
-import { ExtensionPanel } from "../components/LazyExtensionPanel.tsx";
-import { ReactionBar } from "../components/LazyReactionBar.tsx";
 import { restoreReactionBar } from "../lib/reactionbar.ts";
-import { CommentToasts } from "../components/LazyCommentToasts.tsx";
-import { OfflineBar } from "../components/LazyOfflineBar.tsx";
-import { SprintChip } from "../components/LazySprintChip.tsx";
 import { unreadThreads, useUnreadStore } from "../stores/unreadStore.ts";
 import { crossesCover, hasTextSelection, isTyping } from "../lib/keys.ts";
 import { recordVisit } from "../lib/recents.ts";
@@ -919,7 +921,7 @@ function CanvasSurface({
         const [dx, dy] = NUDGES[e.key]!;
         const step = e.shiftKey ? NUDGE_BIG : 1;
         nudge(dx * step, dy * step);
-      } else if (e.key === "Delete" || e.key === "Backspace") {
+      } else if ((e.key === "Delete" || e.key === "Backspace") && !e.repeat) {
         const ids = ui.selectedItemIds;
         if (ids.length > 0) {
           e.preventDefault();

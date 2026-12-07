@@ -33,7 +33,10 @@ import {
   WORKSPACE_IMPORT_ROUTE,
   WORKSPACE_PROPS,
   WORKSPACE_SYNC_ROUTE,
+  buildWorkspaceEmbedUrls,
   parseWorkspaceUrl,
+  resolveDriveCandidates,
+  resolveWorkspaceFocusMode,
   workspaceModule,
   type WorkspaceImportResponse,
   type WorkspaceSyncResponse,
@@ -88,7 +91,7 @@ async function mintEditor(base: string): Promise<{ badge: StoredBadge; actor: Ac
     body: JSON.stringify({
       canvasId: null,
       actor: { id: "", name: "Acme Writer" },
-      op: { type: "actor.claim", sessionKey: "test:acme-ws", name: "Acme Writer" },
+      op: { type: "actor.claim", sessionKey: "home:acme-ws", name: "Acme Writer" },
     }),
   });
   expect(claimRes.status).toBe(200);
@@ -188,5 +191,63 @@ describe("@isocan/workspace server routes", () => {
     expect(item2.versions).toHaveLength(2);
     expect(item2.currentVersionId).toBe(synced.versionId);
     expect(item2.properties[WORKSPACE_PROPS.syncedAt]).toBe("2026-11-21T11:30:00.000Z");
+  });
+});
+
+describe("@isocan/workspace F1 fullscreen, shared privacy gate & Drive ambiguity", () => {
+  it("builds strict HTTPS embed/present/open URLs and rejects http or userinfo", () => {
+    const slides = buildWorkspaceEmbedUrls(
+      "https://docs.google.com/presentation/d/1234567890ab/edit?resourcekey=rk_1#slide=id.g123",
+    );
+    expect(slides).toEqual({
+      kind: "slides",
+      docId: "1234567890ab",
+      liveEditUrl: "https://docs.google.com/presentation/d/1234567890ab/edit?resourcekey=rk_1&embedded=true&rm=minimal#slide=id.g123",
+      presentUrl: "https://docs.google.com/presentation/d/1234567890ab/embed?resourcekey=rk_1#slide=id.g123",
+      openUrl: "https://docs.google.com/presentation/d/1234567890ab/edit?resourcekey=rk_1#slide=id.g123",
+    });
+
+    const drive = buildWorkspaceEmbedUrls("https://drive.google.com/file/d/abcdef123456/view");
+    expect(drive?.liveEditUrl).toBe("https://drive.google.com/file/d/abcdef123456/preview");
+    expect(drive?.presentUrl).toBeNull();
+
+    expect(parseWorkspaceUrl("http://docs.google.com/document/d/1234567890ab/edit")).toBeNull();
+    expect(parseWorkspaceUrl("https://u:p@docs.google.com/document/d/1234567890ab/edit")).toBeNull();
+  });
+
+  it("forces snapshot mode on shared canvases and defaults to live on personal canvases", () => {
+    const url = "https://docs.google.com/document/d/1234567890ab/edit";
+    expect(resolveWorkspaceFocusMode({ isSharedCanvas: true, workspaceUrl: url, requestedMode: "live" })).toBe(
+      "snapshot",
+    );
+    expect(resolveWorkspaceFocusMode({ isSharedCanvas: false, workspaceUrl: url })).toBe("live");
+    expect(resolveWorkspaceFocusMode({ isSharedCanvas: false, workspaceUrl: url, requestedMode: "snapshot" })).toBe(
+      "snapshot",
+    );
+  });
+
+  it("ranks Drive candidates in linear time and reports ambiguity when multiple match", () => {
+    const res = resolveDriveCandidates("Q4 roadmap", [
+      {
+        id: "a",
+        title: "Q4 Roadmap Draft",
+        kind: "docs",
+        url: "https://docs.google.com/document/d/aaaaaaaaaaaa/edit",
+        modifiedTime: "2026-12-01T00:00:00Z",
+        thumbnailUrl: "https://lh3.googleusercontent.com/thumbA",
+      },
+      {
+        id: "b",
+        title: "Q4 Roadmap Final",
+        kind: "docs",
+        url: "https://docs.google.com/document/d/bbbbbbbbbbbb/edit",
+        modifiedTime: "2026-12-04T00:00:00Z",
+        thumbnailUrl: "https://evil.example.com/pixel.png",
+      },
+    ]);
+    expect(res.status).toBe("ambiguous");
+    expect(res.candidates.map((c) => c.id)).toEqual(["b", "a"]);
+    expect(res.candidates[0]?.thumbnailUrl).toBeUndefined();
+    expect(res.candidates[1]?.thumbnailUrl).toBe("https://lh3.googleusercontent.com/thumbA");
   });
 });

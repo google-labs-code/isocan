@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import "./group-context.css";
 import { useEffect, useMemo, useState } from "react";
 import type { ContextContentPage, ContextManifest } from "@isocan/core";
 import { fetchContextContent, fetchContextManifest } from "../lib/api.ts";

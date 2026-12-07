@@ -6585,6 +6585,8 @@ export default async function act({ prompt, cli, cwd }) {
       await makeCanvas(rig, "Lens journey");
       await addText(rig, "made for the lens");
       await rig.go("/lens");
+      await until(rig.b, `/Turn on Lens/.test(document.body.innerText)`, "the lens experiment gate");
+      await rig.clickText("button", "Turn on Lens", "Turn on Lens");
       await until(rig.b, `document.querySelectorAll(".lens-subject").length > 0`, "a lens roster");
       await rig.click(".lens-subject", "the first lens subject");
       await sleep(1200);

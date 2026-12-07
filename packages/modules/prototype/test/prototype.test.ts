@@ -35,7 +35,12 @@ import { startDaemon, type Daemon } from "../../../server/src/daemon.ts";
 import {
   PROTOTYPE_BUILD_ROUTE,
   PROTOTYPE_PROPS,
+  isExplicitBuildSpec,
+  markAsBuildSpecProps,
   prototypeModule,
+  resolveImplicitSpecTarget,
+  shouldShowVideoBuildPrototype,
+  unmarkBuildSpecProps,
   validateSelfContainedHtml,
   type PrototypeBuildResponse,
 } from "../src/core.ts";
@@ -88,7 +93,7 @@ async function mintEditor(base: string): Promise<{ badge: StoredBadge; actor: Ac
     body: JSON.stringify({
       canvasId: null,
       actor: { id: "", name: "Acme Builder" },
-      op: { type: "actor.claim", sessionKey: "test:acme-proto", name: "Acme Builder" },
+      op: { type: "actor.claim", sessionKey: "home:acme-proto", name: "Acme Builder" },
     }),
   });
   expect(claimRes.status).toBe(200);
@@ -227,5 +232,117 @@ describe("@isocan/prototype server route", () => {
       hint: "App-tier prototypes run as a workbench agent session",
     });
     expect(fetchCalls).toBe(beforeAppCalls);
+  });
+
+  it("splits HTTP 429 rate limits and runs at most one bounded repair turn on invalid HTML (ADR 0325)", async () => {
+    const home = await mkHome();
+    let call = 0;
+    const fakeFetch: typeof fetch = async () => {
+      call++;
+      if (call === 1) {
+        // First request: 429 rate limit
+        return new Response(JSON.stringify({ error: { message: "Quota exceeded" } }), { status: 429 });
+      }
+      if (call === 2) {
+        // Second request, attempt 1: invalid HTML (no tags)
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: "not html at all" }] } }] }),
+          { status: 200 },
+        );
+      }
+      // Second request, bounded repair turn: valid HTML
+      return new Response(
+        JSON.stringify({
+          candidates: [{ content: { parts: [{ text: "<!doctype html><html><body><main>Repaired Acme</main></body></html>" }] } }],
+        }),
+        { status: 200 },
+      );
+    };
+
+    const daemon = await boot(home, {
+      modules: { prototype: { key: () => "acme-key-429", fetch: fakeFetch } },
+    });
+    const base = daemonBase(daemon);
+    const editor = await mintEditor(base);
+    const canvasId = await createCanvas(base, editor.badge, editor.actor);
+
+    const rateRes = await fetch(`${base}${PROTOTYPE_BUILD_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(editor.badge),
+      body: JSON.stringify({ canvasId, prompt: "Acme widget", actor: editor.actor }),
+    });
+    expect(rateRes.status).toBe(429);
+    const rateBody = (await rateRes.json()) as { code: string; failureKind: string; retryable: boolean };
+    expect(rateBody.code).toBe("prototype-rate-limited");
+    expect(rateBody.failureKind).toBe("rate_limited");
+    expect(rateBody.retryable).toBe(true);
+
+    const repairRes = await fetch(`${base}${PROTOTYPE_BUILD_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(editor.badge),
+      body: JSON.stringify({ canvasId, prompt: "Acme widget", actor: editor.actor }),
+    });
+    expect(repairRes.status).toBe(200);
+    const repairedBody = (await repairRes.json()) as { repaired?: boolean; delegated: false };
+    expect(repairedBody.repaired).toBe(true);
+    expect(call).toBe(3);
+  });
+
+  it("refuses in-place single-file overwrite on multi-file workstation prototypes before spending a model call (ADR 0330 D6)", async () => {
+    const { prototypeOverwriteRefusal, validateSiteBundlePath, validateSiteBundleManifest } = await import("../src/core.ts");
+    expect(
+      prototypeOverwriteRefusal({
+        id: "itm_app1",
+        title: "Acme App",
+        properties: { "prototype.multiFile": "true", "prototype.sourceHost": "acme-host", "prototype.sourcePath": "/tmp/acme\u0007app" },
+      }),
+    ).toMatchObject({
+      code: "prototype-multifile-locked",
+      sourceHost: "acme-host",
+      sourcePath: "/tmp/acme app",
+    });
+
+    expect(validateSiteBundlePath("index.html").ok).toBe(true);
+    expect(validateSiteBundlePath("assets/__chunk.js").ok).toBe(true);
+    expect(validateSiteBundlePath("__site.json").ok).toBe(false);
+    expect(validateSiteBundlePath(".env").ok).toBe(false);
+    expect(validateSiteBundlePath("a?b=1.js").ok).toBe(false);
+    expect(validateSiteBundlePath("../escape.html").ok).toBe(false);
+    expect(validateSiteBundleManifest([{ path: "index.html", size: 120 }, { path: "app.js", size: 200 }]).ok).toBe(true);
+    expect(validateSiteBundleManifest([{ path: "app.js", size: 200 }]).ok).toBe(false);
+    expect(validateSiteBundleManifest([{ path: "index.html", size: 10 }, { path: "INDEX.HTML", size: 10 }]).ok).toBe(false);
+  });
+
+  it("enforces explicit build-spec identity, R5 no-silent-overwrite, and video provenance gate (ADR 0352)", () => {
+    const plainDoc = { id: "doc1", title: "App Architecture Notes", properties: {} };
+    const heuristicSpec = { id: "doc2", title: "UI Spec", properties: { [PROTOTYPE_PROPS.docKind]: "spec" } };
+    const explicitSpec = { id: "doc3", title: "Checkout Spec", properties: markAsBuildSpecProps() };
+    const workspaceDoc = {
+      id: "gdoc1",
+      title: "go/nks",
+      properties: { ...markAsBuildSpecProps(), "workspace.url": "https://docs.google.com/document/d/1234567890ab/edit" },
+    };
+
+    expect(isExplicitBuildSpec(plainDoc)).toBe(false);
+    expect(isExplicitBuildSpec(heuristicSpec)).toBe(false);
+    expect(isExplicitBuildSpec(explicitSpec)).toBe(true);
+    expect(isExplicitBuildSpec(workspaceDoc)).toBe(false);
+    expect(isExplicitBuildSpec({ title: "Checkout Spec", properties: unmarkBuildSpecProps() })).toBe(false);
+
+    const items = { doc1: plainDoc, doc2: heuristicSpec, doc3: explicitSpec, gdoc1: workspaceDoc };
+    // Never implicitly overwrites unselected docs or Workspace embeds.
+    expect(resolveImplicitSpecTarget({ prompt: "Write a notes doc", items })).toBeNull();
+    expect(resolveImplicitSpecTarget({ prompt: "Update notes", selectedItemIds: ["gdoc1"], items })).toBeNull();
+    // Selected explicit spec updates in place unless user asks for a new doc.
+    expect(resolveImplicitSpecTarget({ prompt: "Refine checkout flow", selectedItemIds: ["doc3"], items })).toBe("doc3");
+    expect(resolveImplicitSpecTarget({ prompt: "Create a new doc for checkout", selectedItemIds: ["doc3"], items })).toBeNull();
+
+    // Video Build prototype button gated to non-shared + capture provenance.
+    expect(shouldShowVideoBuildPrototype({ properties: {} })).toBe(false);
+    expect(shouldShowVideoBuildPrototype({ properties: { "video.omniLiveCapture": "true" } })).toBe(true);
+    expect(
+      shouldShowVideoBuildPrototype({ properties: { "video.omniLiveCapture": "true" } }, { isSharedCanvas: true }),
+    ).toBe(false);
+    expect(shouldShowVideoBuildPrototype({ properties: {} }, { hasCaptureProvenanceEdge: true })).toBe(true);
   });
 });

@@ -34,6 +34,16 @@
  */
 export const REFUSED = "refused";
 
+/**
+ * **Wire constants for ended badges and takedown notices**, kept beside
+ * `REFUSED` so clients that branch on them do not pull in the full ended /
+ * takedown policy helpers (`ended.ts` and `takedown.ts` re-export them).
+ */
+export const ENDED = "ended";
+export const BADGE_ENDED = "badge-ended";
+export const TAKEDOWNS_ROUTE = "/api/takedowns";
+export const TAKEDOWNS_CANVAS_PARAM = "canvas";
+
 type OpErrorCode =
   | "design-intent-conflict"
   | "edit-conflict"
@@ -76,6 +86,7 @@ type OpErrorCode =
    * `note`: a critic's notes, replies and reactions) and this op is above
    * it. Nothing was written; the remedy is the person who enrolled it. */
   | "beyond-ceiling"
+  | "agent-owner"
   | "bad-op";
 
 /**

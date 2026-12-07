@@ -116,7 +116,9 @@ export function TopNav({
   const activeCanvasId = canvasMatch?.params.canvasId ?? null;
   const record = useCanvasStore((s) => s.record);
   const queueLen = useCanvasStore((s) => s.queue.length);
-  const sessions = useCanvasStore((s) => s.sessions);
+  const activeWorking = useCanvasStore((s) =>
+    s.sessions.some((session) => Boolean(session.status) || (session.actor.id !== actor.id && Boolean(session.label))),
+  );
   const capability = useCanvasStore((s) => s.capability);
 
   const inbox = useInboxStore((s) => (s.actorId === actor.id ? s.data : null));
@@ -177,11 +179,6 @@ export function TopNav({
     return new Set(newSince(inbox.entries, inbox.marks).map((entry) => entry.canvasId));
   }, [inbox]);
 
-  const activeWorking = useMemo(
-    () => sessions.some((session) => Boolean(session.status) || session.actor.id !== actor.id && Boolean(session.label)),
-    [sessions, actor.id],
-  );
-
   useEffect(() => {
     setTabsState((prev) => {
       let next = prev;
@@ -217,8 +214,8 @@ export function TopNav({
     return inline && typeof document !== "undefined" ? createPortal(restoreBtn, document.body) : restoreBtn;
   }
 
-  // Only show the tab pill once at least one tab is open (or when rightSlot is provided).
-  if (tabsState.tabs.length === 0 && !rightSlot && pathname === "/") return null;
+  // Only show the standalone fixed tab pill once at least one tab is open (or when rightSlot is provided).
+  if (!inline && tabsState.tabs.length === 0 && !rightSlot && pathname === "/") return null;
 
   function handleSelectTab(id: string): void {
     commitTabs((prev) => activateProjectTab(prev, id));

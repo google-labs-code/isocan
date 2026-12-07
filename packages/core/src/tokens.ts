@@ -186,7 +186,7 @@ function dimensionLeaf(value: string | number): DtcgNode | null {
 }
 
 /** The weight keywords the spec admits; anything else numeric is a number. */
-const WEIGHT_WORDS = new Set([
+const WEIGHT_WORDS = /* @__PURE__ */ new Set([
   "thin", "hairline", "extra-light", "ultra-light", "light", "normal", "regular", "book", "medium",
   "semi-bold", "demi-bold", "bold", "extra-bold", "ultra-bold", "black", "heavy", "extra-black", "ultra-black",
 ]);

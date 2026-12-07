@@ -603,7 +603,7 @@ export type Operation =
 export type OperationType = Operation["type"];
 
 /** Ops the engine accepts directly from clients (everything non-internal). */
-export const INTERNAL_OP_TYPES: ReadonlySet<OperationType> = new Set([
+export const INTERNAL_OP_TYPES: ReadonlySet<OperationType> = /* @__PURE__ */ new Set([
   "design.restore",
   "item.removeVersion",
   "item.restoreVersion",

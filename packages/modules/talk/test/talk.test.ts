@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { mainThread } from "@isocan/core";
 import type { DialogFacts } from "@isocan/core";
-import { canvasSnapshotText, commandsBrief } from "../src/live.ts";
+import { canvasSnapshotText, commandsBrief } from "@isocan/core/voice-live";
 import { decodeMessage, foldLine, runTool, sealLines, snapshotItemsFor, talkWeb } from "../src/web.tsx";
 import type { Line } from "../src/web.tsx";
 

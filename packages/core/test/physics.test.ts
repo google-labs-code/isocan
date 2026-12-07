@@ -27,14 +27,18 @@ import {
   SNAP_DEFAULT_GAP,
   TITLE_SOURCES,
   actualSizeFor,
+  besideBox,
   buildContextMenuModel,
   calibratedSizeFor,
   canOverwriteTitle,
+  candidateRowGap,
   computeMakeRoom,
   computeResizeBox,
+  extendedRectForKind,
   filterVisibleSnapTargets,
   inferGroupLayout,
   isTitleSource,
+  labelRoomForKind,
   nodeChromeVisibility,
   readTitleSource,
   resolveTitleUpdate,
@@ -61,15 +65,17 @@ describe("calibrated per-kind sizing (sizing.ts)", () => {
     expect(sizePolicyFor("custom-module-kind")).toEqual(KIND_SIZE_POLICY.other);
   });
 
-  it("places media at true pixels up to 1280 long edge and caps larger assets proportionally", () => {
+  it("places media at 100% native pixels up to 8192 ceiling and halves @2x Retina captures", () => {
+    expect(MEDIA_CALIBRATED_LONG_EDGE).toBeUndefined();
     expect(calibratedSizeFor("image", { width: 1024, height: 768 })).toEqual({ width: 1024, height: 768 });
-    expect(calibratedSizeFor("image", { width: 2560, height: 1280 })).toEqual({
-      width: MEDIA_CALIBRATED_LONG_EDGE,
+    expect(calibratedSizeFor("image", { width: 2560, height: 1280 })).toEqual({ width: 2560, height: 1280 });
+    expect(calibratedSizeFor("image", { width: 2560, height: 1280 }, { nativeScale: 2 })).toEqual({
+      width: 1280,
       height: 640,
     });
     expect(calibratedSizeFor("video", { width: 1920, height: 1080 })).toEqual({
-      width: 1280,
-      height: 720,
+      width: 1920,
+      height: 1080,
     });
     expect(calibratedSizeFor("image", { width: 20, height: 10 })).toEqual({ width: 128, height: 64 });
   });
@@ -84,9 +90,9 @@ describe("calibrated per-kind sizing (sizing.ts)", () => {
     expect(calibratedSizeFor("text")).toEqual({ width: 240, height: 240 });
   });
 
-  it("computes 100% actual size without the 1280 drop cap while respecting max bounds", () => {
+  it("computes 100% actual size bounded only by the 8192×8192 safety guardrail", () => {
     expect(actualSizeFor("image", { width: 1600, height: 1200 })).toEqual({ width: 1600, height: 1200 });
-    expect(actualSizeFor("image", { width: 5120, height: 2560 })).toEqual({ width: 2560, height: 1280 });
+    expect(actualSizeFor("image", { width: 16384, height: 8192 })).toEqual({ width: 8192, height: 4096 });
     expect(actualSizeFor("document")).toEqual({ width: 640, height: 480 });
   });
 });
@@ -442,5 +448,64 @@ describe("pure context-menu model (context-menu-model.ts)", () => {
     expect(multiIds).toContain("tidy");
     expect(multiIds).not.toContain("rename");
     expect(multiIds).not.toContain("actual-size");
+  });
+});
+
+describe("labelRoomForKind & label-safe placement / makeRoom (OS1 32e8c15b / 0144618d)", () => {
+  it("returns 0 for label-free kinds and LABEL_ROW_PX for titled cards", () => {
+    for (const kind of ["sticky", "text", "ink", "drawing", "group", " STICKY "]) {
+      expect(labelRoomForKind(kind)).toBe(0);
+    }
+    for (const kind of ["image", "document", "screen", "video", undefined]) {
+      expect(labelRoomForKind(kind)).toBe(LABEL_ROW_PX);
+    }
+    expect(candidateRowGap("image", 24)).toBe(24 + LABEL_ROW_PX);
+    expect(candidateRowGap("sticky", 24)).toBe(24);
+    expect(extendedRectForKind({ x: 10, y: 100, width: 200, height: 150 }, "image")).toEqual({
+      x: 10,
+      y: 100 - LABEL_ROW_PX,
+      width: 200,
+      height: 150 + LABEL_ROW_PX,
+    });
+    expect(extendedRectForKind({ x: 10, y: 100, width: 200, height: 150 }, "sticky")).toEqual({
+      x: 10,
+      y: 100,
+      width: 200,
+      height: 150,
+    });
+  });
+
+  it("clears label room on besideBox below/above and avoids spurious makeRoom pushes", () => {
+    const anchor = { x: 100, y: 100, width: 200, height: 150 };
+    const belowImage = besideBox({ width: 200, height: 150 }, anchor, "below", 24, {
+      movingKind: "image",
+      anchorKind: "image",
+    });
+    expect(belowImage.y).toBe(100 + 150 + 24 + LABEL_ROW_PX);
+
+    const aboveImage = besideBox({ width: 200, height: 150 }, anchor, "above", 24, {
+      movingKind: "image",
+      anchorKind: "image",
+    });
+    expect(aboveImage.y).toBe(100 - LABEL_ROW_PX - 24 - 150);
+
+    // Placing at candidateRowGap (gap + LABEL_ROW_PX) below row 0 must trigger zero makeRoom push.
+    const row0: NamedRect = { id: "row0", ...anchor, kind: "image" };
+    const pushedClear = computeMakeRoom(
+      { x: belowImage.x, y: belowImage.y, width: 200, height: 150 },
+      new Set(["row1"]),
+      [row0],
+      { gap: 24, includeLabelRoom: true, movedKind: "image" },
+    );
+    expect(pushedClear.size).toBe(0);
+
+    // Placing at raw 24px gap below row 0 intrudes into row1's 28px label strip and pushes row0.
+    const pushedTight = computeMakeRoom(
+      { x: 100, y: 100 + 150 + 24, width: 200, height: 150 },
+      new Set(["row1"]),
+      [row0],
+      { gap: 24, includeLabelRoom: true, movedKind: "image" },
+    );
+    expect(pushedTight.has("row0")).toBe(true);
   });
 });

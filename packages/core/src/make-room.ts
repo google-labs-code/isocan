@@ -19,26 +19,38 @@
  *
  * Moves colliding neighbours clear of a moved or grown rectangle with minimal
  * motion, cascading via BFS so pushed items never land on top of further
- * neighbours. Pinned/protected IDs never move (movable items slide around them
- * instead). A 512px spatial grid index keeps neighbour lookups O(1) locally so
- * 500-item canvases resolve in sub-millisecond time.
+ * neighbours. Explicitly locked/protected IDs never move (movable items slide
+ * around them instead); semantic `pinned` flags are agent-role markers rather
+ * than XY position locks (OS1 ADR 0358 `1fc43793`). A 512px spatial grid index
+ * keeps neighbour lookups O(1) locally so 500-item canvases resolve in
+ * sub-millisecond time.
  */
 
 import type { Rect } from "./resize-geometry.ts";
+import { labelRoomForKind } from "./snap-v2.ts";
 
 /** Rectangle paired with its item ID. */
 export interface NamedRect extends Rect {
   id: string;
+  /** Optional item kind used when {@link MakeRoomOptions.includeLabelRoom} is set. */
+  kind?: string;
 }
 
 /** Options controlling push clearance, immovable items, and cascade safety cap. */
 export interface MakeRoomOptions {
   /** Minimum clearance gap kept between boxes after pushing (default 24). */
   gap?: number;
-  /** Item IDs that must never be moved (pinned, locked, or actively edited). */
+  /** Item IDs that must never be moved (explicitly locked, non-draggable, or actively edited). */
   protectedIds?: ReadonlySet<string>;
   /** Safety cap on BFS push iterations to guarantee termination. */
   maxIterations?: number;
+  /**
+   * When true, inflate titled cards upward by {@link labelRoomForKind} during
+   * collision checks so vertical pushes clear label strips (OS1 `32e8c15b`/`0144618d`).
+   */
+  includeLabelRoom?: boolean;
+  /** Kind of the moving card when `includeLabelRoom` is true. */
+  movedKind?: string;
 }
 
 /** Default clearance gap maintained between pushed boxes in world units. */
@@ -168,20 +180,29 @@ export function computeMakeRoom(
   const gap = opts.gap ?? MAKE_ROOM_DEFAULT_GAP;
   const protectedIds = opts.protectedIds;
   const maxIterations = opts.maxIterations ?? Math.max(all.length * 8, 1000);
+  const useLabelRoom = opts.includeLabelRoom === true;
 
   const initial = new Map<string, Rect>();
   const current = new Map<string, Rect>();
+  const labelRoomById = new Map<string, number>();
   const grid = new SpatialGrid();
 
   for (const box of all) {
     if (movedIds.has(box.id)) continue;
-    const rect: Rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+    const above = useLabelRoom ? labelRoomForKind(box.kind) : 0;
+    const rect: Rect = { x: box.x, y: box.y - above, width: box.width, height: box.height + above };
+    labelRoomById.set(box.id, above);
     initial.set(box.id, rect);
     current.set(box.id, { ...rect });
     grid.insert(box.id, rect);
   }
 
-  const queue: Array<{ rect: Rect; sourceId?: string }> = [{ rect: moved }];
+  const movedAbove = useLabelRoom ? labelRoomForKind(opts.movedKind) : 0;
+  const movedRect: Rect =
+    movedAbove > 0
+      ? { x: moved.x, y: moved.y - movedAbove, width: moved.width, height: moved.height + movedAbove }
+      : moved;
+  const queue: Array<{ rect: Rect; sourceId?: string }> = [{ rect: movedRect }];
   let head = 0;
   let iterations = 0;
   const nearby = new Set<string>();
@@ -231,7 +252,8 @@ export function computeMakeRoom(
   for (const [id, rect] of current) {
     const start = initial.get(id)!;
     if (rect.x !== start.x || rect.y !== start.y) {
-      displaced.set(id, { x: rect.x, y: rect.y });
+      const above = labelRoomById.get(id) ?? 0;
+      displaced.set(id, { x: rect.x, y: rect.y + above });
     }
   }
   return displaced;

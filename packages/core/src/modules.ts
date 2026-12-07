@@ -25,6 +25,7 @@ import type { CopyVoice } from "./copy-voice.ts";
 import type { CommandMetadata, SlashCommand } from "./commands.ts";
 import type { JsonSchema } from "./jev.ts";
 import type { KeyProvider, ResolvedServerKey } from "./keys.ts";
+import type { UserModelSettings } from "./models.ts";
 import type { JobSnapshot, ServerJobRunner, StartJobSpec } from "./jobs.ts";
 import type { CanvasSnapshotResponse } from "./protocol.ts";
 import { inCanvasScope } from "./canvas-scope.ts";
@@ -320,8 +321,12 @@ function moduleRounds(canvas: CanvasContents): VoteRound[] {
  * finished ones still say which marks are votes, so the heat map draws at the
  * bell and stays drawn.
  */
+const EMPTY_VOTE_ROUNDS: VoteRound[] = [];
+
 export function roundsOn(canvas: CanvasContents, item: Item): VoteRound[] {
-  return moduleRounds(canvas).filter((round) => {
+  const all = moduleRounds(canvas);
+  if (all.length === 0) return EMPTY_VOTE_ROUNDS;
+  return all.filter((round) => {
     const area = canvas.items[round.areaId];
     return area !== undefined && inCanvasScope(canvas, area, item);
   });
@@ -1492,12 +1497,15 @@ export interface ModuleRequest {
   body: unknown;
   query: Readonly<Record<string, string>>;
   badgeId: string;
+  /** Lower-cased single-value request headers forwarded for conditional polling (`if-none-match`, etc.). */
+  headers?: Readonly<Record<string, string>>;
 }
 
-/** What a handler answers: a status and a JSON body, sent as they are. */
+/** What a handler answers: a status, a JSON body (omitted on 304), and optional response headers (`etag`, etc.). */
 export interface ModuleResponse {
   status: number;
   body: unknown;
+  headers?: Readonly<Record<string, string>>;
 }
 
 /**
@@ -1528,6 +1536,8 @@ export interface ServerHost {
    * `home:<provider>`) so handlers can stamp provenance on generated items.
    */
   resolveKey: (provider: KeyProvider) => Promise<ResolvedServerKey | null>;
+  /** Per-account model & thinking preferences mirrored at `/api/me/model-settings`, fail-open to `null` (OS1 ADR 0329). */
+  userModelSettings?: () => Promise<UserModelSettings | null>;
   /** The canvas as the home holds it, read-only. */
   canvas: (canvasId: string) => Promise<CanvasSnapshotResponse>;
   /** Admitted canvases held at this home, read-only and gated by the caller's badge admissions. */

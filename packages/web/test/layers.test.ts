@@ -362,7 +362,7 @@ describe("the phone face's Inbox sits between the face and a presentation", () =
   it("puts the Inbox over the face and under full screen", () => {
     const face = layer("packages/web/src/components/phone.css", ".phone-face");
     const inbox = layer("packages/web/src/components/mobile-navigation.css", "body:has(.phone-face) .navigation-inbox");
-    const fullscreen = layer("packages/web/src/styles.css", ".fullscreen");
+    const fullscreen = layer("packages/web/src/components/presentation.css", ".fullscreen");
     expect(inbox, "the face paints over its own Inbox slot").toBeGreaterThan(face);
     expect(inbox, "the Inbox shows through a presentation").toBeLessThan(fullscreen);
   });

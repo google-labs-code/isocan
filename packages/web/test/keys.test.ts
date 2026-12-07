@@ -15,7 +15,13 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { isTyping } from "../src/lib/keys.ts";
+import {
+  KEYBOARD_ISOLATE_ATTR,
+  hasOpenBlockingOverlay,
+  isKeyboardIsolatedTarget,
+  isSpaceKeyBlocked,
+  isTyping,
+} from "../src/lib/keys.ts";
 
 /**
  * The canvas has single-letter shortcuts, so this one predicate is what stands
@@ -45,6 +51,23 @@ describe("is this keystroke going into text", () => {
     expect(isTyping({ tagName: "BUTTON", closest: () => null })).toBe(false);
     expect(isTyping(null)).toBe(false);
     expect(isTyping(undefined)).toBe(false);
+  });
+
+  it("guards combobox, spinbutton, modal dialogs, and keyboard-isolated terminals (OS1 84a6d517)", () => {
+    expect(isTyping({ tagName: "DIV", getAttribute: (n) => (n === "role" ? "combobox" : null) })).toBe(true);
+    expect(isTyping({ tagName: "DIV", getAttribute: (n) => (n === "role" ? "spinbutton" : null) })).toBe(true);
+    expect(
+      isKeyboardIsolatedTarget({
+        tagName: "DIV",
+        closest: (sel) => (sel === `[${KEYBOARD_ISOLATE_ATTR}]` ? {} : null),
+      }),
+    ).toBe(true);
+    expect(
+      isTyping({
+        tagName: "svg",
+        closest: (sel) => (sel.includes('[role="dialog"]') ? {} : null),
+      }),
+    ).toBe(true);
   });
 });
 
@@ -91,5 +114,40 @@ describe("Enter in a composer", () => {
     for (const key of ["a", "Escape", "Tab", "ArrowDown"]) {
       expect(wouldSubmit({ key })).toBe(false);
     }
+  });
+});
+
+describe("blocking overlay and Spacebar guards (Stitch inputGuards)", () => {
+  it("ignores keepMounted closed/hidden overlays and detects open ones", () => {
+    const closedDoc = {
+      querySelectorAll: () => [
+        { hasAttribute: (n: string) => n === "data-closed", closest: () => null },
+        { hasAttribute: () => false, closest: () => ({}) },
+      ],
+    };
+    expect(hasOpenBlockingOverlay(closedDoc)).toBe(false);
+    const openDoc = {
+      querySelectorAll: () => [{ hasAttribute: () => false, closest: () => null }],
+    };
+    expect(hasOpenBlockingOverlay(openDoc)).toBe(true);
+  });
+
+  it("blocks Space on ARIA interactive controls and open overlays, allows on bare canvas", () => {
+    const emptyDoc = { querySelectorAll: () => [] };
+    expect(
+      isSpaceKeyBlocked(
+        { tagName: "SPAN", closest: (s) => (s.includes('[role="switch"]') ? {} : null) },
+        null,
+        emptyDoc,
+      ),
+    ).toBe(true);
+    expect(isSpaceKeyBlocked({ tagName: "DIV", closest: () => null }, null, emptyDoc)).toBe(false);
+    expect(
+      isSpaceKeyBlocked(
+        { tagName: "DIV", closest: () => null },
+        null,
+        { querySelectorAll: () => [{ hasAttribute: () => false, closest: () => null }] },
+      ),
+    ).toBe(true);
   });
 });

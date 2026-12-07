@@ -71,8 +71,8 @@ describe("the local-tool door", () => {
     expect(live?.name).toBe("Live frames");
     expect(live?.under).toBe("exact");
     expect(live?.withParent).toBe(true);
-    const menu = readFileSync(fileURLToPath(new URL("../src/components/IdentityMenu.tsx", import.meta.url)), "utf8");
-    expect(menu).toMatch(/child\.under === entry\.id && child\.withParent/);
+    const menu = readFileSync(fileURLToPath(new URL("../src/components/SettingsControls.tsx", import.meta.url)), "utf8");
+    expect(menu).toMatch(/child\.under === id && child\.withParent/);
   });
 
   it("keeps the token in this browser, never in an op: the door writes no operation", () => {

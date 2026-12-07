@@ -21,7 +21,7 @@ import { annotationTarget, annotationsOf } from "./annotation.ts";
 import { isDrawingItem } from "./drawing.ts";
 import { GroupConflictError, OpValidationError } from "./errors.ts";
 import { GROUP_KIND, boxOf, enclosing, fail, groupFootprint, groupIn, isGroupItem, itemIn, labelHeight, mapBox, record, round, validBox } from "./canvas-group-kit.ts";
-import { PLACEMENT_GAP, PLACEMENT_CLEARANCE, nearestFreeSpot, overlaps, resolvePlacement, positionIsMeaningful } from "./placement.ts";
+import { PLACEMENT_GAP, PLACEMENT_CLEARANCE, nearestFreeSpot, overlaps, planRemovedMemberPlacement, resolvePlacement, positionIsMeaningful } from "./placement.ts";
 import { reduceOperation } from "./reducer.ts";
 import type { Operation } from "./ops.ts";
 import { activityOpType } from "./opwords.ts";
@@ -130,9 +130,19 @@ export function groupWrapAction(canvas: CanvasContents, creation: import("./canv
   return { kind: "create", group: creation, itemIds: groupSelectionRoots(canvas, itemIds) };
 }
 /** Each selected root leaves one level, even when roots start under different parents. */
-export function groupRemoveAction(canvas: CanvasContents, itemIds: readonly string[], toRoot = false): Extract<GroupAction, { kind: "remove" }> {
+export function groupRemoveAction(
+  canvas: CanvasContents,
+  itemIds: readonly string[],
+  toRoot = false,
+  placeOutside = false,
+): Extract<GroupAction, { kind: "remove" }> {
   idList(itemIds);
-  return { kind: "remove", itemIds: groupSelectionRoots(canvas, itemIds), toRoot };
+  return {
+    kind: "remove",
+    itemIds: groupSelectionRoots(canvas, itemIds),
+    toRoot,
+    ...(placeOutside ? { placeOutside: true } : {}),
+  };
 }
 /** Deterministic subtree order gives clients the same recursive selection and context. */
 export function groupDescendants(canvas: CanvasContents, groupId: string): Item[] {
@@ -360,6 +370,37 @@ export function groupDropPolicy(group: Item, point: { x: number; y: number }): "
   return point.x >= box.x && point.y >= box.y && point.x <= box.x + box.width && point.y <= box.y + box.height ? "preserve" : "auto";
 }
 
+/** Screen-pixel distance outside a group's drag-start box that detaches an auto-layout member (OS1 ADR 0358 Wave 2). */
+export const AUTO_LAYOUT_DETACH_THRESHOLD_PX = 40;
+
+/**
+ * Zoom-constant hysteresis predicate for plain drag-out from an auto-layout
+ * group (OS1 ADR 0358 Wave 2 `5acb2b22`): detaches once the pointer clears
+ * `thresholdPx` screen pixels outside `groupBox` (zoom clamped to `0.25..4`),
+ * and stays detached until the pointer re-enters `groupBox`.
+ */
+export function isAutoLayoutPulledOut(
+  point: { x: number; y: number },
+  groupBox: GroupBox,
+  opts: { zoom?: number; currentlyPulledOut?: boolean; thresholdPx?: number } = {},
+): boolean {
+  const inside =
+    point.x >= groupBox.x &&
+    point.y >= groupBox.y &&
+    point.x <= groupBox.x + groupBox.width &&
+    point.y <= groupBox.y + groupBox.height;
+  if (inside) return false;
+  if (opts.currentlyPulledOut) return true;
+  const zoom = Math.min(4, Math.max(0.25, opts.zoom ?? 1));
+  const margin = (opts.thresholdPx ?? AUTO_LAYOUT_DETACH_THRESHOLD_PX) / zoom;
+  return (
+    point.x < groupBox.x - margin ||
+    point.x > groupBox.x + groupBox.width + margin ||
+    point.y < groupBox.y - margin ||
+    point.y > groupBox.y + groupBox.height + margin
+  );
+}
+
 /** Preview the same resolved whole act, including ancestor frame repair and any drop transfer. */
 export function groupPreviewBoxes(state: CanvasState, action: Exclude<GroupAction, { kind: "apply" }>): Map<string, GroupBox> {
   const stamp = { actor: state.project.updatedBy, ts: state.project.updatedAt, opId: "op_preview" };
@@ -522,7 +563,7 @@ function validateGroupRequest(action: GroupAction): void {
   if (!record(action) || typeof action.kind !== "string") fail("invalid action");
   const allowed: Record<string, string[]> = {
     copy: ["kind", "sourceCanvasId", "rootIds", "items", "containerId", "at", "cell", "groupPlacement"],
-    create: ["kind", "group", "itemIds", "containerId"], reparent: ["kind", "itemIds", "containerId", "place"], remove: ["kind", "itemIds", "toRoot"], ungroup: ["kind", "itemIds"], transform: "by" in action ? ["kind", "itemIds", "by", "expected"] : "moves" in action ? ["kind", "moves", "expected"] : ["kind", "itemId", "box", "anchor", "expected"], frame: ["kind", "itemId", "box", "fit"], layout: ["kind", "itemId", "layout", "tidy"], delete: ["kind", "itemIds"], restore: ["kind", "itemIds"],
+    create: ["kind", "group", "itemIds", "containerId"], reparent: ["kind", "itemIds", "containerId", "place"], remove: ["kind", "itemIds", "toRoot", "placeOutside"], ungroup: ["kind", "itemIds"], transform: "by" in action ? ["kind", "itemIds", "by", "expected"] : "moves" in action ? ["kind", "moves", "expected"] : ["kind", "itemId", "box", "anchor", "expected"], frame: ["kind", "itemId", "box", "fit"], layout: ["kind", "itemId", "layout", "tidy"], delete: ["kind", "itemIds"], restore: ["kind", "itemIds"],
   };
   allowed.insert = ["kind", "item"];
   allowed.content = ["kind", "operation"];
@@ -548,7 +589,7 @@ function validateGroupRequest(action: GroupAction): void {
     if (own(action, "at")) { exactKeys(action.at, ["x", "y"], "copy position"); if (!Number.isFinite(action.at!.x) || !Number.isFinite(action.at!.y)) fail("invalid copy position"); }
   }
   if (own(action, "expected") && !Array.isArray((action as { expected?: unknown }).expected)) fail("expected state must be an array");
-  for (const flag of ["place", "fit", "tidy", "toRoot", "clearGrid"] as const) if (own(action, flag) && typeof (action as unknown as Record<string, unknown>)[flag] !== "boolean") fail(`${flag} must be a boolean`);
+  for (const flag of ["place", "fit", "tidy", "toRoot", "placeOutside", "clearGrid"] as const) if (own(action, flag) && typeof (action as unknown as Record<string, unknown>)[flag] !== "boolean") fail(`${flag} must be a boolean`);
   if (["reparent", "remove", "ungroup", "delete", "restore"].includes(action.kind)) idList((action as { itemIds?: unknown }).itemIds);
   if ((action.kind === "layout" || action.kind === "frame" && !("itemIds" in action) && !("targets" in action)) && typeof (action as { itemId?: unknown }).itemId !== "string") fail("item ID required");
   if (action.kind === "reparent" && !own(action, "containerId")) fail("destination group required");
@@ -978,12 +1019,36 @@ export function resolveGroupOperation(state: CanvasState, op: GroupOperation, st
     } else if (action.kind === "remove") {
       // Resolve every destination against the starting relation. Earlier
       // roots in the same act must not change where a later root is promoted.
+      const donorByRoot = new Map<string, string>();
       const destinations = roots.map((id) => {
         const parent = itemIn(original, id).containerId;
         if (!parent) fail(`${id} is already at the canvas root`);
+        donorByRoot.set(id, parent);
         return { id, parent: action.toRoot ? null : itemIn(original, parent).containerId ?? null };
       });
       for (const destination of destinations) reparent([destination.id], destination.parent);
+      if (action.placeOutside) {
+        // Refit surviving donor groups first so their final post-removal bounds
+        // are known before placing freed member clusters outside them (OS1 0f3c842e).
+        const donorIds = [...new Set(donorByRoot.values())];
+        const survivingDonors = donorIds.filter((donorId) => canvas.items[donorId] && groupChildren(canvas, donorId).length > 0);
+        for (const donorId of survivingDonors) {
+          want([donorId]);
+          adjustFrame(donorId, groupFitBox(canvas, donorId));
+        }
+        if (survivingDonors.length > 0) fitAncestors(survivingDonors);
+        const plan = planRemovedMemberPlacement(canvas, donorByRoot, roots);
+        for (const [id, pos] of plan.positions) {
+          const item = itemIn(canvas, id);
+          const dx = pos.x - item.x;
+          const dy = pos.y - item.y;
+          if (dx === 0 && dy === 0) continue;
+          for (const memberId of groupTransformClosure(canvas, [id])) {
+            const member = itemIn(canvas, memberId);
+            put(memberId, { x: member.x + dx, y: member.y + dy });
+          }
+        }
+      }
       fitAncestors(roots);
     } else if (action.kind === "ungroup") {
       for (const id of roots) {

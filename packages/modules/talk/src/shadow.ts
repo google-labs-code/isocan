@@ -44,7 +44,7 @@
 import { JUDGMENT_ROUTE, type JudgmentRequest } from "@isocan/core";
 import { homeAnswerer, type JevRequest, type JevResponse } from "@isocan/core/jev";
 import { describeAct, fastPathQuestions, modelAct, readProposal, type CanonicalAct, type Proposal } from "./fastpath.ts";
-import type { SnapshotItem } from "./live.ts";
+import type { SnapshotItem } from "@isocan/core/voice-live";
 
 /** How long after an act a take-back still counts as undoing it. */
 export const UNDO_WINDOW_MS = 10_000;

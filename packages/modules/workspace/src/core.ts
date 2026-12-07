@@ -26,7 +26,7 @@ export const WORKSPACE_PROPS = {
 export const WORKSPACE_IMPORT_ROUTE = "/api/m/workspace/import";
 export const WORKSPACE_SYNC_ROUTE = "/api/m/workspace/sync";
 
-export type WorkspaceKind = "docs" | "sheets" | "slides";
+export type WorkspaceKind = "docs" | "sheets" | "slides" | "drive";
 
 export interface ParsedWorkspaceUrl {
   kind: WorkspaceKind;
@@ -35,6 +35,38 @@ export interface ParsedWorkspaceUrl {
   exportUrl: string;
   mimeType: "text/markdown" | "text/csv" | "text/html";
   extension: "md" | "csv" | "html";
+  /** Preserved Google Drive `resourcekey` query parameter when present. */
+  resourceKey?: string;
+  /** Validated `#slide=...` fragment for Google Slides when present. */
+  slideAnchor?: string;
+}
+
+/** Validated live-embed and external-open URLs for Focus fullscreen (OS1 ADR 0339 Amendment F1). */
+export interface WorkspaceEmbedUrls {
+  readonly kind: WorkspaceKind;
+  readonly docId: string;
+  readonly liveEditUrl: string;
+  readonly presentUrl: string | null;
+  readonly openUrl: string;
+}
+
+export type WorkspaceFocusViewMode = "live" | "snapshot";
+
+/** Ambiguous Drive lookup candidate (OS1 Release 0357 Wave 1A R1–R3). */
+export interface WorkspaceDriveCandidate {
+  readonly id: string;
+  readonly title: string;
+  readonly kind: WorkspaceKind;
+  readonly url: string;
+  readonly owner?: string;
+  readonly modifiedTime?: string;
+  readonly thumbnailUrl?: string;
+}
+
+export interface WorkspaceDriveLookupResolution {
+  readonly status: "resolved" | "ambiguous" | "empty";
+  readonly selected?: WorkspaceDriveCandidate;
+  readonly candidates: readonly WorkspaceDriveCandidate[];
 }
 
 export interface WorkspaceImportRequest {
@@ -103,8 +135,10 @@ const PATH_PATTERNS: ReadonlyArray<{
 ];
 
 /**
- * Parse a Google Docs, Sheets, or Slides URL into its workspace kind, document ID, and export metadata.
- * Pure — shared across server, web, CLI, and tests.
+ * Parse a Google Docs, Sheets, Slides, or Drive file URL into its workspace kind,
+ * document ID, export metadata, and optional `resourcekey` / `#slide=` anchor.
+ * Enforces strict HTTPS on `docs.google.com` / `drive.google.com` with no userinfo
+ * (OS1 ADR 0339 Amendment F1). Pure — shared across server, web, CLI, and tests.
  */
 export function parseWorkspaceUrl(rawUrl: string): ParsedWorkspaceUrl | null {
   let parsed: URL;
@@ -113,8 +147,32 @@ export function parseWorkspaceUrl(rawUrl: string): ParsedWorkspaceUrl | null {
   } catch {
     return null;
   }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-  if (parsed.hostname !== "docs.google.com") return null;
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+
+  const host = parsed.hostname.toLowerCase();
+  const resourceKey = parsed.searchParams.get("resourcekey")?.trim() || undefined;
+  const rawHash = parsed.hash;
+  const slideAnchor = /^#slide=id\.[a-zA-Z0-9_-]{1,64}$/.test(rawHash) ? rawHash : undefined;
+
+  if (host === "drive.google.com") {
+    const match = /^\/file\/(?:u\/\d+\/)?d\/([a-zA-Z0-9_-]{8,})/.exec(parsed.pathname);
+    if (match?.[1]) {
+      const docId = match[1];
+      return {
+        kind: "drive",
+        docId,
+        url: parsed.href,
+        exportUrl: `https://drive.google.com/uc?export=download&id=${docId}`,
+        mimeType: "text/html",
+        extension: "html",
+        ...(resourceKey ? { resourceKey } : {}),
+      };
+    }
+    return null;
+  }
+
+  if (host !== "docs.google.com") return null;
 
   for (const entry of PATH_PATTERNS) {
     const match = entry.regex.exec(parsed.pathname);
@@ -127,10 +185,145 @@ export function parseWorkspaceUrl(rawUrl: string): ParsedWorkspaceUrl | null {
         exportUrl: entry.exportPath(docId),
         mimeType: entry.mimeType,
         extension: entry.extension,
+        ...(resourceKey ? { resourceKey } : {}),
+        ...(entry.kind === "slides" && slideAnchor ? { slideAnchor } : {}),
       };
     }
   }
   return null;
+}
+
+/**
+ * Build strictly validated HTTPS embed/present/open URLs for live Google Workspace
+ * fullscreen (OS1 ADR 0339 Amendment F1). Preserves `resourcekey` and validated
+ * Slides `#slide=` anchors.
+ */
+export function buildWorkspaceEmbedUrls(rawUrl: string): WorkspaceEmbedUrls | null {
+  const parsed = parseWorkspaceUrl(rawUrl);
+  if (!parsed) return null;
+  const rk = parsed.resourceKey ? `resourcekey=${encodeURIComponent(parsed.resourceKey)}` : "";
+  const appendQuery = (base: string, extra: string): string => {
+    const params = [rk, extra].filter(Boolean).join("&");
+    return params ? `${base}?${params}` : base;
+  };
+  const anchor = parsed.slideAnchor ?? "";
+
+  if (parsed.kind === "docs") {
+    return {
+      kind: "docs",
+      docId: parsed.docId,
+      liveEditUrl: appendQuery(`https://docs.google.com/document/d/${parsed.docId}/edit`, "embedded=true&rm=minimal"),
+      presentUrl: null,
+      openUrl: appendQuery(`https://docs.google.com/document/d/${parsed.docId}/edit`, ""),
+    };
+  }
+  if (parsed.kind === "sheets") {
+    return {
+      kind: "sheets",
+      docId: parsed.docId,
+      liveEditUrl: appendQuery(`https://docs.google.com/spreadsheets/d/${parsed.docId}/edit`, "embedded=true&rm=minimal"),
+      presentUrl: null,
+      openUrl: appendQuery(`https://docs.google.com/spreadsheets/d/${parsed.docId}/edit`, ""),
+    };
+  }
+  if (parsed.kind === "slides") {
+    return {
+      kind: "slides",
+      docId: parsed.docId,
+      liveEditUrl: `${appendQuery(`https://docs.google.com/presentation/d/${parsed.docId}/edit`, "embedded=true&rm=minimal")}${anchor}`,
+      presentUrl: `${appendQuery(`https://docs.google.com/presentation/d/${parsed.docId}/embed`, "")}${anchor}`,
+      openUrl: `${appendQuery(`https://docs.google.com/presentation/d/${parsed.docId}/edit`, "")}${anchor}`,
+    };
+  }
+  return {
+    kind: "drive",
+    docId: parsed.docId,
+    liveEditUrl: appendQuery(`https://drive.google.com/file/d/${parsed.docId}/preview`, ""),
+    presentUrl: null,
+    openUrl: appendQuery(`https://drive.google.com/file/d/${parsed.docId}/view`, ""),
+  };
+}
+
+/**
+ * Shared-canvas privacy gate for Workspace fullscreen (OS1 ADR 0339 Amendment F1):
+ * on shared canvases, NEVER mount a live Google Workspace iframe — always force
+ * `"snapshot"` mode. On personal canvases, default to `"live"` when a valid
+ * Workspace URL is present.
+ */
+export function resolveWorkspaceFocusMode(input: {
+  isSharedCanvas: boolean;
+  workspaceUrl?: string | null;
+  requestedMode?: WorkspaceFocusViewMode;
+}): WorkspaceFocusViewMode {
+  if (input.isSharedCanvas) return "snapshot";
+  if (!input.workspaceUrl || !parseWorkspaceUrl(input.workspaceUrl)) return "snapshot";
+  return input.requestedMode ?? "live";
+}
+
+function isValidatedGoogleThumbnailUrl(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "https:" || u.username || u.password) return false;
+    const h = u.hostname.toLowerCase();
+    return h === "lh3.googleusercontent.com" || h.endsWith(".googleusercontent.com") || h === "drive.google.com";
+  } catch {
+    return false;
+  }
+}
+
+function normalizeDriveName(name: string): string {
+  const lower = name.trim().toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  const stem = dot > 0 ? lower.slice(0, dot) : lower;
+  return stem.replace(/\s+/g, " ");
+}
+
+/**
+ * Linear-time Drive candidate ranking & ambiguity detector (OS1 Wave 1A R1–R3, `c557ade1`).
+ *
+ * Returns `"resolved"` when a single candidate uniquely matches or clearly leads,
+ * or `"ambiguous"` with the top 2–5 candidates (with validated Google-host
+ * `thumbnailUrl`s) so callers ask the user instead of guessing.
+ */
+export function resolveDriveCandidates(
+  query: string,
+  rawCandidates: readonly WorkspaceDriveCandidate[],
+  maxCandidates = 5,
+): WorkspaceDriveLookupResolution {
+  const sanitized: WorkspaceDriveCandidate[] = rawCandidates
+    .filter((c) => Boolean(parseWorkspaceUrl(c.url)))
+    .map((c) => {
+      const { thumbnailUrl, ...rest } = c;
+      return thumbnailUrl && isValidatedGoogleThumbnailUrl(thumbnailUrl)
+        ? { ...rest, thumbnailUrl }
+        : rest;
+    });
+  if (sanitized.length === 0) {
+    return { status: "empty", candidates: [] };
+  }
+  const needle = normalizeDriveName(query);
+  // Schwartzian transform for O(N log N) deterministic ranking without quadratic regexes.
+  const scored = sanitized
+    .map((candidate) => {
+      const norm = normalizeDriveName(candidate.title);
+      const exact = needle.length > 0 && norm === needle ? 2 : needle.length > 0 && norm.includes(needle) ? 1 : 0;
+      const modified = candidate.modifiedTime ? Date.parse(candidate.modifiedTime) || 0 : 0;
+      return { candidate, exact, modified };
+    })
+    .sort((a, b) => b.exact - a.exact || b.modified - a.modified || a.candidate.id.localeCompare(b.candidate.id));
+
+  const top = scored.slice(0, Math.max(2, Math.min(5, maxCandidates)));
+  if (top.length === 1) {
+    return { status: "resolved", selected: top[0]!.candidate, candidates: [top[0]!.candidate] };
+  }
+  if (top[0]!.exact === 2 && top[1]!.exact < 2) {
+    return { status: "resolved", selected: top[0]!.candidate, candidates: top.map((t) => t.candidate) };
+  }
+  return {
+    status: "ambiguous",
+    candidates: top.map((t) => t.candidate),
+  };
 }
 
 export const workspaceModule: CoreModule = {

@@ -397,12 +397,73 @@ export function useRoundMarks(item: Item): readonly string[] {
   // the canvas-wide re-render `useVotesHiddenOn` above describes.
   return useCanvasStore(
     useShallow((s) => {
-      const marks = s.canvas ? [...new Set(roundsOn(s.canvas, item).flatMap((round) => round.marks))] : EMPTY_MARKS;
+      if (!s.canvas) return EMPTY_MARKS;
+      const rounds = roundsOn(s.canvas, item);
+      if (rounds.length === 0) return EMPTY_MARKS;
+      const marks = [...new Set(rounds.flatMap((round) => round.marks))];
       return marks.length ? marks : EMPTY_MARKS;
     }),
   );
 }
 const EMPTY_MARKS: readonly string[] = [];
+
+export interface ItemSprintInfo {
+  votesHidden: boolean;
+  onWall: boolean;
+  mark: string | null;
+  roundMarks: readonly string[];
+}
+
+const EMPTY_ITEM_SPRINT: ItemSprintInfo = {
+  votesHidden: false,
+  onWall: false,
+  mark: null,
+  roundMarks: EMPTY_MARKS,
+};
+
+const IDLE_SPRINT_TUPLE: readonly [boolean, boolean, string] = [false, false, ""];
+
+/**
+ * Combined sprint/vote state for one item — replaces 4 separate hooks
+ * (`useVotesHiddenOn`, `useSprint`, `useOnWall`, `useRoundMarks`) with 1
+ * `useSprint()` + 1 `useCanvasStore` selector that returns a frozen sentinel
+ * when neither a sprint nor any module vote round is active.
+ */
+export function useItemSprint(item: Item): ItemSprintInfo {
+  const { state, nowMs } = useSprint();
+  const mark = voteMark(state);
+  const [votesHidden, onWall, marksKey] = useCanvasStore(
+    useShallow((s): readonly [boolean, boolean, string] => {
+      const canvas = s.canvas;
+      if (!canvas) return IDLE_SPRINT_TUPLE;
+      const rounds = roundsOn(canvas, item);
+      if (state === null && rounds.length === 0) return IDLE_SPRINT_TUPLE;
+      const onWall = state !== null && mark !== null && wallIdsFor(canvas, state).has(item.id);
+      const hiddenByRound = rounds.some((round) => roundRunning(round, nowMs));
+      const votesHidden =
+        hiddenByRound ||
+        (state !== null && hidesVotes(state, nowMs) && wallIdsFor(canvas, state).has(item.id));
+      const marksKey =
+        rounds.length === 0
+          ? ""
+          : [...new Set(rounds.flatMap((round) => round.marks))].join("\u0000");
+      if (!votesHidden && !onWall && !marksKey) return IDLE_SPRINT_TUPLE;
+      return [votesHidden, onWall, marksKey];
+    }),
+  );
+  return useMemo(
+    () =>
+      !votesHidden && !onWall && mark === null && !marksKey
+        ? EMPTY_ITEM_SPRINT
+        : {
+            votesHidden,
+            onWall,
+            mark,
+            roundMarks: marksKey ? marksKey.split("\u0000") : EMPTY_MARKS,
+          },
+    [votesHidden, onWall, mark, marksKey],
+  );
+}
 
 /** The mark a running vote phase counts, or null outside one. */
 export function voteMark(state: SprintState | null): string | null {

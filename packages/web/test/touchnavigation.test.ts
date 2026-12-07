@@ -63,7 +63,7 @@ it("gives every scroller the swipe crosses its own pan-y", () => {
     ["components/phone.css", ".phone-artifact"],
     ["components/phone.css", ".phone-artifact > *"],
     ["components/phone.css", ".phone-node .md-view"],
-    ["styles.css", ".fullscreen-stage"],
+    ["components/presentation.css", ".fullscreen-stage"],
     ["components/presentation.css", ".touch-presenting .fullscreen-stage > *"],
     ["components/presentation.css", ".fullscreen-stage .md-view"],
   ] as const) expect(panY(file, selector), `${selector} lets the browser take a sideways swipe`).toBe(true);

@@ -24,7 +24,7 @@ const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.met
 const actions = read("../src/lib/actions.ts");
 const zoom = read("../src/components/ZoomControls.tsx");
 const rail = read("../src/components/CanvasTools.tsx");
-const identity = read("../src/components/IdentityMenu.tsx");
+const identity = read("../src/components/SettingsControls.tsx");
 const store = read("../src/stores/uiStore.ts");
 
 /**
@@ -71,7 +71,7 @@ describe("the two controls asked for hide by right-click and come back from Sett
 
   it("Settings under the identity menu lists the registry with a switch each", () => {
     expect(identity).toContain("HIDEABLE.map((entry) =>");
-    expect(identity).toContain("setChromeHidden(entry.id, !e.target.checked)");
+    expect(identity).toContain("setChromeHidden(entry.id, !checked)");
   });
 
   /**

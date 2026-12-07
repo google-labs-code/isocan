@@ -270,6 +270,7 @@ export const ACTIONS: readonly Action[] = [
     name: "Open the Lens",
     hint: "who has made what, across every canvas",
     group: "Open",
+    available: () => useUiStore.getState().experiments.includes("lens"),
     run: (ctx) => ctx.navigate("/lens"),
   },
   {
@@ -592,7 +593,13 @@ async function runFormat(ctx: ActionContext, mode: FormatMode): Promise<void> {
 /** What can be run right now, in the order the groups are declared. On the
  * read-only canvas the actions that write are not in the list at all. */
 export function availableActions(ctx: ActionContext): Action[] {
-  if (!ctx.canvasId) return ACTIONS.filter((action) => ["open-lens", "switch-canvas", "open-canvases", "open-public"].includes(action.id));
+  if (!ctx.canvasId) {
+    return ACTIONS.filter(
+      (action) =>
+        ["open-lens", "switch-canvas", "open-canvases", "open-public"].includes(action.id) &&
+        (action.available?.(ctx) ?? true),
+    );
+  }
   // The module actions are read live, so a runtime module's arrive without a
   // reload; the build-time ones are already in ACTIONS and are not doubled.
   const live = moduleActions();
