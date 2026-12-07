@@ -29,7 +29,7 @@ const dirs: string[] = [];
 
 afterEach(async () => {
   while (dirs.length > 0) {
-    await rm(dirs.pop()!, { recursive: true, force: true });
+    await rm(dirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 
@@ -57,7 +57,7 @@ describe("isocan instructions path & binding jail", () => {
     const home = await makeTemp("isocan-inst-home-");
     const unbound = await makeTemp("isocan-inst-unbound-");
     await expect(resolveBoundProjectRoot("prj_target", home, unbound)).rejects.toThrow(
-      /no bound project directory/i,
+      /no bound canvas directory/i,
     );
 
     const repo = await makeTemp("isocan-inst-repo-");

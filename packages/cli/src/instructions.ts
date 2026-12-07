@@ -88,7 +88,7 @@ export async function resolveBoundProjectRoot(
   const binding = await findBinding(startDir, home);
   if (!binding) {
     throw new Error(
-      "no bound project directory found (missing .isocan/project.json) — run inside a directory bound to this canvas, or use `isocan instructions set --file <path>`",
+      "no bound canvas directory found (missing .isocan/project.json) — run inside a directory bound to this canvas, or use `isocan instructions set --file <path>`",
     );
   }
   if (binding.canvasId !== expectedCanvasId) {
