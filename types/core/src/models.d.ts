@@ -200,6 +200,6 @@ export declare function thinkingFor(slot: ThinkingSlot, modelId: string, prefs?:
  */
 type LiveVisionTransport = "function_response" | "none";
 export declare const LIVE_VISION_TRANSPORT: Readonly<Record<string, LiveVisionTransport>>;
-/** Resolve the Live vision transport for a model id (strips `models/` prefix; defaults to `"function_response"`). */
+/** Resolve the Live vision transport for a model id (strips `models/` prefix; defaults to `"none"` for non-`3.8-live` models). */
 export declare function liveVisionTransportFor(modelId?: string): LiveVisionTransport;
 export {};

@@ -128,9 +128,12 @@ export declare const PRIVATE_CREATE_CLIS: ReadonlySet<string>;
  * Strict positive allowlist for single-player private Google Workspace creates
  * under Careful Mode (OS1 ADR 0355 `d85c3260` / `db67b480`):
  * - Always returns `false` on shared canvases (fail closed).
- * - Permits only `gdocs|gslides|gsheets create` with safe title/content flags
- *   (or one `gsheets create <title>` positional), with zero shell chaining,
- *   pipes, redirects, `@` mentions/emails, or sharing/folder/file/impersonation flags.
+ * - Permits only exact bare `gdocs|gslides|gsheets create` (case-sensitive,
+ *   never path-prefixed binaries like `/tmp/evil/gdocs`) with ASCII whitespace,
+ *   balanced quotes, no unquoted shell expansion/glob characters (`{}*?[]~#!`),
+ *   and safe title/content flags (or one `gsheets create <title>` positional),
+ *   with zero shell chaining, pipes, redirects, `@` anywhere, or sharing/folder/
+ *   file/impersonation flags.
  */
 export declare function isPrivateCreateEligible(commandLine: string, opts?: {
     sharedCanvas?: boolean;
