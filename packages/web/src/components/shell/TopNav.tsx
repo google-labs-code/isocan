@@ -197,6 +197,11 @@ export function TopNav({
     });
   }, [activeCanvasId, queueLen, activeWorking, unreadCanvases]);
 
+  useEffect(() => {
+    if (!tabsState.activeId) return;
+    tabRefs.current.get(tabsState.activeId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [tabsState.activeId]);
+
   if (onMotionRender || onModulePage || capability === "view") return null;
 
   if (uiHidden) {
@@ -361,7 +366,7 @@ export function TopNav({
                   }}
                 />
               ) : (
-                <span className="shell-tab-title">{tab.title}</span>
+                <span className="shell-tab-title" title={tab.title}>{tab.title}</span>
               )}
               <button
                 type="button"

@@ -143,6 +143,48 @@ describe("TopNav shell component", () => {
     expect(useUiStore.getState().uiHidden).toBe(false);
     expect(host.querySelector('[role="tablist"]')).toBeTruthy();
   });
+
+  it("exposes full tab title tooltips and scrolls the active tab into view", async () => {
+    const longTitle = "Acme Long Canvas — how people and agents collaborate together";
+    const scrolled: string[] = [];
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoViewStub() {
+      scrolled.push(this.querySelector(".shell-tab-title")?.textContent ?? "");
+    };
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            MemoryRouter,
+            { initialEntries: ["/p/prj_alpha"] },
+            h(TopNav, {
+              inline: true,
+              actor,
+              initialState: {
+                tabs: [
+                  { id: "prj_alpha", title: "Acme Alpha", activity: "idle" },
+                  { id: "prj_long", title: longTitle, activity: "idle" },
+                ],
+                activeId: "prj_alpha",
+              },
+            }),
+          ),
+        );
+      });
+
+      const titles = Array.from(host.querySelectorAll<HTMLElement>(".shell-tab-title"));
+      expect(titles.map((el) => el.getAttribute("title"))).toEqual(["Acme Alpha", longTitle]);
+      expect(scrolled).toEqual(["Acme Alpha"]);
+
+      const tabs = Array.from(host.querySelectorAll<HTMLElement>('[role="tab"]'));
+      await act(async () => {
+        tabs[1]!.click();
+      });
+      expect(scrolled).toEqual(["Acme Alpha", longTitle]);
+    } finally {
+      Element.prototype.scrollIntoView = origScrollIntoView;
+    }
+  });
 });
 
 describe("HomeInbox collapsible waiting inbox", () => {

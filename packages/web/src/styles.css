@@ -1223,6 +1223,7 @@ img { height: auto; }
    (`reconnecting` / `offline`) pops up on the left, `.conn` adds the extra 4px
    leading room its status dot wants (`6px + 4px = 10px`). */
 .presence-cluster {
+  flex-shrink: 0;
   padding-left: calc(var(--pill-inset) + 2px);
   padding-right: calc(var(--pill-inset) + 2px);
   gap: 5px;
