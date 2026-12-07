@@ -225,10 +225,11 @@ describe("both surfaces ask the same question", () => {
 
   it("the inbox reads core's rule rather than restating it", () => {
     const cli = read("../../cli/src/main.ts");
+    const waitCmd = read("../../cli/src/wait-cmd.ts");
     expect(cli).toContain("ctx.client.inbox(");
     const home = read("../../server/src/http.ts");
     expect(home).toContain("inboxOn(");
-    expect(cli).toContain("namesFor(");
+    expect(cli + waitCmd).toContain("namesFor(");
   });
 
   it("and asks 'what is new' as a SECOND question, not a clause inside it", () => {

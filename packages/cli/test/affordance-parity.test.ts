@@ -116,6 +116,7 @@ export const USER_ONLY_SHORTCUTS: Record<string, string> = {
   "Fit the selection": "viewport camera framing around selection",
   "Fit everything": "viewport camera framing around all items",
   "Workbench — the agent room": "local UI mode switch into the Workbench view",
+  "Open Settings": "local browser Settings dialog (chrome, theme, ground motion, prompt dock, experiments)",
   "Actual size (100%)": "viewport camera reset to 100% zoom",
   "Jump to the nearest item that way": "viewport camera focus navigation between items",
   "Flip through the slides": "full-screen projector navigation between slides",

@@ -29,8 +29,11 @@ import type { Operation } from "./ops.ts";
  * versioned, diffable, undoable with `⌘Z`, offline-first, and supports `file=`
  * repo backing for `isocan instructions sync`.
  */
+/** Role property value marking the governing canvas instructions item. */
 export const INSTRUCTIONS_ROLE = "instructions";
+/** Default Markdown filename for the canvas instructions blob. */
 export const INSTRUCTIONS_FILENAME = "INSTRUCTIONS.md";
+/** Default card title for the canvas instructions item. */
 export const INSTRUCTIONS_TITLE = "INSTRUCTIONS.md";
 /** Maximum UTF-8 size of a canvas instructions file (32 KiB, matching Unison). */
 export const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
@@ -88,6 +91,7 @@ export function extractInstructionSection(markdown: string, sectionName: string)
   return lines.slice(start, end).join("\n").trim();
 }
 
+/** Bounded excerpt and heading index derived from a canvas's `INSTRUCTIONS.md`. */
 export interface InstructionsSummary {
   headings: string[];
   excerpt: string;

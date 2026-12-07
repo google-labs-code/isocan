@@ -28,6 +28,9 @@ import { useViewportStore } from "./viewportStore.ts";
 import { chooseMinimap, minimapShown, narrowNow, type MinimapFold } from "../lib/minimapfold.ts";
 import { readChatAt, type ChatAt } from "../lib/chatplace.ts";
 import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds as clampAutoAdvance } from "../lib/presenting.ts";
+import { readFlag, readHiddenChrome, readIdList, writeFlag, writeHiddenChrome, writeIdList } from "./uiPrefs.ts";
+/** Controls hidden on a fresh browser (re-exported for chrome controls and tests). */
+export { DEFAULT_HIDDEN_CHROME } from "./uiPrefs.ts";
 
 /** The pointer tools on the right rail. */
 export type Tool = "select" | "hand" | "comment" | "zoom" | "pen" | "text";
@@ -578,59 +581,11 @@ function readWbAgentsWidth(): number {
   }
 }
 
-const HIDDEN_CHROME_KEY = "isocan.hiddenChrome";
 const EXPERIMENTS_KEY = "isocan.experiments";
-/** The cursor glow, off by default so the canvas stays calm. */
 const GLOW_KEY = "isocan.cursorGlow";
 const RADAR_KEY = "isocan.edgeRadar";
 const STICKY_HEADER_KEY = "isocan.stickyHeader";
 const LIVE_DOCS_KEY = "isocan.liveDocs";
-
-/** Controls hidden on a fresh browser (every one stays reachable via shortcut, ⌘K, ···, or Settings). */
-export const DEFAULT_HIDDEN_CHROME: readonly string[] = [
-  "zoom.undo",
-  "rail.zoom",
-  "rail.design",
-  "rail.reactions",
-  "rail.history",
-];
-
-/** A list of ids in local storage; anything unreadable is the empty list,
- *  which is the default a fresh browser has. */
-function readIdList(key: string): string[] {
-  try {
-    const raw = localStorage.getItem(key);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((one): one is string => typeof one === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeIdList(key: string, ids: string[]): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(ids));
-  } catch {
-    // Storage denied: the choice holds for this session and no longer.
-  }
-}
-
-/** The hidden controls (chrome you can turn off). Fresh browsers start with
- *  `DEFAULT_HIDDEN_CHROME`; an unreadable store falls back to nothing hidden. */
-function readHiddenChrome(): string[] {
-  try {
-    const raw = localStorage.getItem(HIDDEN_CHROME_KEY);
-    if (raw === null) return [...DEFAULT_HIDDEN_CHROME];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((one): one is string => typeof one === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeHiddenChrome(ids: string[]): void {
-  writeIdList(HIDDEN_CHROME_KEY, ids);
-}
 
 function readAutoAdvanceSeconds(): number {
   try {
@@ -638,23 +593,6 @@ function readAutoAdvanceSeconds(): number {
     return raw === null ? AUTO_ADVANCE_DEFAULT_S : clampAutoAdvance(raw);
   } catch {
     return AUTO_ADVANCE_DEFAULT_S;
-  }
-}
-
-function readFlag(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : raw === "1";
-  } catch {
-    return fallback;
-  }
-}
-
-function writeFlag(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? "1" : "0");
-  } catch {
-    // Storage denied: the choice holds for this session and no longer.
   }
 }
 

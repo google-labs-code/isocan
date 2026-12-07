@@ -53,6 +53,7 @@ interface WaitSessionFile {
   bridge?: { at: number; message: Record<string, unknown> };
 }
 
+/** Host helpers handed by `main.ts` so `isocan wait` avoids circular imports. */
 export interface WaitDeps {
   ctxOf: (cmd: Command) => Promise<Ctx>;
   readSessionFile: (home: string, actorId: string) => Promise<WaitSessionFile | null>;

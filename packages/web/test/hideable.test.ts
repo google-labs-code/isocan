@@ -26,6 +26,7 @@ const zoom = read("../src/components/ZoomControls.tsx");
 const rail = read("../src/components/CanvasTools.tsx");
 const identity = read("../src/components/SettingsControls.tsx");
 const store = read("../src/stores/uiStore.ts");
+const prefs = read("../src/stores/uiPrefs.ts");
 
 /**
  * **Chrome you can turn off** (`docs/research/2026-09-02-chrome-you-can-turn-off.md`,
@@ -145,8 +146,8 @@ describe("the two controls asked for hide by right-click and come back from Sett
   });
 
   it("is local, per browser, and survives an unreadable store as nothing hidden", () => {
-    expect(store).toContain('const HIDDEN_CHROME_KEY = "isocan.hiddenChrome";');
+    expect(prefs).toContain('const HIDDEN_CHROME_KEY = "isocan.hiddenChrome";');
     expect(store).toContain("hiddenChrome: readHiddenChrome(),");
-    expect(store).toMatch(/function readIdList\(key: string\): string\[\] \{\n  try \{/);
+    expect(prefs).toMatch(/function readIdList\(key: string\): string\[\] \{\n  try \{/);
   });
 });

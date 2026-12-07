@@ -104,6 +104,7 @@ async function writeInstructions(
     title: INSTRUCTIONS_TITLE,
     width: 420,
     height: 320,
+    // not chosen: server collision search resolves an open spot beside existing work.
     placement: { x: 80, y: 80 },
     properties,
     version: {

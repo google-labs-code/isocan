@@ -45,6 +45,7 @@ export function openInstructionsEditor(): void {
 
 const STARTER = "## Goals\n\n## Visual style\n\n## Constraints\n";
 
+/** Inline `INSTRUCTIONS.md` editor rendered at the top of `ContextPanel`. */
 export function CanvasInstructionsEditor({
   canvasId,
   actor,
@@ -146,6 +147,7 @@ export function CanvasInstructionsEditor({
           title: INSTRUCTIONS_TITLE,
           width: 420,
           height: 320,
+          // not chosen: server collision search resolves an open spot beside existing work.
           placement: { x: 80, y: 80 },
           properties: instructionsProperties(),
           version: {
@@ -233,7 +235,7 @@ export function CanvasInstructionsEditor({
             <span
               className={`ctx-instructions-bytes${sizeRefusal ? " over" : ""}`}
             >
-              {bytes.toLocaleString("en-US")} / {INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")} B
+              {bytes.toLocaleString()} / {INSTRUCTIONS_MAX_BYTES.toLocaleString()} B
             </span>
             <div className="ctx-instructions-actions">
               <button

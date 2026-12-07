@@ -83,6 +83,7 @@ interface RcSessionFile {
   bridge?: { at: number; message: Record<string, unknown> };
 }
 
+/** Host helpers handed by `main.ts` so `isocan rc` avoids circular imports. */
 export interface RcDeps {
   ctxOf: (cmd: Command) => Promise<Ctx>;
   readSessionFile: (home: string, actorId: string) => Promise<RcSessionFile | null>;
