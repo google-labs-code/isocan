@@ -14,17 +14,15 @@
  * limitations under the License.
  */
 
-import { useLayoutEffect, useRef, useState } from "react";
-import { shortcut } from "@isocan/core";
-import type { Actor } from "@isocan/core";
+import { useLayoutEffect, useRef } from "react";
+import { shortcut, type Actor } from "@isocan/core";
 import { OfflineError, redo, undo } from "../lib/api.ts";
 import { setNotice } from "../stores/canvasStore.ts";
-import { useUiStore } from "../stores/uiStore.ts";
 import { useViewportStore } from "../stores/viewportStore.ts";
-import { useDismissOnOutside } from "../lib/dismiss.ts";
-import { zoomBy, zoomTo100, zoomToFit, zoomToSelection } from "../lib/zoomactions.ts";
+import { zoomBy, zoomTo100, zoomToFit } from "../lib/zoomactions.ts";
 import { useCanEdit } from "../lib/capability.ts";
 import { hideMenu, showMenu, useChromeHidden } from "../lib/chromemenu.tsx";
+import { useFollowWork } from "../lib/useFollowWork.ts";
 import {
   REDO_GLYPH,
   UNDO_GLYPH,
@@ -35,22 +33,6 @@ import {
   type PendingChromeFlight,
 } from "../lib/hideable.ts";
 
-/**
- * Bottom-right navigation cluster (Stitch-style): undo/redo, then a zoom group
- * whose percentage opens a menu of the jumps — 100%, Fit, Selection — each also
- * a keyboard shortcut. History and navigation only; nothing here mutates the
- * canvas's content (that lives up top now).
- */
-/**
- * Undo that could not happen, said out loud (phase 10).
- *
- * These two `catch`es used to be `() => {}` — "nothing to undo" is the
- * ordinary answer and not worth a word — and that swallow was fine until there
- * was a second reason to fail. Offline, the button did nothing and said
- * nothing, which is precisely the shape of failure this phase is about.
- * `OfflineError` is the one refusal here worth a sentence: nothing left on the
- * stack still is not.
- */
 function sayWhy(err: unknown): void {
   if (err instanceof OfflineError) setNotice(err.message);
 }
@@ -101,7 +83,6 @@ function runUndoRedoFlight(
       fill: "backwards",
       easing: "cubic-bezier(0.2, 0.9, 0.28, 1)",
     });
-    // Prevent an accidental fast double-click over the vanishing menu chip from firing undo/redo mid-flight.
     mutedButtons.push({ btn, prev: btn.style.pointerEvents });
     btn.style.pointerEvents = "none";
     animations.push(anim);
@@ -115,18 +96,33 @@ function runUndoRedoFlight(
   return { animations, restorePointerEvents };
 }
 
+const FIT_ICON = (
+  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.5 6V3.5a1 1 0 0 1 1-1H6M10 2.5h2.5a1 1 0 0 1 1 1V6M13.5 10v2.5a1 1 0 0 1-1 1H10M6 13.5H3.5a1 1 0 0 1-1-1V10" />
+  </svg>
+);
+
+const FOLLOW_WHEEL_ICON = (
+  <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="8" cy="8" r="5.6" />
+    <circle cx="8" cy="8" r="1.4" />
+    <path d="M2.9 6.6 6.7 7.6M13.1 6.6 9.3 7.6M8 9.4v4.1" />
+  </svg>
+);
+
+/**
+ * OS1-aligned vertical bottom-right rail: Zoom in (`+`), Zoom out (`−`),
+ * Fit view (`[ ]`), and Follow the work toggle, plus optional undo/redo icons
+ * when restored from the right-click chrome menu (`zoom.undo`).
+ */
 export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Actor }) {
   const scale = useViewportStore((s) => s.viewport.scale);
-  const hasSelection = useUiStore((s) => s.selectedItemIds.length > 0);
   const canEdit = useCanEdit();
   const undoHidden = useChromeHidden("zoom.undo");
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useDismissOnOutside<HTMLDivElement>(menuOpen, () => setMenuOpen(false));
+  const follow = useFollowWork(canvasId, actor);
   const barRef = useRef<HTMLDivElement | null>(null);
   const undoRef = useRef<HTMLButtonElement | null>(null);
   const redoRef = useRef<HTMLButtonElement | null>(null);
-  // Held across StrictMode's dev double-invocation of layout effects so the
-  // single-use queued flight still replays on the second setup pass.
   const activeFlightRef = useRef<PendingChromeFlight | null>(null);
 
   useLayoutEffect(() => {
@@ -166,84 +162,79 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
     };
   }, [canEdit, undoHidden]);
 
-  const rows: { label: string; keys: string; run: () => void; disabled?: boolean }[] = [
-    { label: "Zoom to 100%", keys: "⇧ 0", run: zoomTo100 },
-    { label: "Zoom to Fit", keys: "⇧ 1", run: zoomToFit },
-    { label: "Zoom to Selection", keys: "⇧ 2", run: zoomToSelection, disabled: !hasSelection },
-  ];
+  const pct = Math.round(scale * 100);
 
   return (
     <div
       ref={barRef}
       className="zoom-controls floats"
       onPointerDown={(e) => e.stopPropagation()}
-      // Chrome you can turn off, door 2: the cluster's empty left edge offers
-      // undo/redo back once they are hidden.
       onContextMenu={(e) => showMenu(e, "the zoom cluster")}
     >
-      {/* Undo and redo are writes — a reader keeps the zoom group and loses
-          these two (roles phase 1, `HIDDEN_WRITES`). A person may also hide
-          them (chrome you can turn off): right-click says how to get them
-          back before they go, and ⌘Z keeps working either way. */}
-      {canEdit && (
+      {canEdit && !undoHidden && (
         <>
-          {!undoHidden && (
-            <button
-              className="btn icon"
-              ref={undoRef}
-              title={`Undo (${shortcut("Z")})`}
-              onClick={() => void undo(canvasId, actor).catch(sayWhy)}
-              onContextMenu={(e) => hideMenu(e, "zoom.undo")}
-            >
-              {UNDO_GLYPH}
-            </button>
-          )}
-          {!undoHidden && (
-            <button
-              className="btn icon"
-              ref={redoRef}
-              title={`Redo (${shortcut("Z", { shift: true })})`}
-              onClick={() => void redo(canvasId, actor).catch(sayWhy)}
-              onContextMenu={(e) => hideMenu(e, "zoom.undo")}
-            >
-              {REDO_GLYPH}
-            </button>
-          )}
+          <button
+            className="btn icon zoom-btn"
+            ref={undoRef}
+            data-tip={`Undo (${shortcut("Z")})`}
+            aria-label={`Undo (${shortcut("Z")})`}
+            onClick={() => void undo(canvasId, actor).catch(sayWhy)}
+            onContextMenu={(e) => hideMenu(e, "zoom.undo")}
+          >
+            {UNDO_GLYPH}
+          </button>
+          <button
+            className="btn icon zoom-btn"
+            ref={redoRef}
+            data-tip={`Redo (${shortcut("Z", { shift: true })})`}
+            aria-label={`Redo (${shortcut("Z", { shift: true })})`}
+            onClick={() => void redo(canvasId, actor).catch(sayWhy)}
+            onContextMenu={(e) => hideMenu(e, "zoom.undo")}
+          >
+            {REDO_GLYPH}
+          </button>
+          <div className="zoom-sep" />
         </>
       )}
-      <div className="zoom-group" ref={menuRef}>
-        <button className="zoom-step" title="Zoom out" onClick={() => zoomBy(1 / 1.25)}>
-          −
-        </button>
-        <button
-          className={`zoom-pct${menuOpen ? " active" : ""}`}
-          title="Zoom options"
-          onClick={() => setMenuOpen(!menuOpen)}
-        >
-          {Math.round(scale * 100)}%
-        </button>
-        <button className="zoom-step" title="Zoom in" onClick={() => zoomBy(1.25)}>
-          +
-        </button>
-        {menuOpen && (
-          <div className="zoom-menu">
-            {rows.map((r) => (
-              <button
-                key={r.label}
-                className="zoom-menu-row"
-                disabled={r.disabled}
-                onClick={() => {
-                  r.run();
-                  setMenuOpen(false);
-                }}
-              >
-                <span>{r.label}</span>
-                <span className="zoom-menu-keys">{r.keys}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+      <button
+        type="button"
+        className="zoom-btn"
+        data-tip={`Zoom in (${pct}%)`}
+        aria-label="Zoom in"
+        onClick={() => zoomBy(1.25)}
+      >
+        +
+      </button>
+      <button
+        type="button"
+        className="zoom-btn"
+        data-tip={`Zoom out (${pct}%)`}
+        aria-label="Zoom out"
+        onClick={() => zoomBy(1 / 1.25)}
+      >
+        −
+      </button>
+      <button
+        type="button"
+        className="zoom-btn"
+        data-tip="Fit view"
+        aria-label="Fit view"
+        onClick={() => zoomToFit()}
+        onDoubleClick={() => zoomTo100()}
+      >
+        {FIT_ICON}
+      </button>
+      <div className="zoom-sep" />
+      <button
+        type="button"
+        className={`zoom-btn zoom-follow${follow.enabled ? " active" : ""}`}
+        data-tip="Follow the work: the camera moves to show new work as the agent builds it"
+        aria-label="Follow the work"
+        aria-pressed={follow.enabled}
+        onClick={follow.toggle}
+      >
+        {FOLLOW_WHEEL_ICON}
+      </button>
     </div>
   );
 }
