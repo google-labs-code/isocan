@@ -35,13 +35,14 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: min(68vw, 960px);
+  max-width: 100%;
   min-width: 0;
   color: var(--ink);
   font-size: 12px;
 }
 
 .shell-topnav-btn {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -80,6 +81,9 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex: 0 2 auto;
+  min-width: 96px;
+  max-width: 100%;
   height: calc(var(--pill-h) - var(--radius));
   padding: 0 12px;
   border-radius: 999px;
@@ -87,7 +91,6 @@
   background: transparent;
   color: var(--ink-muted);
   font-size: 12px;
-  max-width: 280px;
   cursor: pointer;
 }
 
@@ -97,6 +100,7 @@
 }
 
 .shell-tab.active {
+  flex-shrink: 1;
   background: var(--card);
   border-color: var(--glass-border);
   color: var(--ink);
@@ -104,6 +108,7 @@
 }
 
 .shell-tab-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -146,6 +151,8 @@
 }
 
 .shell-tab-close {
+  flex: none;
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -172,6 +179,7 @@
 }
 
 .shell-topnav-right {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--pill-inset);
