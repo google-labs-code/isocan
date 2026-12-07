@@ -16,6 +16,7 @@
 
 import { type CanvasContents, type Item, mainThread } from "./model.ts";
 import { designSystem } from "./designsystem.ts";
+import { instructionsItem } from "./instructions.ts";
 
 import { moduleContextPieces } from "./modules.ts";
 import { excludedItems } from "./contextmark.ts";
@@ -106,6 +107,17 @@ export function contextPieces(
 ): ContextPiece[] {
   const pieces: ContextPiece[] = [];
   const items = Object.values(canvas.items);
+
+  const inst = instructionsItem(canvas);
+  if (inst) {
+    pieces.push({
+      name: "Instructions",
+      source: "canvas",
+      present: true,
+      size: `v${inst.versions.length}`,
+      updatedAt: inst.updatedAt,
+    });
+  }
 
   const design = designSystem(canvas);
   if (design) {

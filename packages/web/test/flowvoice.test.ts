@@ -27,7 +27,7 @@ import { landFlowVoice, previewFlowVoice, writeFlowVoices } from "../src/lib/flo
 import { itemMenu } from "../src/lib/menuentries.tsx";
 import { modules } from "../src/modules.ts";
 import { useCanvasStore } from "../src/stores/canvasStore.ts";
-import type { MenuAction, MenuEntry } from "../src/components/ContextMenu.tsx";
+import type { MenuEntry } from "../src/components/ContextMenu.tsx";
 
 /**
  * **Choose a voice… — the web's door to `isocan wire voice`** (copy-edit

@@ -17,12 +17,45 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_COMMAND_CATALOGUE, mergeCommands, type CommandMetadata } from "@isocan/core";
 
-const dispatch = vi.hoisted(() => ({ setHelpOpen: vi.fn(), openModuleDialog: vi.fn(), moduleDialog: vi.fn(), setState: vi.fn() }));
+const dispatch = vi.hoisted(() => ({
+  minimapOpen: false,
+  historyOpen: false,
+  uiHidden: false,
+  experiments: [] as string[],
+  selectedItemIds: [] as string[],
+  activeGroupId: null as string | null,
+  setHelpOpen: vi.fn(),
+  setMinimapOpen: vi.fn(),
+  setHistoryOpen: vi.fn(),
+  setSettingsOpen: vi.fn(),
+  setTrashOpen: vi.fn(),
+  setDesignSystemsTarget: vi.fn(),
+  setExperiment: vi.fn(),
+  toggleUiHidden: vi.fn(),
+  openModuleDialog: vi.fn(),
+  moduleDialog: vi.fn(),
+  loadExperiments: vi.fn().mockResolvedValue(undefined),
+  setState: vi.fn(),
+  flashNotice: vi.fn(),
+  canEdit: true,
+}));
 vi.mock("../src/stores/uiStore.ts", () => ({ useUiStore: { getState: () => dispatch, setState: dispatch.setState } }));
-vi.mock("../src/modules.ts", () => ({ moduleDialog: dispatch.moduleDialog }));
+vi.mock("../src/stores/canvasStore.ts", () => ({ flashNotice: dispatch.flashNotice, sendEchoed: vi.fn() }));
+vi.mock("../src/lib/capability.ts", () => ({ canEditNow: () => dispatch.canEdit }));
+vi.mock("../src/modules.ts", () => ({ moduleDialog: dispatch.moduleDialog, loadExperiments: dispatch.loadExperiments }));
 import { runLocalCommand } from "../src/lib/localcommands.ts";
 
-beforeEach(() => { vi.clearAllMocks(); dispatch.moduleDialog.mockReturnValue(null); });
+beforeEach(() => {
+  vi.clearAllMocks();
+  dispatch.minimapOpen = false;
+  dispatch.historyOpen = false;
+  dispatch.uiHidden = false;
+  dispatch.experiments = [];
+  dispatch.selectedItemIds = [];
+  dispatch.activeGroupId = null;
+  dispatch.canEdit = true;
+  dispatch.moduleDialog.mockReturnValue(null);
+});
 
 describe("local dispatch needs metadata, never agent instruction bodies", () => {
   it("opens built-in help with the synchronous offline catalogue", () => {
@@ -51,5 +84,42 @@ describe("local dispatch needs metadata, never agent instruction bodies", () => 
     expect(runLocalCommand("/acme-old receiving", [module])).toBe(true);
     expect(dispatch.moduleDialog).toHaveBeenLastCalledWith("acme-dialog");
     expect(dispatch.openModuleDialog).toHaveBeenCalledWith("acme-dialog", "receiving");
+  });
+
+  it("handles local UI slash shortcuts and lets home commands shadow them", () => {
+    expect(runLocalCommand("/minimap on", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+    expect(dispatch.setMinimapOpen).toHaveBeenCalledWith(true);
+
+    expect(runLocalCommand("/hide-ui", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+    expect(dispatch.toggleUiHidden).toHaveBeenCalledTimes(1);
+
+    expect(runLocalCommand("/settings", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+    expect(dispatch.setSettingsOpen).toHaveBeenCalledWith(true);
+
+    expect(runLocalCommand("/experiment pack.media on", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+    expect(dispatch.setExperiment).toHaveBeenCalledWith("pack.media", true);
+
+    const homeShadow: CommandMetadata = { name: "minimap", description: "Custom", usage: "", source: "home" };
+    expect(runLocalCommand("/minimap on", [homeShadow])).toBe(false);
+  });
+
+  it("requires canvas context for /undo and notices on read-only canvases", async () => {
+    expect(runLocalCommand("/undo", [...DEFAULT_COMMAND_CATALOGUE])).toBe(false);
+    dispatch.canEdit = false;
+    expect(
+      runLocalCommand("/undo", [...DEFAULT_COMMAND_CATALOGUE], {
+        canvasId: "prj_1",
+        actor: { id: "usr_1", name: "Acme" },
+      }),
+    ).toBe(true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(dispatch.flashNotice).toHaveBeenCalledWith(expect.stringMatching(/read-only/i));
+  });
+
+  it("lazily activates pack.media when /image is typed before the module is loaded", async () => {
+    expect(runLocalCommand("/image a sunset", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+    expect(dispatch.setExperiment).toHaveBeenCalledWith("pack.media", true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(dispatch.loadExperiments).toHaveBeenCalledTimes(1);
   });
 });

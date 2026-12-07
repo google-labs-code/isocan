@@ -96,6 +96,13 @@ export interface SummonsContext {
     at: string;
     facts: string[];
   };
+  /** Governing canvas instructions (`INSTRUCTIONS.md`), when present on the canvas. */
+  instructions?: {
+    itemId: string;
+    headings: string[];
+    excerpt: string;
+    truncated: boolean;
+  };
 }
 
 /** The fixed brief around the wait-shaped payload (phase 4's door):
@@ -121,7 +128,12 @@ export const summonsPrompt = (
     ...(context?.item ? { item: context.item } : {}),
     ...(context?.thread ? { thread: context.thread } : {}),
     ...(context?.stuck ? { stuck: context.stuck } : {}),
+    ...(context?.instructions ? { instructions: context.instructions } : {}),
   };
+  const instructionsLine = context?.instructions
+    ? `Follow the canvas's \`instructions\` in the payload (\`isocan instructions\` prints the full ` +
+      `document; people edit it, so propose updates with \`isocan propose\` or a comment). `
+    : "";
   const stuck = context?.stuck
     ? `The payload's \`stuck\` says your last tries at "${context.stuck.title}" all missed: do NOT make ` +
       `another take. Say you have been guessing and ask instead — \`isocan stuck ${context.stuck.itemId} --question …\` ` +
@@ -135,6 +147,7 @@ export const summonsPrompt = (
     `protocol if you need orientation, and \`isocan comment reply <threadId> "…"\` answers a comment. ` +
     `For a designed screen, HTML node or connected app, run \`isocan design workflow\` for the shared ` +
     `procedure, canvas policy and existing work; precise edits and archive imports do not start a new interview. ` +
+    instructionsLine +
     stuck +
     `Address what the payload below carries, reply on its thread, and then simply finish your ` +
     `turn: do NOT run \`isocan wait\` — your session rests when you stop, and new activity ` +

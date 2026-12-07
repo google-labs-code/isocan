@@ -1,0 +1,334 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import type { Command } from "commander";
+import {
+  FILE_PROP,
+  INSTRUCTIONS_FILENAME,
+  INSTRUCTIONS_TITLE,
+  extractInstructionSection,
+  fileOf,
+  instructionsItem,
+  instructionsProperties,
+  instructionsSizeRefusal,
+  newItemId,
+  newVersionId,
+  parseInstructionHeadings,
+  type Item,
+} from "@isocan/core";
+import type { Ctx } from "./ctx.ts";
+import { printJson } from "./output.ts";
+import { onCanvas } from "./run.ts";
+
+async function readStdinUtf8(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) {
+    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+function normalizeBackingPath(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error("--path cannot be empty");
+  const rel = path.isAbsolute(trimmed) ? path.relative(process.cwd(), trimmed) : trimmed;
+  return rel.split(path.sep).join("/");
+}
+
+async function readItemText(ctx: Ctx, canvasId: string, item: Item): Promise<string> {
+  const ver = item.versions.find((v) => v.id === item.currentVersionId);
+  if (!ver) return "";
+  const bytes = await ctx.client.downloadBlob(canvasId, ver.blobHash);
+  return new TextDecoder().decode(bytes);
+}
+
+async function writeInstructions(
+  ctx: Ctx,
+  canvasId: string,
+  existing: Item | null,
+  content: string,
+  backingPath?: string,
+): Promise<{ itemId: string; versionId: string; created: boolean; bytes: number }> {
+  const refused = instructionsSizeRefusal(content);
+  if (refused) throw new Error(refused);
+  const bytes = new TextEncoder().encode(content);
+  const uploaded = await ctx.client.uploadBlob(
+    canvasId,
+    bytes,
+    "text/markdown",
+    INSTRUCTIONS_FILENAME,
+  );
+  const versionId = newVersionId();
+  if (existing) {
+    const props = backingPath
+      ? { ...instructionsProperties(), [FILE_PROP]: backingPath }
+      : undefined;
+    await ctx.client.sendOp(canvasId, ctx.actor, {
+      type: "item.edit",
+      itemId: existing.id,
+      expectedVersionId: existing.currentVersionId,
+      patch: props ? { properties: props } : {},
+      version: {
+        id: versionId,
+        blobHash: uploaded.blobHash,
+        mimeType: "text/markdown",
+        filename: INSTRUCTIONS_FILENAME,
+        size: uploaded.size,
+      },
+    });
+    return { itemId: existing.id, versionId, created: false, bytes: bytes.byteLength };
+  }
+  const itemId = newItemId();
+  const properties = {
+    ...instructionsProperties(),
+    ...(backingPath ? { [FILE_PROP]: backingPath } : {}),
+  };
+  await ctx.client.sendOp(canvasId, ctx.actor, {
+    type: "item.add",
+    itemId,
+    title: INSTRUCTIONS_TITLE,
+    width: 420,
+    height: 320,
+    placement: { x: 80, y: 80 },
+    properties,
+    version: {
+      id: versionId,
+      blobHash: uploaded.blobHash,
+      mimeType: "text/markdown",
+      filename: INSTRUCTIONS_FILENAME,
+      size: uploaded.size,
+    },
+  });
+  return { itemId, versionId, created: true, bytes: bytes.byteLength };
+}
+
+/**
+ * **`isocan instructions` — governing plain-language canvas guidance (`INSTRUCTIONS.md`).**
+ *
+ * Zero new ops: stores one pinned Markdown item (`role=instructions`,
+ * `context=pinned`, ≤ 32 KiB) that agents read automatically via `context`,
+ * summons payloads, and `@house`. People own edits; enrolled agents are
+ * refused by the engine (HTTP 403 `instructions-people-only`) and propose
+ * changes via `isocan propose` or a comment instead.
+ */
+export function registerInstructions(program: Command, ctxOf: (cmd: Command) => Promise<Ctx>): void {
+  const cmd = program
+    .command("instructions")
+    .description("Read, set, or sync the canvas's governing INSTRUCTIONS.md (people edit; agents read)")
+    .option("--canvas <canvas>")
+    .addHelpText(
+      "after",
+      `
+Plain-language rules every agent reads first on this canvas (tone, audience,
+constraints, overnight norms, learned preferences — up to 32 KiB).
+
+  isocan instructions                             # print INSTRUCTIONS.md
+  isocan instructions --headings                  # list ## section headings
+  isocan instructions --section "Visual Style"    # print one ## section
+  isocan instructions set --file INSTRUCTIONS.md  # replace from a file (people only)
+  isocan instructions set --text "## Tone\\n…"     # replace inline (people only)
+  isocan instructions set --clear                 # move INSTRUCTIONS.md to trash
+  isocan instructions sync [--path FILE]          # pull updates from a repo file`,
+    );
+
+  cmd
+    .command("show", { isDefault: true })
+    .description("Print the canvas's INSTRUCTIONS.md, its headings, or one section")
+    .option("--headings", "List level-2 (##) headings only")
+    .option("--section <name>", "Print a single level-2 (##) section (case-insensitive)")
+    .option("--canvas <canvas>")
+    .action(
+      onCanvas(ctxOf, async (handle, ctx, args) => {
+        const opts = (args[0] ?? {}) as { headings?: boolean; section?: string };
+        const snapshot = await ctx.client.snapshot(handle.id);
+        const inst = instructionsItem(snapshot.canvas);
+        if (!inst) {
+          if (ctx.json) {
+            printJson({
+              canvasId: handle.id,
+              present: false,
+              itemId: null,
+              headings: [],
+              content: null,
+            });
+            return;
+          }
+          console.log(
+            "No canvas instructions (INSTRUCTIONS.md) set yet.\n" +
+              'Run `isocan instructions set --file INSTRUCTIONS.md` or `isocan instructions set --text "…"`.',
+          );
+          return;
+        }
+        const content = await readItemText(ctx, handle.id, inst);
+        const headings = parseInstructionHeadings(content);
+        const backingPath = fileOf(inst);
+        const bytes = new TextEncoder().encode(content).byteLength;
+
+        if (opts.section !== undefined) {
+          const section = extractInstructionSection(content, opts.section);
+          if (section === null) {
+            throw new Error(
+              `no "## ${opts.section}" section in INSTRUCTIONS.md` +
+                (headings.length ? ` (available: ${headings.join(", ")})` : ""),
+            );
+          }
+          if (ctx.json) {
+            printJson({ canvasId: handle.id, itemId: inst.id, section: opts.section, content: section });
+            return;
+          }
+          console.log(section);
+          return;
+        }
+
+        if (opts.headings) {
+          if (ctx.json) {
+            printJson({ canvasId: handle.id, itemId: inst.id, headings });
+            return;
+          }
+          if (headings.length === 0) {
+            console.log("(no ## headings in INSTRUCTIONS.md)");
+          } else {
+            for (const h of headings) console.log(h);
+          }
+          return;
+        }
+
+        if (ctx.json) {
+          printJson({
+            canvasId: handle.id,
+            present: true,
+            itemId: inst.id,
+            title: inst.title,
+            versionId: inst.currentVersionId,
+            versionCount: inst.versions.length,
+            updatedAt: inst.updatedAt,
+            backingPath,
+            bytes,
+            headings,
+            content,
+          });
+          return;
+        }
+        process.stdout.write(content.endsWith("\n") ? content : `${content}\n`);
+      }),
+    );
+
+  cmd
+    .command("set")
+    .description("Set or clear the canvas's INSTRUCTIONS.md (people only, ≤ 32 KiB)")
+    .option("--text <markdown>", "Inline Markdown content")
+    .option("--file <path>", "Read Markdown from a file path (use - for stdin)")
+    .option("--path <repo-file>", "Link a relative repo file path for future `sync` calls")
+    .option("--clear", "Remove INSTRUCTIONS.md (moves to trash; undoable)")
+    .option("--canvas <canvas>")
+    .action(
+      onCanvas(ctxOf, async (handle, ctx, args) => {
+        const opts = (args[0] ?? {}) as {
+          text?: string;
+          file?: string;
+          path?: string;
+          clear?: boolean;
+        };
+        const snapshot = await ctx.client.snapshot(handle.id);
+        const existing = instructionsItem(snapshot.canvas);
+
+        if (opts.clear) {
+          if (!existing) {
+            if (ctx.json) printJson({ canvasId: handle.id, cleared: false });
+            else console.log("No canvas instructions to clear.");
+            return;
+          }
+          await ctx.client.sendOp(handle.id, ctx.actor, {
+            type: "item.delete",
+            itemId: existing.id,
+          });
+          if (ctx.json) printJson({ canvasId: handle.id, cleared: true, itemId: existing.id });
+          else console.log(`Cleared INSTRUCTIONS.md (${existing.id}, moved to trash).`);
+          return;
+        }
+
+        if (opts.text !== undefined && opts.file !== undefined) {
+          throw new Error("pass either --text or --file, not both");
+        }
+        let content: string;
+        if (opts.text !== undefined) {
+          content = opts.text;
+        } else if (opts.file !== undefined) {
+          content =
+            opts.file === "-"
+              ? await readStdinUtf8()
+              : await fs.readFile(path.resolve(opts.file), "utf8");
+        } else {
+          throw new Error("pass --text <markdown>, --file <path>, or --clear");
+        }
+
+        const backingPath = opts.path ? normalizeBackingPath(opts.path) : undefined;
+        const result = await writeInstructions(ctx, handle.id, existing, content, backingPath);
+        if (ctx.json) {
+          printJson({ canvasId: handle.id, ...result, ...(backingPath ? { backingPath } : {}) });
+          return;
+        }
+        const verb = result.created ? "Created" : "Updated";
+        console.log(
+          `${verb} INSTRUCTIONS.md (${result.itemId}, ${result.bytes.toLocaleString("en-US")} bytes)` +
+            (backingPath ? ` · linked to ${backingPath}` : ""),
+        );
+      }),
+    );
+
+  cmd
+    .command("sync")
+    .description("Sync INSTRUCTIONS.md from its linked repo file (or --path)")
+    .option("--path <repo-file>", "Repo file path to read and link")
+    .option("--canvas <canvas>")
+    .action(
+      onCanvas(ctxOf, async (handle, ctx, args) => {
+        const opts = (args[0] ?? {}) as { path?: string };
+        const snapshot = await ctx.client.snapshot(handle.id);
+        const existing = instructionsItem(snapshot.canvas);
+        const rawPath = opts.path ?? (existing ? fileOf(existing) : null);
+        if (!rawPath) {
+          throw new Error(
+            "no linked repo file on INSTRUCTIONS.md — pass `--path <file>` to link and sync one",
+          );
+        }
+        const backingPath = normalizeBackingPath(rawPath);
+        const diskPath = path.resolve(backingPath);
+        const content = await fs.readFile(diskPath, "utf8");
+        if (existing) {
+          const current = await readItemText(ctx, handle.id, existing);
+          if (current === content && fileOf(existing) === backingPath) {
+            if (ctx.json) {
+              printJson({ canvasId: handle.id, itemId: existing.id, changed: false, backingPath });
+              return;
+            }
+            console.log(`INSTRUCTIONS.md is already up to date with ${backingPath}.`);
+            return;
+          }
+        }
+        const result = await writeInstructions(ctx, handle.id, existing, content, backingPath);
+        if (ctx.json) {
+          printJson({ canvasId: handle.id, ...result, changed: true, backingPath });
+          return;
+        }
+        console.log(
+          `Synced INSTRUCTIONS.md from ${backingPath} (${result.itemId}, ${result.bytes.toLocaleString("en-US")} bytes).`,
+        );
+      }),
+    );
+}

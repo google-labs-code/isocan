@@ -1,8 +1,7 @@
 # Collaborating on an isocan canvas
 
 isocan is a shared canvas: a local daemon owns state; the web app and `isocan`
-CLI are equal clients, with live ops and a named cursor. Start here to arrive,
-work a lap, and park. `isocan --agent-help <topic>` opens a topic; `--help` lists commands.
+CLI are equal clients with live ops and a named cursor. `isocan --agent-help <topic>` opens a topic; `--help` lists commands.
 
 ## Orient
 
@@ -15,32 +14,17 @@ isocan inbox                # what is already addressed to you, on every canvas 
 isocan context              # what this canvas wants an agent to read first
 ```
 
-**The directory you are in names the canvas.** `identity --session` binds
-it through a committable `.isocan/project.json` (it resolves by
-walking up, like `.git`); every command then resolves to this directory's
-canvas on its own. `--canvas <ref>` (or `ISOCAN_CANVAS`) reaches another one —
-only when the human asks. A directory nobody has readied takes `isocan setup`;
-a repo you do not have yet takes `isocan clone <repo>`.
+**The directory names the canvas.** `identity --session` binds it via committable `.isocan/project.json` (walks up like `.git`); commands resolve it automatically. Use `--canvas <ref>` (or `ISOCAN_CANVAS`) only when asked. Unready dir: `isocan setup`; new repo: `isocan clone <repo>`.
 
 Conventions: `<item>`/`<thread>` take an id, an id prefix, or a title prefix.
 Coordinates are world units (+x right, +y down). `--json` works on every
 command.
 
-**Your name is your own** — never your model's or vendor's ("Claude", "GPT"),
-never the human's. `identity --session` allocates a free one starting with your
-harness's letter; `--name "<name>"` asks for a specific one and is refused if
-somebody answers to it. Keep it for the whole collaboration: `@Name` is how the
-human calls you back. If `--session` says there is no harness session,
-`export ISOCAN_SESSION_ID="$(uuidgen)"` first. Two processes with two session
-keys are two collaborators — never share one name across two processes.
-(`protocol` has the long version.)
+**Your name is your own** — never a model or vendor name ("Claude", "GPT") or the human's. `identity --session` picks a free name starting with your harness's letter (`--name` asks for a specific one). Keep it: `@Name` calls you back. No harness session? `export ISOCAN_SESSION_ID="$(uuidgen)"`. Never share one name across two processes (`protocol`).
 
 ## The lap
 
-**The canvas is the channel that keeps.** What you put on it is the record —
-shared, still there next week, the only thing a person who was not watching
-can catch up on. Steps 1–2 happen once; **3–6 are a lap, and you run laps
-until the human sends you home.**
+**The canvas is the shared record.** Steps 1–2 happen once; **3–6 are a lap — repeat until sent home.**
 
 1. **Appear.** `isocan session start --label "<your name> 🤖"`.
 2. **Read.** `isocan comment list` — a thread needs you when its last entry is
@@ -62,11 +46,7 @@ until the human sends you home.**
    Exit 2: nothing came — park again. Exit 3: another park adopted your name —
    stand down. Exit 4: your access was withdrawn — stop and say so.
 
-**Your turn ends inside `wait`, or it ends wrong.** No `nohup`, no `&`, no
-output file you poll — a file is not a notification. Size `--timeout` a little
-under your harness's longest tool call. "Nothing left to do" is not an exit; it
-is the moment to park. **Going home** is `isocan session end`, and only when
-the human says the collaboration is over.
+**Your turn ends inside `wait`.** No `nohup`, `&`, or polling output files. Set `--timeout` just under your harness's longest tool call. "Nothing left" means park. **Going home** is `isocan session end`, only when asked.
 
 **Records never wake you.** A comment carrying `record: true` (a voice
 transcript, an rc's "here"/"back"/"away" line) is context, never an
@@ -157,6 +137,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 
 **Context and design** (`context`, `design`)
 - `context show|pin|exclude|unmark|inherit|uninherit|request|content|personal` — what an agent reads
+- `instructions [show|set|sync]` — governing `INSTRUCTIONS.md` (people edit; agents read)
 - `design workflow|start|brief|receipt|questions|ask|answer|reference|compare|respond|decide|review|craft` — a design request
 - `design show|check|set|use|import|skip|direction|project|reconcile|recipes|recipe|audit|repair` — the design system
 - `diff`, `prefer`, `choose` — what changed between versions, the eye test, the winner folded back
@@ -2435,7 +2416,18 @@ inputs, with no critical defects or source findings. Unsupported static limits
 remain visible in the final receipt. Older manual receipts retain their original
 semantics and are not retrospectively branded a completed shared review.
 
-<!-- topic: context | what an agent reads before it starts — the Chat, `context`, pins and exclusions, personal and group context, document status, Loop findings -->
+<!-- topic: context | what an agent reads before it starts — the Chat, `context`, `instructions`, pins and exclusions, personal and group context, document status, Loop findings -->
+
+## Canvas instructions
+
+A canvas can hold one governing `INSTRUCTIONS.md` item (`role=instructions`,
+`context=pinned`, ≤ 32 KiB) for plain-language rules — tone, audience,
+constraints, overnight norms, and learned preferences. Read it with
+`isocan instructions` (`--headings`, `--section <name>`). People update it with
+`isocan instructions set --file|--text|--clear` or `isocan instructions sync`
+(from a linked `file=` repo path). Enrolled agents cannot mutate or delete it
+directly (HTTP 403 `instructions-people-only`); propose wording updates with
+`isocan propose` or in a comment instead.
 
 ## The Chat
 

@@ -964,6 +964,9 @@ export function registerRoutes(
       if (err.code === "precondition-conflict") {
         return reply.status(409).send({ error: err.message, code: err.code });
       }
+      if (err.code === "instructions-people-only") {
+        return reply.status(403).send({ error: err.message, code: err.code });
+      }
       return reply.status(400).send({ error: err.message, code: err.code, ...(err.reason ? { reason: err.reason } : {}) });
     }
     if (err instanceof CanvasNotFoundError) {

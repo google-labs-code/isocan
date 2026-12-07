@@ -24,6 +24,7 @@ import { registerModel } from "./model.ts";
 import { registerModels } from "./models.ts";
 import { registerJobs } from "./jobs.ts";
 import { registerTweak } from "./tweak.ts";
+import { registerInstructions } from "./instructions.ts";
 import { makeTextAnchor, resolveTextAnchor, quoteRange, SOURCE_PATH_PROP, threadTargetItem } from "@isocan/core";
 // The copy lint's tells: slop.ts is eager already, so it is handed to the lazy lint rather than imported by it.
 import { SLOP_RULES } from "@isocan/core";
@@ -10534,6 +10535,8 @@ registerModels(program); // the model manifest, role by role: `models.ts` (Open 
 registerJobs(program, ctxOf); // home-polled async jobs: `jobs.ts` (Open Stitch phase 0.2)
 // ---------- live UI Devtools: `registerTweak`, in tweak.ts ----------
 registerTweak(program, ctxOf);
+// ---------- canvas instructions (`INSTRUCTIONS.md`): `registerInstructions`, in instructions.ts ----------
+registerInstructions(program, ctxOf);
 
 /**
  * **Inherit a canvas's memory here** (`docs/projects/memory/design.md`,

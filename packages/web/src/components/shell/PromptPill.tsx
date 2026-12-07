@@ -29,7 +29,7 @@ import {
 } from "react";
 import { DEFAULT_COMMAND_CATALOGUE, withModuleCommands, type Actor, type CommandMetadata } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
-import { runLocalCommand } from "../../lib/localcommands.ts";
+import { LOCAL_SLASH_HINTS, runLocalCommand } from "../../lib/localcommands.ts";
 import { postToMain } from "../../lib/mainthread.ts";
 import { chatHiddenNow, openPanel } from "../../lib/panels.ts";
 import { loadExperiments, modules } from "../../modules.ts";
@@ -222,6 +222,11 @@ export function PromptPill({
       seen.add(extra.command);
       merged.push(extra);
     }
+    for (const local of LOCAL_SLASH_HINTS) {
+      if (seen.has(local.command)) continue;
+      seen.add(local.command);
+      merged.push(local);
+    }
     return merged.filter((c) => !(sharedCanvas && c.localOnly));
   }, [canonicalCommands, sharedCanvas]);
 
@@ -333,7 +338,7 @@ export function PromptPill({
       ? `${activeSlash}${trimmed ? ` ${trimmed}` : ""}`
       : trimmed;
     const attachedIds = chips.map((c) => c.id);
-    if (!onSubmit && runLocalCommand(fullBody, canonicalCommands)) {
+    if (!onSubmit && runLocalCommand(fullBody, canonicalCommands, { canvasId, actor })) {
       setBody("");
       setActiveSlash(null);
       setSlashNotice(null);

@@ -83,6 +83,8 @@ import {
   isSystemActor,
   ceilingRefusal,
   BEYOND_CEILING,
+  instructionsEditRefusal,
+  INSTRUCTIONS_PEOPLE_ONLY,
   newOpId,
   notBothActors,
   notYourActor,
@@ -2999,6 +3001,8 @@ export class Engine {
      */
     const capped = ceilingRefusal(runtime.state.canvas, request.actor.id, op);
     if (capped) throw new OpValidationError(BEYOND_CEILING, capped);
+    const instRefused = instructionsEditRefusal(runtime.state.canvas, request.actor.id, op);
+    if (instRefused) throw new OpValidationError(INSTRUCTIONS_PEOPLE_ONLY, instRefused);
 
     if (cause === undefined) guardDesignRecordEdit(runtime.state, op);
 

@@ -30,7 +30,7 @@ import { varyCopy } from "../src/lib/varycopy.ts";
 import { itemMenu } from "../src/lib/menuentries.tsx";
 import { ACTIONS } from "../src/lib/actions.ts";
 import { useCanvasStore } from "../src/stores/canvasStore.ts";
-import type { MenuAction, MenuEntry } from "../src/components/ContextMenu.tsx";
+import type { MenuEntry } from "../src/components/ContextMenu.tsx";
 import { cliEnv, runCli, type Run } from "../../cli/test/cli.ts";
 
 /**

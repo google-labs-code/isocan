@@ -20,7 +20,9 @@ import {
   computeSuggestedFreeRegions,
   describeFailure,
   fallbackAutoTitleFromPrompt,
+  instructionsItem,
   isAgentStation,
+  isTheme,
   isUntitledCanvasTitle,
   mainThread,
   makeCommentReceipt,
@@ -28,17 +30,20 @@ import {
   newCommentId,
   newItemId,
   newVersionId,
+  noThemePatch,
   normalizeHandle,
   readStationMeta,
   stationProperties,
   stationTitle,
   summarizeOp,
+  themePatch,
   titleSlug,
   type Actor,
   type CanvasContents,
   type CommentReceipt,
   type CommentThread,
   type ContextGraph,
+  type MetaPatch,
   type Operation,
   type PresenceSession,
   type ResolvedModel,
@@ -62,9 +67,18 @@ export interface HouseModelPlanStep {
 
 /** One canvas mutation requested by a {@link HouseModelAdapter}. */
 export interface HouseModelOpRequest {
-  kind: "item.add" | "item.update" | "text";
+  kind:
+    | "item.add"
+    | "item.update"
+    | "item.move"
+    | "item.resize"
+    | "item.delete"
+    | "project.update"
+    | "text";
   itemId?: string | undefined;
   title?: string | undefined;
+  description?: string | undefined;
+  theme?: string | null | undefined;
   text?: string | undefined;
   x?: number | undefined;
   y?: number | undefined;
@@ -227,11 +241,14 @@ export function createDefaultModelAdapter(
       }
 
       const systemPrompt =
-        "You are @house, the helpful canvas collaborator. Respond ONLY with a JSON object " +
-        'matching {"reply": string, "thoughtTrace": string[], "plan": {"title": string, "steps": [{"id": string, "label": string, "state": "done"}]}, "ops": [{"kind": "item.add"|"item.update"|"text", "itemId"?: string, "title"?: string, "text"?: string}]}.';
+        "You are @house, the helpful canvas collaborator. Follow `instructions` when present and never edit INSTRUCTIONS.md directly (suggest wording in your reply instead). Respond ONLY with a JSON object " +
+        'matching {"reply": string, "thoughtTrace": string[], "plan": {"title": string, "steps": [{"id": string, "label": string, "state": "done"}]}, "ops": [{"kind": "item.add"|"item.update"|"item.move"|"item.resize"|"item.delete"|"project.update"|"text", "itemId"?: string, "title"?: string, "description"?: string, "theme"?: string|null, "text"?: string, "x"?: number, "y"?: number, "width"?: number, "height"?: number}]}.';
+      const designItem = graph.items.find((i) => i.title === "DESIGN.md");
       const userContent = JSON.stringify({
         prompt,
         canvasTitle: graph.canvas.title,
+        ...(graph.instructions ? { instructions: graph.instructions } : {}),
+        ...(designItem ? { designSystemItemId: designItem.id } : {}),
         items: graph.items.slice(0, 40),
         suggestedFreeRegions: graph.suggestedFreeRegions,
       });
@@ -592,10 +609,21 @@ export class HouseAgent {
         }
       }
 
+      let instructionsText: string | undefined;
+      const inst = instructionsItem(snap.canvas);
+      const instVer = inst?.versions.find((v) => v.id === inst.currentVersionId);
+      if (inst && instVer && typeof this.client.downloadBlob === "function") {
+        const bytes = await this.client
+          .downloadBlob(this.canvasId, instVer.blobHash, signal)
+          .catch(() => null);
+        if (bytes) instructionsText = new TextDecoder().decode(bytes);
+      }
+
       const graph = buildContextGraph(snap, {
         presence: sessions,
         leases: leasesRes.leases,
         mode: "full",
+        ...(instructionsText !== undefined ? { instructionsText } : {}),
       });
 
       const response = await this.modelAdapter.generate({
@@ -851,6 +879,63 @@ export class HouseAgent {
         const summary = summarizeOp(op, { canvas });
         return { summary };
       }
+    }
+
+    if (req.kind === "item.move" && req.itemId) {
+      const existing = canvas.items[req.itemId];
+      if (!existing || (req.x === undefined && req.y === undefined)) return null;
+      const op: Operation = {
+        type: "item.move",
+        itemId: existing.id,
+        x: req.x ?? existing.x,
+        y: req.y ?? existing.y,
+        ...(req.expectVersionId ? { expect: { versionId: req.expectVersionId } } : {}),
+      };
+      await this.client.sendOp(this.canvasId, this.actor, op);
+      return { summary: summarizeOp(op, { canvas }) };
+    }
+
+    if (req.kind === "item.resize" && req.itemId) {
+      const existing = canvas.items[req.itemId];
+      if (!existing || (req.width === undefined && req.height === undefined)) return null;
+      const op: Operation = {
+        type: "item.resize",
+        itemId: existing.id,
+        width: Math.max(40, req.width ?? existing.width),
+        height: Math.max(40, req.height ?? existing.height),
+        ...(req.expectVersionId ? { expect: { versionId: req.expectVersionId } } : {}),
+      };
+      await this.client.sendOp(this.canvasId, this.actor, op);
+      return { summary: summarizeOp(op, { canvas }) };
+    }
+
+    if (req.kind === "item.delete" && req.itemId) {
+      const existing = canvas.items[req.itemId];
+      if (!existing) return null;
+      const op: Operation = {
+        type: "item.delete",
+        itemId: existing.id,
+        ...(req.expectVersionId ? { expect: { versionId: req.expectVersionId } } : {}),
+      };
+      await this.client.sendOp(this.canvasId, this.actor, op);
+      return { summary: summarizeOp(op, { canvas }) };
+    }
+
+    if (req.kind === "project.update") {
+      let patch: MetaPatch = {};
+      if (req.title !== undefined && req.title.trim()) patch = { ...patch, title: req.title.trim() };
+      if (req.description !== undefined) patch = { ...patch, description: req.description };
+      if (req.theme !== undefined) {
+        if (req.theme === null || req.theme === "" || req.theme === "none") {
+          patch = { ...patch, ...noThemePatch() };
+        } else if (isTheme(req.theme)) {
+          patch = { ...patch, ...themePatch(req.theme) };
+        }
+      }
+      if (Object.keys(patch).length === 0) return null;
+      const op: Operation = { type: "project.update", patch };
+      await this.client.sendOp(this.canvasId, this.actor, op);
+      return { summary: summarizeOp(op, { canvas }) };
     }
 
     return null;

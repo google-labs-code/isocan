@@ -20,9 +20,15 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { DaemonClient } from "@isocan/api";
 import {
+  INSTRUCTIONS_FILENAME,
+  INSTRUCTIONS_TITLE,
+  THEME_PROP,
+  instructionsProperties,
   newCanvasId,
   newCommentId,
+  newItemId,
   newThreadId,
+  newVersionId,
   type Actor,
   type AgentActionVerb,
 } from "@isocan/core";
@@ -277,5 +283,118 @@ describe("HouseAgent end-to-end against real daemon", () => {
 
     const rel = await runner.release("prj_1");
     expect(rel.released).toBe(true);
+  });
+
+  it("injects INSTRUCTIONS.md into graph and supports move, resize, delete, and theme updates", async () => {
+    const { client, human, houseActor, canvasId } = await setupDaemonCanvas();
+
+    const instBlob = await client.uploadBlob(
+      canvasId,
+      new TextEncoder().encode("## Tone\nKeep copy concise.\n"),
+      "text/markdown",
+      INSTRUCTIONS_FILENAME,
+    );
+    const instId = newItemId();
+    await client.sendOp(canvasId, human, {
+      type: "item.add",
+      itemId: instId,
+      title: INSTRUCTIONS_TITLE,
+      width: 400,
+      height: 300,
+      placement: { x: 0, y: 0 },
+      properties: instructionsProperties(),
+      version: {
+        id: newVersionId(),
+        blobHash: instBlob.blobHash,
+        mimeType: "text/markdown",
+        filename: INSTRUCTIONS_FILENAME,
+        size: instBlob.size,
+      },
+    });
+
+    const cardBlob = await client.uploadBlob(
+      canvasId,
+      new TextEncoder().encode("Acme note"),
+      "text/markdown",
+      "acme.md",
+    );
+    const keepId = newItemId();
+    const dropId = newItemId();
+    for (const [id, title, x] of [
+      [keepId, "Keep Card", 100],
+      [dropId, "Drop Card", 500],
+    ] as const) {
+      await client.sendOp(canvasId, human, {
+        type: "item.add",
+        itemId: id,
+        title,
+        width: 200,
+        height: 120,
+        placement: { x, y: 100 },
+        version: {
+          id: newVersionId(),
+          blobHash: cardBlob.blobHash,
+          mimeType: "text/markdown",
+          filename: "acme.md",
+          size: cardBlob.size,
+        },
+      });
+    }
+
+    // Enroll an agent and verify the server refuses direct edits to INSTRUCTIONS.md (HTTP 403).
+    await client.sendOp(canvasId, human, {
+      type: "agent.enroll",
+      agent: houseActor,
+      rules: {},
+    });
+    await expect(
+      client.sendOp(canvasId, houseActor, {
+        type: "item.delete",
+        itemId: instId,
+      }),
+    ).rejects.toMatchObject({ status: 403, code: "instructions-people-only" });
+
+    await client.sendOp(canvasId, human, {
+      type: "thread.create",
+      threadId: newThreadId(),
+      x: 0,
+      y: 0,
+      anchorItemId: null,
+      main: true,
+      comment: { id: newCommentId(), body: "Arrange the board and switch to zen ground" },
+    });
+
+    let seenExcerpt: string | undefined;
+    const agent = new HouseAgent({
+      client,
+      canvasId,
+      actor: houseActor,
+      modelAdapter: createFakeModelAdapter(({ graph }) => {
+        seenExcerpt = graph.instructions?.excerpt;
+        return {
+          reply: "Arranged the canvas and switched to zen.",
+          ops: [
+            { kind: "item.move", itemId: keepId, x: 320, y: 240 },
+            { kind: "item.resize", itemId: keepId, width: 360, height: 220 },
+            { kind: "item.delete", itemId: dropId },
+            { kind: "project.update", title: "Acme Studio", theme: "zen" },
+          ],
+        };
+      }),
+    });
+
+    const result = await agent.runOnce();
+    await agent.stop();
+    expect(result.status).toBe("completed");
+    expect(seenExcerpt).toContain("Keep copy concise.");
+
+    const after = await client.snapshot(canvasId);
+    expect(after.canvas.items[keepId]?.x).toBe(320);
+    expect(after.canvas.items[keepId]?.y).toBe(240);
+    expect(after.canvas.items[keepId]?.width).toBe(360);
+    expect(after.canvas.items[keepId]?.height).toBe(220);
+    expect(after.canvas.items[dropId]).toBeUndefined();
+    expect(after.project.title).toBe("Acme Studio");
+    expect(after.project.properties?.[THEME_PROP]).toBe("zen");
   });
 });

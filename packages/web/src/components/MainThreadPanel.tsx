@@ -824,9 +824,9 @@ function Panel({
             if (said) setRefused(said);
             return;
           }
-          // /help and its kind are answered here rather than posted: see
-          // lib/localcommands.ts.
-          if (runLocalCommand(body, commands)) {
+          // /help and local canvas/UI shortcuts are answered here rather than
+          // posted: see lib/localcommands.ts.
+          if (runLocalCommand(body, commands, { canvasId, actor })) {
             setDraft("");
             return;
           }

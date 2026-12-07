@@ -48,7 +48,6 @@ import {
   registerSettingsSection,
 } from "../src/components/shell/SettingsShell.tsx";
 import {
-  PROMPT_DOCK_STORAGE_KEY,
   agentDockSideFor,
   clampPanelGeometry,
 } from "../src/components/shell/usePanelGeometry.ts";
