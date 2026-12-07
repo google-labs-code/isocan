@@ -19,7 +19,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { PROJECT_TABS_STORAGE_KEY } from "@isocan/core/project-tabs";
 import { buildHomeInbox, type InlineReplyPayload } from "@isocan/core/inbox-model";
 import { TopNav } from "../src/components/shell/TopNav.tsx";
@@ -257,6 +257,57 @@ describe("TopNav shell component", () => {
         );
       });
       expect(scrolled).toEqual([]);
+    } finally {
+      if (origScrollIntoView === undefined) {
+        delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+      } else {
+        Element.prototype.scrollIntoView = origScrollIntoView;
+      }
+    }
+  });
+
+  it("does not re-scroll on intra-canvas sub-route navigation", async () => {
+    let navTo: ((path: string) => void) | null = null;
+    function Harness() {
+      navTo = useNavigate();
+      return h(TopNav, {
+        inline: true,
+        actor,
+        initialState: {
+          tabs: [
+            { id: "prj_alpha", title: "Acme Alpha", activity: "idle" },
+            { id: "prj_beta", title: "Acme Beta", activity: "idle" },
+          ],
+          activeId: "prj_alpha",
+        },
+      });
+    }
+
+    const scrolled: string[] = [];
+    const origScrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollIntoViewStub() {
+      scrolled.push(this.querySelector(".shell-tab-title")?.textContent ?? "");
+    };
+    try {
+      await act(async () => {
+        root.render(h(MemoryRouter, { initialEntries: ["/p/prj_alpha"] }, h(Harness)));
+      });
+      expect(scrolled).toEqual(["Acme Alpha"]);
+
+      await act(async () => {
+        navTo?.("/p/prj_alpha/item/itm_1");
+      });
+      expect(scrolled).toEqual(["Acme Alpha"]);
+
+      await act(async () => {
+        navTo?.("/");
+      });
+      expect(scrolled).toEqual(["Acme Alpha"]);
+
+      await act(async () => {
+        navTo?.("/p/prj_alpha");
+      });
+      expect(scrolled).toEqual(["Acme Alpha", "Acme Alpha"]);
     } finally {
       if (origScrollIntoView === undefined) {
         delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;

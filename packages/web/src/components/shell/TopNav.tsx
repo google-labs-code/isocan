@@ -198,11 +198,12 @@ export function TopNav({
   }, [activeCanvasId, queueLen, activeWorking, unreadCanvases]);
 
   const navHidden = onMotionRender || onModulePage || capability === "view" || uiHidden;
+  const onHome = pathname === "/";
 
   useEffect(() => {
-    if (navHidden || pathname === "/" || !tabsState.activeId) return;
+    if (navHidden || onHome || !tabsState.activeId) return;
     tabRefs.current.get(tabsState.activeId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [navHidden, pathname, tabsState.activeId]);
+  }, [navHidden, onHome, tabsState.activeId]);
 
   useEffect(() => {
     if (navHidden || !editingId) return;
