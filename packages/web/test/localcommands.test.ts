@@ -86,7 +86,7 @@ describe("local dispatch needs metadata, never agent instruction bodies", () => 
     expect(dispatch.openModuleDialog).toHaveBeenCalledWith("acme-dialog", "receiving");
   });
 
-  it("handles local UI slash shortcuts and lets home commands shadow them", () => {
+  it("handles local UI slash shortcuts and lets home commands shadow them", async () => {
     expect(runLocalCommand("/minimap on", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
     expect(dispatch.setMinimapOpen).toHaveBeenCalledWith(true);
 
@@ -97,7 +97,13 @@ describe("local dispatch needs metadata, never agent instruction bodies", () => 
     expect(dispatch.setSettingsOpen).toHaveBeenCalledWith(true);
 
     expect(runLocalCommand("/experiment pack.media on", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
-    expect(dispatch.setExperiment).toHaveBeenCalledWith("pack.media", true);
+    await vi.waitFor(() => expect(dispatch.setExperiment).toHaveBeenCalledWith("pack.media", true));
+
+    dispatch.setExperiment.mockClear();
+    dispatch.flashNotice.mockClear();
+    expect(runLocalCommand("/experiment bogus.typo on", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+    await vi.waitFor(() => expect(dispatch.flashNotice).toHaveBeenCalledWith(expect.stringMatching(/Unknown experiment/i)));
+    expect(dispatch.setExperiment).not.toHaveBeenCalled();
 
     const homeShadow: CommandMetadata = { name: "minimap", description: "Custom", usage: "", source: "home" };
     expect(runLocalCommand("/minimap on", [homeShadow])).toBe(false);
@@ -112,14 +118,18 @@ describe("local dispatch needs metadata, never agent instruction bodies", () => 
         actor: { id: "usr_1", name: "Acme" },
       }),
     ).toBe(true);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(dispatch.flashNotice).toHaveBeenCalledWith(expect.stringMatching(/read-only/i));
+    await vi.waitFor(() => expect(dispatch.flashNotice).toHaveBeenCalledWith(expect.stringMatching(/read-only/i)));
   });
 
-  it("lazily activates pack.media when /image is typed before the module is loaded", async () => {
-    expect(runLocalCommand("/image a sunset", [...DEFAULT_COMMAND_CATALOGUE])).toBe(true);
+  it("lazily activates pack.media when /image is typed on an editable canvas", async () => {
+    expect(runLocalCommand("/image a sunset", [...DEFAULT_COMMAND_CATALOGUE])).toBe(false);
+    expect(
+      runLocalCommand("/image a sunset", [...DEFAULT_COMMAND_CATALOGUE], {
+        canvasId: "prj_1",
+        actor: { id: "usr_1", name: "Acme" },
+      }),
+    ).toBe(true);
+    await vi.waitFor(() => expect(dispatch.loadExperiments).toHaveBeenCalledTimes(1));
     expect(dispatch.setExperiment).toHaveBeenCalledWith("pack.media", true);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(dispatch.loadExperiments).toHaveBeenCalledTimes(1);
   });
 });

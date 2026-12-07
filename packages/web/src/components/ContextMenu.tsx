@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keyFor, renderKeys } from "@isocan/core";
 import { menuAim } from "../lib/menuaim.ts";
 import "./context-menu.css";
@@ -301,15 +301,13 @@ function Submenu({
   const [childSub, setChildSub] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  const childAim = useMemo(
-    () =>
-      menuAim(setChildSub, () =>
-        panel.current?.querySelector<HTMLElement>(".context-submenu")?.getBoundingClientRect(),
-      ),
-    [],
+  const [childAim] = useState(() =>
+    menuAim(setChildSub, () =>
+      panel.current?.querySelector<HTMLElement>(".context-submenu")?.getBoundingClientRect(),
+    ),
   );
   useEffect(() => {
-    if (!open) setChildSub(null);
+    if (!open) childAim.set(null);
     return () => childAim.stop();
   }, [open, childAim]);
   const children = entry.submenu ?? [];
@@ -357,7 +355,7 @@ function Submenu({
   return (
     <div
       className="context-sub"
-      onPointerEnter={() => aim.want(entry.label)}
+      onPointerEnter={() => !entry.disabled && aim.want(entry.label)}
     >
       <button
         role="menuitem"
@@ -384,7 +382,7 @@ function Submenu({
           ›
         </span>
       </button>
-      {open && (
+      {open && !entry.disabled && (
         <div
           className="context-menu context-submenu"
           role="menu"

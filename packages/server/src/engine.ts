@@ -84,6 +84,8 @@ import {
   ceilingRefusal,
   BEYOND_CEILING,
   instructionsEditRefusal,
+  instructionsStateChanged,
+  instructionsStateMutationRefusal,
   INSTRUCTIONS_PEOPLE_ONLY,
   newOpId,
   notBothActors,
@@ -3131,6 +3133,29 @@ export class Engine {
     }
     const inverse = invertOperation(runtime.state, normalizedOp);
     const nextState = applyOperation(runtime.state, envelope);
+    if (nextState && instructionsStateChanged(runtime.state.canvas, nextState.canvas)) {
+      const { registry } = await this.actors();
+      const canonical = resolveActor(registry.joined, request.actor.id);
+      const aliases = actorAliases(registry.joined, request.actor.id);
+      const enrolledAlias = [...aliases].find(
+        (id) => Boolean(runtime.state.canvas.agents?.[id] ?? nextState.canvas.agents?.[id]),
+      );
+      const isAgent =
+        actorKinds(registry)[canonical] === "agent" ||
+        enrolledAlias !== undefined ||
+        request.actor.id.startsWith("ext_");
+      const stateRefused = instructionsStateMutationRefusal(
+        runtime.state.canvas,
+        nextState.canvas,
+        request.actor.id,
+        {
+          isAgent,
+          actorName: actorNames(registry)[canonical] ?? request.actor.name,
+          opType: normalizedOp.type,
+        },
+      );
+      if (stateRefused) throw new OpValidationError(INSTRUCTIONS_PEOPLE_ONLY, stateRefused);
+    }
     const seq = runtime.lastSeq + 1;
     const entry: LogEntry = {
       seq,

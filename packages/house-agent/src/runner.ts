@@ -16,12 +16,15 @@
 
 import { waitForFeedback, type DaemonRoutes } from "@isocan/api";
 import {
+  ApiError,
+  INSTRUCTIONS_PEOPLE_ONLY,
   buildContextGraph,
   computeSuggestedFreeRegions,
   describeFailure,
   fallbackAutoTitleFromPrompt,
   instructionsItem,
   isAgentStation,
+  isInstructionsItem,
   isTheme,
   isUntitledCanvasTitle,
   mainThread,
@@ -646,12 +649,22 @@ export class HouseAgent {
 
         let currentCanvas = snap.canvas;
         for (const req of response.ops) {
-          const applied = await this.applyModelOp(currentCanvas, req);
-          if (applied) {
-            opSummaries.push(applied.summary);
-            if (applied.receipt) receipts.push(applied.receipt);
-            const refreshed = await this.client.snapshot(this.canvasId, signal);
-            currentCanvas = refreshed.canvas;
+          try {
+            const applied = await this.applyModelOp(currentCanvas, req);
+            if (applied) {
+              opSummaries.push(applied.summary);
+              if (applied.receipt) receipts.push(applied.receipt);
+              const refreshed = await this.client.snapshot(this.canvasId, signal);
+              currentCanvas = refreshed.canvas;
+            }
+          } catch (err) {
+            if (err instanceof ApiError && err.code === INSTRUCTIONS_PEOPLE_ONLY) {
+              opSummaries.push(
+                "Skipped editing INSTRUCTIONS.md directly (people only — suggest changes in a comment instead).",
+              );
+              continue;
+            }
+            throw err;
           }
         }
       }
@@ -761,13 +774,29 @@ export class HouseAgent {
     canvas: CanvasContents,
     req: HouseModelOpRequest,
   ): Promise<{ summary: string; receipt?: CommentReceipt } | null> {
-    if (req.kind === "item.add" || (req.kind === "text" && !req.itemId)) {
+    if (!req || typeof req !== "object") return null;
+    const finite = (v: unknown): number | undefined =>
+      typeof v === "number" && Number.isFinite(v) ? v : undefined;
+    const str = (v: unknown): string | undefined =>
+      typeof v === "string" ? v : undefined;
+
+    const reqItemId = str(req.itemId);
+    const reqTitle = str(req.title);
+    const reqText = str(req.text);
+    const reqDescription = str(req.description);
+    const reqExpect = str(req.expectVersionId);
+    const reqX = finite(req.x);
+    const reqY = finite(req.y);
+    const reqWidth = finite(req.width);
+    const reqHeight = finite(req.height);
+
+    if (req.kind === "item.add" || (req.kind === "text" && !reqItemId)) {
       const itemId = newItemId();
       const versionId = newVersionId();
-      const title = req.title?.trim() || "Note";
-      const text = req.text ?? title;
-      const width = req.width ?? 280;
-      const height = req.height ?? 160;
+      const title = reqTitle?.trim() || "Note";
+      const text = reqText ?? title;
+      const width = Math.max(40, reqWidth ?? 280);
+      const height = Math.max(40, reqHeight ?? 160);
       const free = computeSuggestedFreeRegions(Object.values(canvas.items), width, height)[0];
       const filename = `${titleSlug(title, { ascii: true }) || "note"}.md`;
       const uploaded = await this.client.uploadBlob(
@@ -782,7 +811,7 @@ export class HouseAgent {
         title,
         width,
         height,
-        placement: { x: req.x ?? free?.x ?? 80, y: req.y ?? free?.y ?? 80 },
+        placement: { x: reqX ?? free?.x ?? 80, y: reqY ?? free?.y ?? 80 },
         version: {
           id: versionId,
           blobHash: uploaded.blobHash,
@@ -815,17 +844,23 @@ export class HouseAgent {
       return { summary, receipt };
     }
 
-    if ((req.kind === "item.update" || req.kind === "text") && req.itemId) {
-      const existing = canvas.items[req.itemId];
+    if ((req.kind === "item.update" || req.kind === "text") && reqItemId) {
+      const existing = canvas.items[reqItemId];
       if (!existing) return null;
-      const expectVersionId = req.expectVersionId ?? existing.currentVersionId;
-      if (req.text !== undefined) {
+      if (isInstructionsItem(existing)) {
+        return {
+          summary:
+            "Skipped editing INSTRUCTIONS.md directly (people only — suggest changes in a comment instead).",
+        };
+      }
+      const expectVersionId = reqExpect ?? existing.currentVersionId;
+      if (reqText !== undefined) {
         const versionId = newVersionId();
         const currentVer = existing.versions.find((v) => v.id === existing.currentVersionId);
         const filename = currentVer?.filename || "note.md";
         const uploaded = await this.client.uploadBlob(
           this.canvasId,
-          new TextEncoder().encode(req.text),
+          new TextEncoder().encode(reqText),
           "text/markdown",
           filename,
         );
@@ -833,7 +868,7 @@ export class HouseAgent {
           type: "item.edit",
           itemId: existing.id,
           expectedVersionId: expectVersionId,
-          patch: req.title ? { title: req.title } : {},
+          patch: reqTitle ? { title: reqTitle } : {},
           version: {
             id: versionId,
             blobHash: uploaded.blobHash,
@@ -843,11 +878,11 @@ export class HouseAgent {
           },
         };
         await this.client.sendOp(this.canvasId, this.actor, op);
-        const summary = summarizeOp(op, { canvas, itemTitle: req.title ?? existing.title });
+        const summary = summarizeOp(op, { canvas, itemTitle: reqTitle ?? existing.title });
         const receipt = makeCommentReceipt(
           {
             id: existing.id,
-            title: req.title ?? existing.title,
+            title: reqTitle ?? existing.title,
             currentVersionId: versionId,
             versions: [
               ...existing.versions,
@@ -868,11 +903,11 @@ export class HouseAgent {
         return { summary, receipt };
       }
 
-      if (req.title) {
+      if (reqTitle) {
         const op: Operation = {
           type: "item.update",
           itemId: existing.id,
-          patch: { title: req.title },
+          patch: { title: reqTitle },
           expect: { versionId: expectVersionId },
         };
         await this.client.sendOp(this.canvasId, this.actor, op);
@@ -881,41 +916,47 @@ export class HouseAgent {
       }
     }
 
-    if (req.kind === "item.move" && req.itemId) {
-      const existing = canvas.items[req.itemId];
-      if (!existing || (req.x === undefined && req.y === undefined)) return null;
+    if (req.kind === "item.move" && reqItemId) {
+      const existing = canvas.items[reqItemId];
+      if (!existing || (reqX === undefined && reqY === undefined)) return null;
       const op: Operation = {
         type: "item.move",
         itemId: existing.id,
-        x: req.x ?? existing.x,
-        y: req.y ?? existing.y,
-        ...(req.expectVersionId ? { expect: { versionId: req.expectVersionId } } : {}),
+        x: reqX ?? existing.x,
+        y: reqY ?? existing.y,
+        ...(reqExpect ? { expect: { versionId: reqExpect } } : {}),
       };
       await this.client.sendOp(this.canvasId, this.actor, op);
       return { summary: summarizeOp(op, { canvas }) };
     }
 
-    if (req.kind === "item.resize" && req.itemId) {
-      const existing = canvas.items[req.itemId];
-      if (!existing || (req.width === undefined && req.height === undefined)) return null;
+    if (req.kind === "item.resize" && reqItemId) {
+      const existing = canvas.items[reqItemId];
+      if (!existing || (reqWidth === undefined && reqHeight === undefined)) return null;
       const op: Operation = {
         type: "item.resize",
         itemId: existing.id,
-        width: Math.max(40, req.width ?? existing.width),
-        height: Math.max(40, req.height ?? existing.height),
-        ...(req.expectVersionId ? { expect: { versionId: req.expectVersionId } } : {}),
+        width: Math.max(40, reqWidth ?? existing.width),
+        height: Math.max(40, reqHeight ?? existing.height),
+        ...(reqExpect ? { expect: { versionId: reqExpect } } : {}),
       };
       await this.client.sendOp(this.canvasId, this.actor, op);
       return { summary: summarizeOp(op, { canvas }) };
     }
 
-    if (req.kind === "item.delete" && req.itemId) {
-      const existing = canvas.items[req.itemId];
+    if (req.kind === "item.delete" && reqItemId) {
+      const existing = canvas.items[reqItemId];
       if (!existing) return null;
+      if (isInstructionsItem(existing)) {
+        return {
+          summary:
+            "Skipped deleting INSTRUCTIONS.md (people only — suggest removal in a comment instead).",
+        };
+      }
       const op: Operation = {
         type: "item.delete",
         itemId: existing.id,
-        ...(req.expectVersionId ? { expect: { versionId: req.expectVersionId } } : {}),
+        ...(reqExpect ? { expect: { versionId: reqExpect } } : {}),
       };
       await this.client.sendOp(this.canvasId, this.actor, op);
       return { summary: summarizeOp(op, { canvas }) };
@@ -923,14 +964,12 @@ export class HouseAgent {
 
     if (req.kind === "project.update") {
       let patch: MetaPatch = {};
-      if (req.title !== undefined && req.title.trim()) patch = { ...patch, title: req.title.trim() };
-      if (req.description !== undefined) patch = { ...patch, description: req.description };
-      if (req.theme !== undefined) {
-        if (req.theme === null || req.theme === "" || req.theme === "none") {
-          patch = { ...patch, ...noThemePatch() };
-        } else if (isTheme(req.theme)) {
-          patch = { ...patch, ...themePatch(req.theme) };
-        }
+      if (reqTitle !== undefined && reqTitle.trim()) patch = { ...patch, title: reqTitle.trim() };
+      if (reqDescription !== undefined) patch = { ...patch, description: reqDescription };
+      if (req.theme === null || (typeof req.theme === "string" && (req.theme === "" || req.theme === "none"))) {
+        patch = { ...patch, ...noThemePatch() };
+      } else if (typeof req.theme === "string" && isTheme(req.theme)) {
+        patch = { ...patch, ...themePatch(req.theme) };
       }
       if (Object.keys(patch).length === 0) return null;
       const op: Operation = { type: "project.update", patch };

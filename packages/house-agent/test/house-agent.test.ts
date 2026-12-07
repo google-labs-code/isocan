@@ -376,6 +376,9 @@ describe("HouseAgent end-to-end against real daemon", () => {
           ops: [
             { kind: "item.move", itemId: keepId, x: 320, y: 240 },
             { kind: "item.resize", itemId: keepId, width: 360, height: 220 },
+            // Invalid/malformed model ops and direct INSTRUCTIONS.md mutations must be skipped without failing the turn.
+            { kind: "item.resize", itemId: keepId, width: Number.NaN, height: "wide" as unknown as number },
+            { kind: "item.delete", itemId: instId },
             { kind: "item.delete", itemId: dropId },
             { kind: "project.update", title: "Acme Studio", theme: "zen" },
           ],
@@ -394,6 +397,7 @@ describe("HouseAgent end-to-end against real daemon", () => {
     expect(after.canvas.items[keepId]?.width).toBe(360);
     expect(after.canvas.items[keepId]?.height).toBe(220);
     expect(after.canvas.items[dropId]).toBeUndefined();
+    expect(after.canvas.items[instId]).toBeDefined();
     expect(after.project.title).toBe("Acme Studio");
     expect(after.project.properties?.[THEME_PROP]).toBe("zen");
   });

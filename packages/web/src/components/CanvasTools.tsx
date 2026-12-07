@@ -425,7 +425,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
         </div>
       ))}
       <button className="tool-btn tool-more" data-tip="More tools" aria-label="More tools" aria-expanded={more} onClick={() => setMore(!more)}>⋯</button>
-      <div className="tool-sep" />
+      {(!designHidden || !reactionsHidden || !historyHidden || projectViews.length > 0) && <div className="tool-sep" />}
       {!designHidden && (
         <DesignSystemsButton
           canvasId={canvasId}

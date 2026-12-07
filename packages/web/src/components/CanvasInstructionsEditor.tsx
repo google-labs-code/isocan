@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   INSTRUCTIONS_FILENAME,
   INSTRUCTIONS_MAX_BYTES,
@@ -33,17 +33,25 @@ import { flashNotice, sendEchoed } from "../stores/canvasStore.ts";
 import { readBlobText, uploadBlob } from "../lib/api.ts";
 
 const OPEN_EVENT = "isocan:open-instructions";
-let pendingOpen = false;
+let pendingOpenCanvasId: string | null = null;
 
 /** Ask the inline `INSTRUCTIONS.md` editor in `ContextPanel` to open (used by `/instructions`). */
-export function openInstructionsEditor(): void {
-  pendingOpen = true;
+export function openInstructionsEditor(canvasId?: string): void {
+  pendingOpenCanvasId = canvasId ?? "*";
   if (typeof window !== "undefined") {
-    window.dispatchEvent(new CustomEvent(OPEN_EVENT));
+    window.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: { canvasId: pendingOpenCanvasId } }));
   }
 }
 
 const STARTER = "## Goals\n\n## Visual style\n\n## Constraints\n";
+
+function consumePendingOpen(canvasId: string): boolean {
+  if (pendingOpenCanvasId === canvasId || pendingOpenCanvasId === "*") {
+    pendingOpenCanvasId = null;
+    return true;
+  }
+  return false;
+}
 
 /** Inline `INSTRUCTIONS.md` editor rendered at the top of `ContextPanel`. */
 export function CanvasInstructionsEditor({
@@ -62,75 +70,127 @@ export function CanvasInstructionsEditor({
   const inst = instructionsItem(canvas);
   const currentVer = inst?.versions.find((v) => v.id === inst.currentVersionId);
   const blobHash = currentVer?.blobHash ?? null;
+  const currentVersionId = inst?.currentVersionId ?? null;
   const backingPath = inst ? fileOf(inst) : null;
   const editable = canEdit && !past;
 
-  const [expanded, setExpanded] = useState(() => {
-    if (!pendingOpen) return false;
-    pendingOpen = false;
-    return true;
-  });
-  const [loadedHash, setLoadedHash] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(() => consumePendingOpen(canvasId));
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
+  const [loadedVersionId, setLoadedVersionId] = useState<string | null>(null);
   const [savedText, setSavedText] = useState("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(() => (!inst && expanded ? STARTER : ""));
+  const [userEdited, setUserEdited] = useState(false);
+  const [remoteChanged, setRemoteChanged] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const activeCanvasRef = useRef(canvasId);
+  const mountedRef = useRef(true);
+  const userEditedRef = useRef(false);
 
   useEffect(() => {
-    const onOpen = () => {
-      pendingOpen = false;
-      setExpanded(true);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
     };
-    window.addEventListener(OPEN_EVENT, onOpen);
-    return () => window.removeEventListener(OPEN_EVENT, onOpen);
   }, []);
 
   useEffect(() => {
-    if (!blobHash) {
-      setLoadedHash(null);
+    userEditedRef.current = userEdited;
+  }, [userEdited]);
+
+  // Defensive reset if a parent ever reuses this instance across canvases.
+  useEffect(() => {
+    if (activeCanvasRef.current === canvasId) return;
+    activeCanvasRef.current = canvasId;
+    const shouldOpen = consumePendingOpen(canvasId);
+    setExpanded(shouldOpen);
+    setLoadedKey(null);
+    setLoadedVersionId(null);
+    setSavedText("");
+    setDraft(shouldOpen && !blobHash ? STARTER : "");
+    setUserEdited(false);
+    setRemoteChanged(false);
+    setLoading(false);
+    setError(null);
+  }, [canvasId, blobHash]);
+
+  useEffect(() => {
+    const onOpen = (ev: Event) => {
+      const target = (ev as CustomEvent<{ canvasId?: string }>).detail?.canvasId;
+      if (target && target !== "*" && target !== canvasId) return;
+      pendingOpenCanvasId = null;
+      setExpanded(true);
+      setError(null);
+      if (!blobHash && !userEditedRef.current) setDraft(STARTER);
+    };
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_EVENT, onOpen);
+  }, [canvasId, blobHash]);
+
+  const fetchKey = blobHash ? `${canvasId}:${blobHash}:${currentVersionId ?? ""}` : null;
+  useEffect(() => {
+    if (!fetchKey || !blobHash) {
+      setLoadedKey(null);
+      setLoadedVersionId(null);
       setSavedText("");
-      if (!expanded) setDraft("");
+      setRemoteChanged(false);
+      setLoading(false);
+      if (!userEditedRef.current) setDraft(expanded ? STARTER : "");
       return;
     }
-    if (loadedHash === blobHash) return;
+    if (loadedKey === fetchKey) return;
     const controller = new AbortController();
+    setLoading(true);
     void readBlobText(canvasId, blobHash, controller.signal)
       .then((text) => {
-        if (controller.signal.aborted) return;
-        setLoadedHash(blobHash);
+        if (controller.signal.aborted || !mountedRef.current || activeCanvasRef.current !== canvasId) return;
+        setLoadedKey(fetchKey);
         setSavedText(text);
-        setDraft(text);
+        setLoading(false);
+        if (userEditedRef.current) {
+          setRemoteChanged(true);
+        } else {
+          setLoadedVersionId(currentVersionId);
+          setDraft(text);
+          setRemoteChanged(false);
+        }
       })
-      .catch(() => {
-        /* ignore transient fetch failures until retry */
+      .catch((err) => {
+        if (controller.signal.aborted || !mountedRef.current || activeCanvasRef.current !== canvasId) return;
+        setLoading(false);
+        setError(err instanceof Error ? err.message : "Could not load INSTRUCTIONS.md");
       });
     return () => controller.abort();
-  }, [canvasId, blobHash, loadedHash, expanded]);
+  }, [canvasId, blobHash, currentVersionId, fetchKey, loadedKey, expanded]);
 
   if (!inst && !editable) return null;
 
   const headings = parseInstructionHeadings(savedText);
   const bytes = new TextEncoder().encode(draft).byteLength;
   const sizeRefusal = instructionsSizeRefusal(draft);
+  const waitingForLoad = Boolean(inst && loadedVersionId === null);
   const dirty = inst ? draft !== savedText : draft.trim().length > 0;
 
   async function handleSave(): Promise<void> {
-    if (!editable || saving) return;
+    if (!editable || saving || waitingForLoad) return;
     if (sizeRefusal) {
       setError(sizeRefusal);
       return;
     }
+    const saveCanvasId = canvasId;
     setSaving(true);
     setError(null);
     try {
       const blob = new Blob([draft], { type: "text/markdown" });
-      const uploaded = await uploadBlob(canvasId, blob, INSTRUCTIONS_FILENAME);
+      const uploaded = await uploadBlob(saveCanvasId, blob, INSTRUCTIONS_FILENAME);
+      if (!mountedRef.current || activeCanvasRef.current !== saveCanvasId) return;
       const versionId = newVersionId();
       if (inst) {
-        await sendEchoed(canvasId, actor, {
+        await sendEchoed(saveCanvasId, actor, {
           type: "item.edit",
           itemId: inst.id,
-          expectedVersionId: inst.currentVersionId,
+          expectedVersionId: loadedVersionId ?? inst.currentVersionId,
           patch: {},
           version: {
             id: versionId,
@@ -141,7 +201,7 @@ export function CanvasInstructionsEditor({
           },
         });
       } else {
-        await sendEchoed(canvasId, actor, {
+        await sendEchoed(saveCanvasId, actor, {
           type: "item.add",
           itemId: newItemId(),
           title: INSTRUCTIONS_TITLE,
@@ -159,14 +219,22 @@ export function CanvasInstructionsEditor({
           },
         });
       }
+      if (!mountedRef.current || activeCanvasRef.current !== saveCanvasId) return;
       setSavedText(draft);
-      setLoadedHash(uploaded.blobHash);
+      setLoadedVersionId(versionId);
+      setLoadedKey(`${saveCanvasId}:${uploaded.blobHash}:${versionId}`);
+      setUserEdited(false);
+      setRemoteChanged(false);
       setExpanded(false);
       flashNotice(inst ? "Saved INSTRUCTIONS.md" : "Added INSTRUCTIONS.md");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (mountedRef.current && activeCanvasRef.current === saveCanvasId) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setSaving(false);
+      if (mountedRef.current && activeCanvasRef.current === saveCanvasId) {
+        setSaving(false);
+      }
     }
   }
 
@@ -190,6 +258,8 @@ export function CanvasInstructionsEditor({
             className="btn ctx-instructions-btn"
             onClick={() => {
               setDraft(inst ? savedText : STARTER);
+              setUserEdited(false);
+              setRemoteChanged(false);
               setError(null);
               setExpanded(true);
             }}
@@ -214,15 +284,21 @@ export function CanvasInstructionsEditor({
               Linked to <code>{backingPath}</code> · sync via <code>isocan instructions sync</code>
             </div>
           )}
+          {remoteChanged && (
+            <div className="ctx-instructions-error" role="status">
+              INSTRUCTIONS.md changed elsewhere — Cancel to load the latest version.
+            </div>
+          )}
           <textarea
             className="ctx-instructions-area"
-            value={draft}
-            readOnly={!editable}
+            value={loading && waitingForLoad ? "" : draft}
+            readOnly={!editable || waitingForLoad}
             rows={9}
             aria-label="INSTRUCTIONS.md markdown"
-            placeholder={STARTER}
+            placeholder={loading && waitingForLoad ? "Loading INSTRUCTIONS.md…" : STARTER}
             onChange={(e) => {
               setDraft(e.target.value);
+              setUserEdited(true);
               if (error) setError(null);
             }}
           />
@@ -244,6 +320,9 @@ export function CanvasInstructionsEditor({
                 disabled={saving}
                 onClick={() => {
                   setDraft(savedText);
+                  setLoadedVersionId(currentVersionId);
+                  setUserEdited(false);
+                  setRemoteChanged(false);
                   setError(null);
                   setExpanded(false);
                 }}
@@ -254,7 +333,7 @@ export function CanvasInstructionsEditor({
                 <button
                   type="button"
                   className="btn ctx-instructions-btn primary"
-                  disabled={saving || !dirty || Boolean(sizeRefusal)}
+                  disabled={saving || waitingForLoad || !dirty || Boolean(sizeRefusal)}
                   onClick={() => void handleSave()}
                 >
                   {saving ? "Saving…" : "Save"}

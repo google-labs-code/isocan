@@ -20,7 +20,9 @@ import type { Command } from "commander";
 import {
   FILE_PROP,
   INSTRUCTIONS_FILENAME,
+  INSTRUCTIONS_MAX_BYTES,
   INSTRUCTIONS_TITLE,
+  cleanFilePath,
   extractInstructionSection,
   fileOf,
   instructionsItem,
@@ -37,17 +39,62 @@ import { onCanvas } from "./run.ts";
 
 async function readStdinUtf8(): Promise<string> {
   const chunks: Buffer[] = [];
+  let total = 0;
   for await (const chunk of process.stdin) {
-    chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk));
+    const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : Buffer.from(chunk);
+    total += buf.byteLength;
+    if (total > INSTRUCTIONS_MAX_BYTES) {
+      throw new Error(
+        `Canvas instructions exceed the ${INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")}-byte (32 KiB) limit.`,
+      );
+    }
+    chunks.push(buf);
   }
   return Buffer.concat(chunks).toString("utf8");
 }
 
 function normalizeBackingPath(raw: string): string {
-  const trimmed = raw.trim();
-  if (!trimmed) throw new Error("--path cannot be empty");
-  const rel = path.isAbsolute(trimmed) ? path.relative(process.cwd(), trimmed) : trimmed;
-  return rel.split(path.sep).join("/");
+  const cleaned = cleanFilePath(raw);
+  if (cleaned === null) {
+    throw new Error(
+      `invalid backing path "${raw}": must be a relative repo path with no "..", leading "/", or dot segments`,
+    );
+  }
+  return cleaned;
+}
+
+async function resolveProjectRoot(startDir = process.cwd()): Promise<string> {
+  let dir = path.resolve(startDir);
+  for (;;) {
+    try {
+      await fs.access(path.join(dir, ".isocan", "project.json"));
+      return dir;
+    } catch {
+      const parent = path.dirname(dir);
+      if (parent === dir) return path.resolve(startDir);
+      dir = parent;
+    }
+  }
+}
+
+async function readContainedRepoFile(rootDir: string, backingPath: string): Promise<string> {
+  const realRoot = await fs.realpath(rootDir);
+  const candidate = path.resolve(realRoot, backingPath);
+  const realFile = await fs.realpath(candidate);
+  const rel = path.relative(realRoot, realFile);
+  if (rel === "" || rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error(`refusing to read "${backingPath}": resolves outside ${rootDir}`);
+  }
+  const stat = await fs.stat(realFile);
+  if (!stat.isFile()) {
+    throw new Error(`refusing to read "${backingPath}": not a regular file`);
+  }
+  if (stat.size > INSTRUCTIONS_MAX_BYTES) {
+    throw new Error(
+      `Canvas instructions are ${stat.size.toLocaleString("en-US")} bytes, past the ${INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")}-byte (32 KiB) limit.`,
+    );
+  }
+  return fs.readFile(realFile, "utf8");
 }
 
 async function readItemText(ctx: Ctx, canvasId: string, item: Item): Promise<string> {
@@ -249,6 +296,9 @@ constraints, overnight norms, learned preferences — up to 32 KiB).
         const existing = instructionsItem(snapshot.canvas);
 
         if (opts.clear) {
+          if (opts.text !== undefined || opts.file !== undefined || opts.path !== undefined) {
+            throw new Error("--clear cannot be combined with --text, --file, or --path");
+          }
           if (!existing) {
             if (ctx.json) printJson({ canvasId: handle.id, cleared: false });
             else console.log("No canvas instructions to clear.");
@@ -278,7 +328,7 @@ constraints, overnight norms, learned preferences — up to 32 KiB).
           throw new Error("pass --text <markdown>, --file <path>, or --clear");
         }
 
-        const backingPath = opts.path ? normalizeBackingPath(opts.path) : undefined;
+        const backingPath = opts.path !== undefined ? normalizeBackingPath(opts.path) : undefined;
         const result = await writeInstructions(ctx, handle.id, existing, content, backingPath);
         if (ctx.json) {
           printJson({ canvasId: handle.id, ...result, ...(backingPath ? { backingPath } : {}) });
@@ -309,8 +359,8 @@ constraints, overnight norms, learned preferences — up to 32 KiB).
           );
         }
         const backingPath = normalizeBackingPath(rawPath);
-        const diskPath = path.resolve(backingPath);
-        const content = await fs.readFile(diskPath, "utf8");
+        const rootDir = await resolveProjectRoot();
+        const content = await readContainedRepoFile(rootDir, backingPath);
         if (existing) {
           const current = await readItemText(ctx, handle.id, existing);
           if (current === content && fileOf(existing) === backingPath) {

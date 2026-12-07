@@ -89,7 +89,7 @@ function ContextInspection({ canvasId, actor, canvas, scope, home, close }: { ca
   return <aside className="context-panel dock-panel floats" style={{ width: panelWidth }} aria-label="What an agent reads here">
     <PanelHead glyph={<ContextGlyph size={13} />} name="Context" hint="what an agent reads before it starts" closeTitle="Collapse" closeLabel="Close the context view" onClose={close} />
     <div className="context-body">
-      <CanvasInstructionsEditor canvasId={canvasId} actor={actor} canvas={canvas} canEdit={canEdit} past={!!past} />
+      <CanvasInstructionsEditor key={canvasId} canvasId={canvasId} actor={actor} canvas={canvas} canEdit={canEdit} past={!!past} />
       {groupMode === "groups" && <LiveContextInspection key={canvasId} canvasId={canvasId} />}
       {layers.map((layer) => <Layer key={contextLayerKey(layer)} layer={layer}>
         {layer.kind === "personal" && !layer.refused && <PersonalRead key={`${scope}:${revision}:${layer.itemId}`} canvasId={canvasId} actor={actor} itemId={layer.itemId} sourceCanvasId={layer.canvasId} home={home} canUnlink={canEdit && !past && !!ownerId && ownerId === layer.owner?.id} refresh={refresh} />}

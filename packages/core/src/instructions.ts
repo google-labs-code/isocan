@@ -121,11 +121,37 @@ export function instructionsSizeRefusal(markdown: string): string | null {
   return `Canvas instructions are ${bytes.toLocaleString("en-US")} bytes, past the ${INSTRUCTIONS_MAX_BYTES.toLocaleString("en-US")}-byte (32 KiB) limit.`;
 }
 
+function isInstructionsRole(props: Record<string, string | null> | undefined): boolean {
+  return props?.role === INSTRUCTIONS_ROLE;
+}
+
+function hasTrashedInstructions(canvas: CanvasContents, ids?: readonly string[]): boolean {
+  const trash = canvas.trash ?? [];
+  return trash.some(
+    (entry) =>
+      isInstructionsItem(entry.item) && (ids === undefined || ids.includes(entry.item.id)),
+  );
+}
+
+function instructionsFingerprint(item: Item): string {
+  return JSON.stringify({
+    title: item.title,
+    description: item.description,
+    properties: item.properties,
+    currentVersionId: item.currentVersionId,
+    versions: item.versions,
+  });
+}
+
 function opTargetsInstructions(canvas: CanvasContents, op: Operation): boolean {
   switch (op.type) {
     case "item.add":
-      return op.properties?.role === INSTRUCTIONS_ROLE;
-    case "item.edit":
+      return isInstructionsRole(op.properties);
+    case "item.edit": {
+      const target = canvas.items[op.itemId];
+      if (target && isInstructionsItem(target)) return true;
+      return isInstructionsRole(op.patch.properties);
+    }
     case "item.addVersion":
     case "item.setCurrentVersion":
     case "item.pruneVersions":
@@ -133,41 +159,161 @@ function opTargetsInstructions(canvas: CanvasContents, op: Operation): boolean {
       const target = canvas.items[op.itemId];
       return Boolean(target && isInstructionsItem(target));
     }
+    case "item.removeVersion":
+    case "item.restoreVersion": {
+      const target = canvas.items[op.itemId];
+      if (target && isInstructionsItem(target)) return true;
+      return isInstructionsRole(op.patch?.properties);
+    }
     case "item.update": {
       const target = canvas.items[op.itemId];
       if (target && isInstructionsItem(target)) return true;
-      return op.patch.properties?.role === INSTRUCTIONS_ROLE;
+      return isInstructionsRole(op.patch.properties);
     }
     case "items.delete":
       return op.itemIds.some((id) => {
         const target = canvas.items[id];
         return Boolean(target && isInstructionsItem(target));
       });
+    case "item.restore":
+      return hasTrashedInstructions(canvas, [op.itemId]);
+    case "items.restore":
+      return hasTrashedInstructions(canvas, op.itemIds);
+    case "trash.empty":
+      return hasTrashedInstructions(canvas);
+    case "group.change": {
+      const action = op.action;
+      if (action.kind === "content") return opTargetsInstructions(canvas, action.operation);
+      if (action.kind === "insert") return opTargetsInstructions(canvas, action.item);
+      if (action.kind === "delete") {
+        return action.itemIds.some((id) => {
+          const target = canvas.items[id];
+          return Boolean(target && isInstructionsItem(target));
+        });
+      }
+      if (action.kind === "restore") return hasTrashedInstructions(canvas, action.itemIds);
+      if (action.kind === "apply") {
+        return action.change.writes.some((w) => {
+          if (w.kind === "create") return isInstructionsItem(w.item);
+          if (w.kind === "patch") {
+            const before = canvas.items[w.itemId];
+            return Boolean(
+              (w.content !== undefined && before && isInstructionsItem(before)) ||
+                isInstructionsRole(w.content?.properties),
+            );
+          }
+          if (w.kind === "patchTrash") {
+            return Boolean(
+              (w.content !== undefined && hasTrashedInstructions(canvas, [w.itemId])) ||
+                isInstructionsRole(w.content?.properties),
+            );
+          }
+          if (w.kind === "trash") {
+            const before = canvas.items[w.itemId];
+            return Boolean(before && isInstructionsItem(before));
+          }
+          if (w.kind === "restore") return hasTrashedInstructions(canvas, [w.itemId]);
+          return false;
+        });
+      }
+      return false;
+    }
     default:
       return false;
   }
 }
 
+/** Optional actor identity hints resolved by the server from the actor registry. */
+export interface InstructionsGuardOptions {
+  /** Whether the acting actor (or any folded identity) is classified as an agent. */
+  isAgent?: boolean;
+  /** Display name to include in the refusal message. */
+  actorName?: string;
+  /** Operation type label to include in the refusal message. */
+  opType?: string;
+}
+
+function instructionsRefusalMessage(who: string, opType: string): string {
+  return (
+    `Canvas instructions (INSTRUCTIONS.md) are edited by people only — ${who} cannot apply ` +
+    `${opType} to them directly. Propose an edit with \`isocan propose\` or suggest the wording in a comment.`
+  );
+}
+
+/** Whether a canvas state transition creates, modifies, re-roles, deletes, restores, or purges any `INSTRUCTIONS.md` item. */
+export function instructionsStateChanged(before: CanvasContents, after: CanvasContents): boolean {
+  const liveIds = new Set<string>();
+  for (const item of Object.values(before.items)) {
+    if (isInstructionsItem(item)) liveIds.add(item.id);
+  }
+  for (const item of Object.values(after.items)) {
+    if (isInstructionsItem(item)) liveIds.add(item.id);
+  }
+  for (const id of liveIds) {
+    const a = before.items[id];
+    const b = after.items[id];
+    if (!a || !b) return true;
+    if (isInstructionsItem(a) !== isInstructionsItem(b)) return true;
+    if (instructionsFingerprint(a) !== instructionsFingerprint(b)) return true;
+  }
+
+  const trashBefore = new Map<string, Item>();
+  for (const entry of before.trash ?? []) {
+    if (isInstructionsItem(entry.item)) trashBefore.set(entry.item.id, entry.item);
+  }
+  const trashAfter = new Map<string, Item>();
+  for (const entry of after.trash ?? []) {
+    if (isInstructionsItem(entry.item)) trashAfter.set(entry.item.id, entry.item);
+  }
+  if (trashBefore.size !== trashAfter.size) return true;
+  for (const [id, item] of trashBefore) {
+    const next = trashAfter.get(id);
+    if (!next || instructionsFingerprint(item) !== instructionsFingerprint(next)) return true;
+  }
+  return false;
+}
+
 /**
- * **People-only guard for canvas instructions.**
+ * **People-only guard for canvas instructions (op-level preflight).**
  *
- * Enrolled agents (`canvas.agents[actorId]`) and panel extension actors
- * (`ext_…`) cannot directly create, edit, re-role, or delete `INSTRUCTIONS.md`
- * so an agent never silently rewrites its own guardrails. Agents should propose
+ * Enrolled agents (`canvas.agents[actorId]`), registry-classified agent actors
+ * (`opts.isAgent`), and panel extension actors (`ext_…`) cannot directly
+ * create, edit, re-role, delete, restore, or purge `INSTRUCTIONS.md` so an
+ * agent never silently rewrites its own guardrails. Agents should propose
  * edits with `isocan propose` or reply in a comment instead.
  */
 export function instructionsEditRefusal(
   canvas: CanvasContents,
   actorId: string,
   op: Operation,
+  opts?: InstructionsGuardOptions,
 ): string | null {
   const enrolled = canvas.agents?.[actorId];
-  const isAgent = Boolean(enrolled) || actorId.startsWith("ext_");
+  const isAgent = Boolean(opts?.isAgent) || Boolean(enrolled) || actorId.startsWith("ext_");
   if (!isAgent) return null;
   if (!opTargetsInstructions(canvas, op)) return null;
-  const who = enrolled?.actor.name ?? actorId;
-  return (
-    `Canvas instructions (INSTRUCTIONS.md) are edited by people only — ${who} cannot apply ` +
-    `${op.type} to them directly. Propose an edit with \`isocan propose\` or suggest the wording in a comment.`
-  );
+  const who = opts?.actorName ?? enrolled?.actor.name ?? actorId;
+  return instructionsRefusalMessage(who, opts?.opType ?? op.type);
+}
+
+/**
+ * **People-only guard over resolved state transitions.**
+ *
+ * Checked in the server engine immediately after `applyOperation` and before
+ * appending to the oplog so normalized `group.change` writes, parent-group
+ * cascade deletes, materialized design edits, `trash.empty`, and undo/redo
+ * inverses can never bypass `INSTRUCTIONS.md` ownership.
+ */
+export function instructionsStateMutationRefusal(
+  before: CanvasContents,
+  after: CanvasContents,
+  actorId: string,
+  opts?: InstructionsGuardOptions,
+): string | null {
+  if (!instructionsStateChanged(before, after)) return null;
+  const enrolled = before.agents?.[actorId] ?? after.agents?.[actorId];
+  const isAgent = Boolean(opts?.isAgent) || Boolean(enrolled) || actorId.startsWith("ext_");
+  if (!isAgent) return null;
+  const who = opts?.actorName ?? enrolled?.actor.name ?? actorId;
+  return instructionsRefusalMessage(who, opts?.opType ?? "mutation");
 }

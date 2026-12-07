@@ -27,8 +27,9 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { DEFAULT_COMMAND_CATALOGUE, withModuleCommands, type Actor, type CommandMetadata } from "@isocan/core";
+import { type Actor } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
+import { useCommands } from "../../lib/commands.ts";
 import { LOCAL_SLASH_HINTS, runLocalCommand } from "../../lib/localcommands.ts";
 import { postToMain } from "../../lib/mainthread.ts";
 import { chatHiddenNow, openPanel } from "../../lib/panels.ts";
@@ -197,11 +198,7 @@ export function PromptPill({
     setSlashNotice(null);
   }, [canvasId, sharedCanvas]);
 
-  const canonicalCommands = useMemo<CommandMetadata[]>(
-    () => withModuleCommands(DEFAULT_COMMAND_CATALOGUE),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [modulesGeneration, experiments],
-  );
+  const canonicalCommands = useCommands();
 
   const availableSlashCommands = useMemo<PromptSlashCommand[]>(() => {
     const seen = new Set<string>();

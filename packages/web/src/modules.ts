@@ -281,20 +281,32 @@ LIST.push(deferredModule(wireframeActivation, () => import("@isocan/wireframe/we
 LIST.push(deferredModule(lottieActivation, () => import("@isocan/lottie/web") as Promise<{ default: ShellModule }>));
 
 const fetched = new Set<string>();
+const inFlight = new Map<string, Promise<void>>();
 
 /** Import the web half of every experiment that is on and has not arrived. */
 export async function loadExperiments(): Promise<void> {
+  const pending: Promise<void>[] = [];
   for (const [id, load] of Object.entries(EXPERIMENT_HALVES)) {
     if (fetched.has(id) || !experimentOn(id)) continue;
-    fetched.add(id);
-    try {
-      addModule((await load()).default);
-    } catch {
-      // A chunk that will not load is a switch that appears to do nothing,
-      // which is bad — and an app that will not start is worse.
-      fetched.delete(id);
+    let task = inFlight.get(id);
+    if (!task) {
+      task = load()
+        .then((mod) => {
+          addModule(mod.default);
+          fetched.add(id);
+        })
+        .catch(() => {
+          // A chunk that will not load is a switch that appears to do nothing,
+          // which is bad — and an app that will not start is worse.
+        })
+        .finally(() => {
+          inFlight.delete(id);
+        });
+      inFlight.set(id, task);
     }
+    pending.push(task);
   }
+  await Promise.all(pending);
   for (const m of LIST) {
     const gate = BEHIND_EXPERIMENT[moduleSlug(m.core.name)];
     if (gate !== undefined) {

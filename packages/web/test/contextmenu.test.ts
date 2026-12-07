@@ -275,7 +275,7 @@ it("hands keyboard focus to submenu children only after their React commit", () 
   expect(submenu).toMatch(/useLayoutEffect\(\(\) => \{\s*if \(!open \|\| !focusChildren\) return;/);
   expect(submenu).toContain('first?.focus()');
   // Hover asks the menu's aim (lib/menuaim.ts) and never asks for focus.
-  expect(submenu).toContain('onPointerEnter={() => aim.want(entry.label)}');
+  expect(submenu).toContain('onPointerEnter={() => !entry.disabled && aim.want(entry.label)}');
   expect(menu).toContain('parent.dataset.menuIntent = "close"');
   expect(menu).not.toContain('queueMicrotask');
 });

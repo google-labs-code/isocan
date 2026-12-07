@@ -25,6 +25,7 @@ import {
   instructionsItem,
   instructionsProperties,
   instructionsSizeRefusal,
+  instructionsStateMutationRefusal,
   instructionsSummary,
   isInstructionsItem,
   parseInstructionHeadings,
@@ -133,6 +134,34 @@ describe("canvas instructions (INSTRUCTIONS.md)", () => {
     expect(instructionsEditRefusal(canvas, person.id, addInst)).toBeNull();
     expect(instructionsEditRefusal(canvas, person.id, editInst)).toBeNull();
     expect(instructionsEditRefusal(canvas, person.id, delBatch)).toBeNull();
+
+    // Regression: item.edit role hijack, trash ops, group.change content, and registry-classified agents.
+    const editHijack = {
+      type: "item.edit",
+      itemId: "itm_note",
+      expectedVersionId: "ver_1",
+      patch: { properties: { role: INSTRUCTIONS_ROLE } },
+      version: { id: "v2", blobHash: "h", mimeType: "text/markdown", filename: "a.md", size: 1 },
+    } as any;
+    expect(instructionsEditRefusal(canvas, agent.id, editHijack)).toContain("people only");
+    expect(
+      instructionsEditRefusal(canvas, agent.id, {
+        type: "group.change",
+        action: { kind: "content", operation: editHijack },
+      } as any),
+    ).toContain("people only");
+    const withTrash = {
+      ...canvas,
+      trash: [{ item: inst, deletedAt: "2026-01-02T00:00:00.000Z", deletedBy: person }],
+    } as unknown as CanvasContents;
+    expect(instructionsEditRefusal(withTrash, agent.id, { type: "item.restore", itemId: "itm_inst" } as any)).toContain("people only");
+    expect(instructionsEditRefusal(withTrash, agent.id, { type: "trash.empty" } as any)).toContain("people only");
+    expect(instructionsEditRefusal(canvas, "usr_unlisted_bot", editInst, { isAgent: true })).toContain("people only");
+
+    // State-transition guard catches cascade deletes (e.g. deleting parent group).
+    const afterCascade = makeCanvas([note]);
+    expect(instructionsStateMutationRefusal(canvas, afterCascade, "usr_unlisted_bot", { isAgent: true })).toContain("people only");
+    expect(instructionsStateMutationRefusal(canvas, afterCascade, person.id)).toBeNull();
   });
 
   it("surfaces Instructions in contextPieces only when present and renders in ContextGraph", () => {

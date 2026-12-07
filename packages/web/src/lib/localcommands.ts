@@ -73,8 +73,31 @@ const LAZY_MODULE_DIALOGS: Readonly<Record<string, { experiment: string; dialog:
   research: { experiment: "pack.design", dialog: "research-run", label: "Design & Research pack" },
 };
 
+const KNOWN_LEGACY_EXPERIMENTS = new Set([
+  "moodboard",
+  "motion",
+  "critique",
+  "modules.talk",
+  "modules.image",
+  "modules.video",
+  "modules.audio",
+  "modules.model3d",
+  "modules.media-edit",
+  "modules.research",
+  "modules.design-system",
+  "modules.prototype",
+  "modules.describe",
+  "modules.memory",
+  "modules.workspace",
+  "modules.clipper",
+  "modules.anatomy",
+  "modules.workbench",
+]);
+
+let lazyDialogRequest = 0;
+
 function notify(message: string): void {
-  void import("../stores/canvasStore.ts").then((m) => m.flashNotice(message));
+  void import("../stores/canvasStore.ts").then((m) => m.flashNotice(message)).catch(() => {});
 }
 
 function parseOnOff(token: string): boolean | null {
@@ -84,32 +107,45 @@ function parseOnOff(token: string): boolean | null {
 }
 
 function runIfEditable(work: () => void | Promise<void>): void {
-  void import("./capability.ts").then(({ canEditNow }) => {
-    if (!canEditNow()) {
-      notify("This canvas is read-only — cannot make changes here.");
-      return;
-    }
-    void Promise.resolve(work()).catch((err: unknown) => {
-      notify(err instanceof Error ? err.message : String(err));
-    });
-  });
+  void import("./capability.ts")
+    .then(({ canEditNow }) => {
+      if (!canEditNow()) {
+        notify("This canvas is read-only — cannot make changes here.");
+        return;
+      }
+      void Promise.resolve(work()).catch((err: unknown) => {
+        notify(err instanceof Error ? err.message : String(err));
+      });
+    })
+    .catch(() => {});
 }
 
-function openLazyModuleDialog(spec: { experiment: string; dialog: string; label: string }, args: string): void {
-  const ui = useUiStore.getState();
-  if (moduleDialog(spec.dialog)) {
-    ui.openModuleDialog(spec.dialog, args);
-    return;
-  }
-  ui.setExperiment(spec.experiment, true);
-  notify(`Enabled ${spec.label}…`);
-  void import("../modules.ts").then(async (m) => {
-    await m.loadExperiments();
-    if (m.moduleDialog(spec.dialog)) {
-      useUiStore.getState().openModuleDialog(spec.dialog, args);
-    } else {
-      notify(`Could not load ${spec.label} dialog.`);
+function openLazyModuleDialog(
+  spec: { experiment: string; dialog: string; label: string },
+  args: string,
+): void {
+  const token = ++lazyDialogRequest;
+  runIfEditable(() => {
+    const ui = useUiStore.getState();
+    if (moduleDialog(spec.dialog)) {
+      ui.openModuleDialog(spec.dialog, args);
+      return;
     }
+    ui.setExperiment(spec.experiment, true);
+    notify(`Enabled ${spec.label}…`);
+    return import("../modules.ts")
+      .then(async (m) => {
+        await m.loadExperiments();
+        if (lazyDialogRequest !== token) return;
+        if (m.moduleDialog(spec.dialog)) {
+          useUiStore.getState().openModuleDialog(spec.dialog, args);
+        } else {
+          notify(`Could not load ${spec.label} dialog.`);
+        }
+      })
+      .catch(() => {
+        if (lazyDialogRequest === token) notify(`Could not load ${spec.label} dialog.`);
+      });
   });
 }
 
@@ -170,6 +206,7 @@ export function runLocalCommand(
 
   const lazySpec = LAZY_MODULE_DIALOGS[name];
   if (lazySpec) {
+    if (!ctx?.canvasId) return false;
     openLazyModuleDialog(lazySpec, parsed.args);
     return true;
   }
@@ -280,10 +317,12 @@ export function runLocalCommand(
       void Promise.all([
         import("./panels.ts"),
         import("../components/CanvasInstructionsEditor.tsx"),
-      ]).then(([{ openPanel }, { openInstructionsEditor }]) => {
-        openPanel(canvasId, "context");
-        openInstructionsEditor();
-      });
+      ])
+        .then(([{ openPanel }, { openInstructionsEditor }]) => {
+          openPanel(canvasId, "context");
+          openInstructionsEditor(canvasId);
+        })
+        .catch(() => {});
       return true;
     }
     case "open": {
@@ -348,11 +387,31 @@ export function runLocalCommand(
         notify("Usage: /experiment <id> [on|off]");
         return true;
       }
-      const explicit = parseOnOff((parts[1] ?? "").toLowerCase());
-      const next = explicit ?? !ui.experiments.includes(id);
-      ui.setExperiment(id, next);
-      void import("../modules.ts").then((m) => m.loadExperiments());
-      notify(`Experiment ${id}: ${next ? "on" : "off"}`);
+      const modeToken = (parts[1] ?? "").toLowerCase();
+      const explicit = modeToken ? parseOnOff(modeToken) : null;
+      if (modeToken && explicit === null) {
+        notify(`Invalid value "${parts[1]}" — use on or off.`);
+        return true;
+      }
+      void import("./experiments.ts")
+        .then(({ EXPERIMENTS }) => {
+          const valid = EXPERIMENTS.some((e) => e.id === id) || KNOWN_LEGACY_EXPERIMENTS.has(id);
+          if (!valid) {
+            notify(`Unknown experiment "${id}". Valid: ${EXPERIMENTS.map((e) => e.id).join(", ")}`);
+            return;
+          }
+          const current = useUiStore.getState();
+          const next = explicit ?? !current.experiments.includes(id);
+          current.setExperiment(id, next);
+          if (next) {
+            for (const child of EXPERIMENTS) {
+              if (child.under === id && child.withParent) current.setExperiment(child.id, true);
+            }
+          }
+          void import("../modules.ts").then((m) => m.loadExperiments()).catch(() => {});
+          notify(`Experiment ${id}: ${next ? "on" : "off"}`);
+        })
+        .catch(() => {});
       return true;
     }
     case "explain": {
