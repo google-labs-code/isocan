@@ -91,9 +91,11 @@ describe("the actions the app does itself", () => {
     // But the ones that still mean something are there; Lens waits for its experiment.
     expect(home.some((a) => a.id === "switch-canvas")).toBe(true);
     expect(home.some((a) => a.id === "open-lens")).toBe(false);
+    expect(availableActions(ctx()).some((a) => a.id === "open-lens")).toBe(false);
     useUiStore.setState({ experiments: ["lens"] });
     try {
       expect(availableActions(ctx({ canvasId: null })).some((a) => a.id === "open-lens")).toBe(true);
+      expect(availableActions(ctx()).some((a) => a.id === "open-lens")).toBe(true);
     } finally {
       useUiStore.setState({ experiments: [] });
     }
