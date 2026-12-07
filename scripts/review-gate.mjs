@@ -78,10 +78,13 @@ function classifyAgentReview(body, headSha) {
 }
 
 const TRUSTED_ASSOCIATIONS = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
+const TRUSTED_COLLAB_PERMISSIONS = new Set(["admin", "maintain", "write"]);
 
-function isTrustedActor(entry) {
+function isTrustedActor(entry, trustedLogins = new Set()) {
   const assoc = (entry?.author_association || "").toUpperCase();
-  return TRUSTED_ASSOCIATIONS.has(assoc);
+  if (TRUSTED_ASSOCIATIONS.has(assoc)) return true;
+  const login = (entry?.user?.login || "").toLowerCase();
+  return Boolean(login && trustedLogins.has(login));
 }
 
 /**
@@ -92,12 +95,14 @@ function isTrustedActor(entry) {
  *   author: string,
  *   reviews?: Array<{ user?: { login?: string }, author_association?: string, state?: string, commit_id?: string, body?: string, submitted_at?: string }>,
  *   comments?: Array<{ user?: { login?: string }, author_association?: string, body?: string, created_at?: string, updated_at?: string }>,
+ *   trustedLogins?: Iterable<string>,
  * }} input
  * @returns {{ pass: boolean, reason: string }}
  */
-export function evaluateReviewGate({ headSha, author, reviews = [], comments = [] }) {
+export function evaluateReviewGate({ headSha, author, reviews = [], comments = [], trustedLogins = [] }) {
   const shortSha = (headSha || "").slice(0, 7);
   const authorLower = (author || "").toLowerCase();
+  const trustedSet = new Set(Array.from(trustedLogins, (l) => String(l).toLowerCase()).filter(Boolean));
 
   if (TRUSTED_DEP_BOTS.has(authorLower)) {
     return { pass: true, reason: `Trusted dependency bot (${author}); CI-gated` };
@@ -109,7 +114,7 @@ export function evaluateReviewGate({ headSha, author, reviews = [], comments = [
     const login = review?.user?.login;
     const state = (review?.state || "").toUpperCase();
     if (!login || login.toLowerCase() === authorLower) continue;
-    if (!isTrustedActor(review)) continue;
+    if (!isTrustedActor(review, trustedSet)) continue;
     if (state === "APPROVED" || state === "CHANGES_REQUESTED" || state === "DISMISSED") {
       latestByReviewer.set(login, { state, commitId: review?.commit_id || "" });
     }
@@ -129,13 +134,13 @@ export function evaluateReviewGate({ headSha, author, reviews = [], comments = [
   // Agent review comments or reviews from trusted actors targeting headSha (newest wins).
   const entries = [
     ...comments
-      .filter(isTrustedActor)
+      .filter((c) => isTrustedActor(c, trustedSet))
       .map((c) => ({
         body: c?.body || "",
         at: c?.updated_at || c?.created_at || "",
       })),
     ...reviews
-      .filter(isTrustedActor)
+      .filter((r) => isTrustedActor(r, trustedSet))
       .map((r) => ({
         body: r?.body || "",
         at: r?.submitted_at || "",
@@ -171,6 +176,35 @@ function ghJson(endpoint, { paginate = false } = {}) {
   return paginate ? parsed.flat() : parsed;
 }
 
+/**
+ * Resolve repo write/maintain/admin collaborators for logins whose REST
+ * `author_association` is not already in `TRUSTED_ASSOCIATIONS` (for example,
+ * private org members whose comments appear as `CONTRIBUTOR` under Actions'
+ * `GITHUB_TOKEN`). Fails closed on any API error.
+ */
+function resolveTrustedCollaborators(repo, entries) {
+  const candidates = new Set();
+  for (const entry of entries) {
+    if (isTrustedActor(entry)) continue;
+    const login = entry?.user?.login;
+    if (typeof login === "string" && login.length > 0) {
+      candidates.add(login);
+    }
+  }
+  const trusted = new Set();
+  for (const login of candidates) {
+    try {
+      const perm = ghJson(`repos/${repo}/collaborators/${encodeURIComponent(login)}/permission`);
+      if (TRUSTED_COLLAB_PERMISSIONS.has(String(perm?.permission || "").toLowerCase())) {
+        trusted.add(login.toLowerCase());
+      }
+    } catch {
+      // Fail closed: 403/404 or non-collaborator remains untrusted.
+    }
+  }
+  return trusted;
+}
+
 function main() {
   const prIdx = process.argv.indexOf("--pr");
   const prNumber = prIdx >= 0 ? process.argv[prIdx + 1] : process.env.PR_NUMBER;
@@ -189,8 +223,9 @@ function main() {
 
   const reviews = ghJson(`repos/${repo}/pulls/${prNumber}/reviews`, { paginate: true });
   const comments = ghJson(`repos/${repo}/issues/${prNumber}/comments`, { paginate: true });
+  const trustedLogins = resolveTrustedCollaborators(repo, [...reviews, ...comments]);
 
-  const verdict = evaluateReviewGate({ headSha, author, reviews, comments });
+  const verdict = evaluateReviewGate({ headSha, author, reviews, comments, trustedLogins });
   const state = verdict.pass ? "success" : "failure";
   const description = verdict.reason.slice(0, 140);
 
