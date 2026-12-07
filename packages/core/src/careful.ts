@@ -556,9 +556,10 @@ export function assertRunCommandLineFits(cmd: unknown, maxLen = RUN_COMMAND_LINE
 /** Single-player Google Workspace CLIs eligible for private-create bypass (OS1 ADR 0355 `d85c3260`). */
 export const PRIVATE_CREATE_CLIS: ReadonlySet<string> = new Set(["gdocs", "gslides", "gsheets"]);
 
-const SHELL_METACHAR_RE = /[;&|><`$()\\\r\n]/;
+const SHELL_METACHAR_RE = /[;&|><`$()\\\r\n@]/;
+const UNQUOTED_SHELL_EXPANSION_RE = /[{}*?[\]~#!]/;
 const FORBIDDEN_PRIVATE_CREATE_FLAG_RE =
-  /(?:^|\s)(?:--?(?:share|shared|recipient|recipients|to|cc|bcc|folder|parent|file|id|doc|spreadsheet|presentation|impersonate|as|acl|permission|public|anyone|domain)\b|@)/i;
+  /(?:^|\s)--?(?:share|shared|recipient|recipients|to|cc|bcc|folder|parent|file|id|doc|spreadsheet|presentation|impersonate|as|acl|permission|public|anyone|domain)\b/i;
 const ALLOWED_PRIVATE_CREATE_FLAGS = new Set([
   "--title",
   "--json",
@@ -566,13 +567,56 @@ const ALLOWED_PRIVATE_CREATE_FLAGS = new Set([
   "--pageless",
 ]);
 
+function tokenizeStrictShellLine(input: string): string[] | null {
+  const tokens: string[] = [];
+  let current = "";
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    const code = ch.charCodeAt(0);
+    if ((code <= 0x1f && ch !== "\t") || code === 0x7f) return null; // control chars
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      if (inToken) {
+        tokens.push(current);
+        current = "";
+        inToken = false;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) return null; // non-ASCII whitespace (e.g. U+00A0)
+    if (UNQUOTED_SHELL_EXPANSION_RE.test(ch)) return null; // brace/glob/tilde/comment/history expansion
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (quote !== null) return null; // unmatched quote
+  if (inToken) tokens.push(current);
+  return tokens;
+}
+
 /**
  * Strict positive allowlist for single-player private Google Workspace creates
  * under Careful Mode (OS1 ADR 0355 `d85c3260` / `db67b480`):
  * - Always returns `false` on shared canvases (fail closed).
- * - Permits only `gdocs|gslides|gsheets create` with safe title/content flags
- *   (or one `gsheets create <title>` positional), with zero shell chaining,
- *   pipes, redirects, `@` mentions/emails, or sharing/folder/file/impersonation flags.
+ * - Permits only exact bare `gdocs|gslides|gsheets create` (case-sensitive,
+ *   never path-prefixed binaries like `/tmp/evil/gdocs`) with ASCII whitespace,
+ *   balanced quotes, no unquoted shell expansion/glob characters (`{}*?[]~#!`),
+ *   and safe title/content flags (or one `gsheets create <title>` positional),
+ *   with zero shell chaining, pipes, redirects, `@` anywhere, or sharing/folder/
+ *   file/impersonation flags.
  */
 export function isPrivateCreateEligible(
   commandLine: string,
@@ -584,12 +628,13 @@ export function isPrivateCreateEligible(
   if (SHELL_METACHAR_RE.test(trimmed)) return false;
   if (FORBIDDEN_PRIVATE_CREATE_FLAG_RE.test(trimmed)) return false;
 
-  const tokens = trimmed.match(/(?:"[^"]*"|'[^']*'|\S+)/g);
+  const tokens = tokenizeStrictShellLine(trimmed);
   if (!tokens || tokens.length < 2) return false;
 
-  const bin = tokens[0]!.replace(/^.*\//, "").toLowerCase();
+  const bin = tokens[0]!;
+  if (bin.includes("/")) return false;
   if (!PRIVATE_CREATE_CLIS.has(bin)) return false;
-  if (tokens[1]!.toLowerCase() !== "create") return false;
+  if (tokens[1] !== "create") return false;
 
   let positionals = 0;
   for (let i = 2; i < tokens.length; i++) {
@@ -600,6 +645,7 @@ export function isPrivateCreateEligible(
       if (!ALLOWED_PRIVATE_CREATE_FLAGS.has(flag)) return false;
       if (eq === -1 && (flag === "--title" || flag === "--markdown")) {
         if (i + 1 >= tokens.length) return false;
+        if (tokens[i + 1]!.startsWith("-")) return false;
         i++;
       }
     } else {
