@@ -683,7 +683,7 @@ export function sameSpaceName(a: string, b: string): boolean {
  * the home; a replica forwards through its one home. */
 export const SPACES_ROUTE = "/api/spaces";
 
-/** `DELETE` marks it deleted. */
+/** `PATCH` renames it; `DELETE` marks it deleted. */
 export const spaceRoute = (spaceId: string): string =>
   `${SPACES_ROUTE}/${encodeURIComponent(spaceId)}`;
 
@@ -731,6 +731,12 @@ export interface CreateSpaceRequest {
   name: string;
   /** Who is making it — the floor. A badge that claims one actor need not
    * say; one that claims several must. */
+  actorId?: string;
+}
+
+/** Request body for `PATCH /api/spaces/:id` — renames an owned space. */
+export interface RenameSpaceRequest {
+  name: string;
   actorId?: string;
 }
 

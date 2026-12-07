@@ -370,6 +370,7 @@ export interface HomeConnection {
   markSeen(canvasId: string, seq: number, actor?: Actor): Promise<SeenResponse>;
   spaces(): Promise<SpacesResponse>;
   createSpace(name: string, actor?: Actor): Promise<SpaceResponse>;
+  renameSpace(spaceId: string, name: string, actor?: Actor): Promise<SpaceResponse>;
   deleteSpace(spaceId: string, actor?: Actor): Promise<SpaceCanvasResponse>;
   addToSpace(spaceId: string, canvasId: string, actor?: Actor): Promise<SpaceCanvasResponse>;
   removeFromSpace(spaceId: string, canvasId: string, actor?: Actor): Promise<SpaceCanvasResponse>;
@@ -2074,6 +2075,14 @@ export class HomeLink implements HomeConnection {
   async createSpace(name: string, actor?: Actor): Promise<SpaceResponse> {
     if (actor) await this.ensureClaim(actor);
     return this.api<SpaceResponse>("POST", SPACES_ROUTE, {
+      name,
+      ...(actor ? { actorId: actor.id } : {}),
+    });
+  }
+
+  async renameSpace(spaceId: string, name: string, actor?: Actor): Promise<SpaceResponse> {
+    if (actor) await this.ensureClaim(actor);
+    return this.api<SpaceResponse>("PATCH", spaceRoute(spaceId), {
       name,
       ...(actor ? { actorId: actor.id } : {}),
     });

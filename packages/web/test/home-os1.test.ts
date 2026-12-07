@@ -1,0 +1,277 @@
+// @vitest-environment jsdom
+
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, createElement as h } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import type { Actor, Canvas, SpacesResponse } from "@isocan/core";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const mocks = vi.hoisted(() => ({
+  canvases: [] as Canvas[],
+  spaces: { spaces: [] } as SpacesResponse,
+  presence: { where: [] as Array<{ canvasId: string; actorId: string; kind?: string; status?: string }> },
+  sendOp: vi.fn(),
+  renameSpace: vi.fn(),
+}));
+
+const never = <T,>() => new Promise<T>(() => {});
+
+vi.mock("../src/lib/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/api.ts")>()),
+  listCanvases: () => Promise.resolve(mocks.canvases),
+  fetchTakedowns: () => Promise.resolve([]),
+  fetchPresenceWhere: () => Promise.resolve(mocks.presence),
+  fetchHomes: () => never(),
+  sendOp: (...args: unknown[]) => mocks.sendOp(...args),
+}));
+
+vi.mock("../src/lib/api-access.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/api-access.ts")>()),
+  listSpaces: () => Promise.resolve(mocks.spaces),
+  renameSpace: (...args: unknown[]) => mocks.renameSpace(...args),
+}));
+
+vi.mock("../src/components/PublicCatalogue.tsx", () => ({ PublicCatalogue: () => null }));
+vi.mock("../src/components/Inbox.tsx", () => ({ Inbox: () => null }));
+vi.mock("../src/components/GroupsPanel.tsx", () => ({ GroupsPanel: () => null }));
+vi.mock("../src/components/HomeCanvasThumb.tsx", () => ({
+  HomeCanvasThumb: ({ title }: { title: string }) => h("div", { className: "home-card-thumb" }, title || "Untitled"),
+}));
+
+const { CanvasListPage } = await import("../src/pages/CanvasListPage.tsx");
+const { useUiStore } = await import("../src/stores/uiStore.ts");
+
+const acme: Actor = { id: "usr_acme", name: "Acme" };
+const makeCanvas = (id: string, title: string, updatedAt = "2026-12-07T20:00:00.000Z"): Canvas =>
+  ({
+    id,
+    title,
+    createdAt: "2026-12-07T19:00:00.000Z",
+    updatedAt,
+    createdBy: acme,
+    updatedBy: acme,
+    ownerId: acme.id,
+  }) as unknown as Canvas;
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
+  localStorage.clear();
+  window.history.replaceState(null, "", "/");
+  useUiStore.setState({ settingsOpen: false });
+  mocks.canvases = [
+    makeCanvas("cnv_one", "Acme roadmap", "2026-12-07T21:00:00.000Z"),
+    makeCanvas("cnv_two", "Test notes", "2026-12-07T20:00:00.000Z"),
+  ];
+  mocks.spaces = {
+    spaces: [
+      {
+        id: "spc_design",
+        name: "Acme Workspace",
+        createdBy: acme.id,
+        canvasIds: ["cnv_one"],
+        createdAt: "2026-12-07T18:00:00.000Z",
+      },
+    ],
+  } as unknown as SpacesResponse;
+  mocks.presence = { where: [{ canvasId: "cnv_one", actorId: "cli_bot", kind: "cli", status: "editing" }] };
+  mocks.sendOp.mockReset().mockResolvedValue(undefined);
+  mocks.renameSpace.mockReset().mockResolvedValue(undefined);
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+const flush = async () => {
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+};
+
+const renderPage = async () => {
+  await act(async () => {
+    root.render(h(MemoryRouter, null, h(CanvasListPage, { actor: acme, onIdentity: () => {} })));
+  });
+  await flush();
+};
+
+const setInputValue = (input: HTMLInputElement, value: string) => {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+describe("OS1 Home view", () => {
+  it("shows always-visible filter chips with live Working now count, filters by search, and toggles Grid/List", async () => {
+    await renderPage();
+
+    const chips = [...host.querySelectorAll(".home-filter-chip")].map((el) => el.textContent?.trim());
+    expect(chips).toEqual(["All", "Working now (1)", "Needs you (0)", "Shared with me", "Archived"]);
+
+    const workingChip = [...host.querySelectorAll<HTMLButtonElement>(".home-filter-chip")].find((b) =>
+      b.textContent?.includes("Working now"),
+    )!;
+    await act(async () => workingChip.click());
+    expect(host.querySelectorAll(".canvas-space h3").length).toBe(1);
+    expect(host.querySelector(".canvas-space h3")?.textContent).toContain("Acme roadmap");
+
+    const allChip = host.querySelector<HTMLButtonElement>(".home-filter-chip")!;
+    await act(async () => allChip.click());
+
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search canvases"]')!;
+    await act(async () => setInputValue(search, "Test"));
+    expect([...host.querySelectorAll(".canvas-space h3")].map((n) => n.textContent)).toEqual(["Test notes"]);
+    await act(async () => setInputValue(search, ""));
+
+    const listBtn = host.querySelector<HTMLButtonElement>('button[aria-label="List view"]')!;
+    await act(async () => listBtn.click());
+    expect(localStorage.getItem("isocan.home.view.v1")).toBe("list");
+    expect(host.querySelector(".canvas-grid.is-list")).not.toBeNull();
+  });
+
+  it("reveals the bulk bar on multi-select, opens the card menu without hover-peek, and opens Settings from the corner button", async () => {
+    await renderPage();
+
+    expect(host.querySelector(".card-peek")).toBeNull();
+    const checkbox = host.querySelector<HTMLInputElement>('input[aria-label="Select Acme roadmap"]')!;
+    await act(async () => checkbox.click());
+    const bulkBar = host.querySelector('[aria-label="Selected canvases actions"]');
+    expect(bulkBar?.textContent).toContain("1 selected");
+
+    const menuBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Acme roadmap"]')!;
+    await act(async () => menuBtn.click());
+    const menu = host.querySelector('.home-card-menu[role="menu"]');
+    expect(menu?.textContent).toContain("Archive");
+    expect(menu?.textContent).toContain("Delete");
+
+    const settingsFab = host.querySelector<HTMLButtonElement>('button.home-settings-fab[aria-label="Settings"]')!;
+    await act(async () => settingsFab.click());
+    expect(useUiStore.getState().settingsOpen).toBe(true);
+  });
+
+  it("renames a workspace inline and creates an Untitled canvas inside that workspace", async () => {
+    await renderPage();
+
+    const renameBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Rename Acme Workspace"]')!;
+    await act(async () => renameBtn.click());
+    const renameInput = host.querySelector<HTMLInputElement>('input[aria-label="Rename workspace"]')!;
+    await act(async () => setInputValue(renameInput, "Test Studio"));
+    const form = renameInput.closest("form")!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(mocks.renameSpace).toHaveBeenCalledWith("spc_design", "Test Studio", acme.id);
+
+    const workspaceSection = [...host.querySelectorAll(".canvas-space")].find(
+      (sec) => sec.querySelector("h2")?.textContent === "Acme Workspace",
+    )!;
+    const newBtn = [...workspaceSection.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.includes("New canvas"),
+    )!;
+    await act(async () => newBtn.click());
+    await flush();
+    expect(mocks.sendOp).toHaveBeenCalledWith(
+      null,
+      acme,
+      expect.objectContaining({ type: "project.create", title: "Untitled" }),
+      undefined,
+      undefined,
+      "spc_design",
+    );
+  });
+
+  it("requires two-step confirmation for bulk Delete, skips non-owned canvases, handles per-item errors, and clears selection on filter change", async () => {
+    const peer: Actor = { id: "usr_peer", name: "Test Peer" };
+    mocks.canvases = [
+      makeCanvas("cnv_one", "Acme roadmap", "2026-12-07T21:00:00.000Z"),
+      makeCanvas("cnv_two", "Test notes", "2026-12-07T20:00:00.000Z"),
+      {
+        id: "cnv_shared",
+        title: "Shared deck",
+        createdAt: "2026-12-07T19:00:00.000Z",
+        updatedAt: "2026-12-07T19:30:00.000Z",
+        createdBy: peer,
+        updatedBy: peer,
+      } as unknown as Canvas,
+    ];
+    await renderPage();
+
+    // Selecting then changing search clears selection so hidden canvases cannot be deleted.
+    const boxOne = host.querySelector<HTMLInputElement>('input[aria-label="Select Acme roadmap"]')!;
+    await act(async () => boxOne.click());
+    expect(host.querySelector('[aria-label="Selected canvases actions"]')).not.toBeNull();
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search canvases"]')!;
+    await act(async () => setInputValue(search, "Test"));
+    expect(host.querySelector('[aria-label="Selected canvases actions"]')).toBeNull();
+    await act(async () => setInputValue(search, ""));
+
+    // Select 2 owned + 1 non-owned canvas.
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Select Acme roadmap"]')!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Select Test notes"]')!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Select Shared deck"]')!.click());
+
+    const bulkBar = () => host.querySelector('[aria-label="Selected canvases actions"]')!;
+    const findBtn = (label: string) =>
+      [...bulkBar().querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
+
+    // First click asks for confirmation without calling sendOp.
+    await act(async () => findBtn("Delete")!.click());
+    expect(mocks.sendOp).not.toHaveBeenCalled();
+    expect(findBtn("Really delete 2?")).toBeDefined();
+
+    // Keep cancels cleanly.
+    await act(async () => findBtn("Keep")!.click());
+    expect(mocks.sendOp).not.toHaveBeenCalled();
+    expect(findBtn("Delete")).toBeDefined();
+
+    // Confirm runs only on owned canvases and reports partial failure cleanly.
+    mocks.sendOp
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("boom"));
+    await act(async () => findBtn("Delete")!.click());
+    await act(async () => findBtn("Really delete 2?")!.click());
+    await flush();
+
+    expect(mocks.sendOp).toHaveBeenCalledTimes(2);
+    expect(mocks.sendOp).not.toHaveBeenCalledWith("cnv_shared", expect.anything(), expect.anything());
+    expect(host.querySelector(".canvases-error")?.textContent).toContain("Deleted 1 of 2");
+    expect(host.querySelector(".canvases-error")?.textContent).toContain("skipped 1 you do not own");
+  });
+});

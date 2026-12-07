@@ -279,7 +279,7 @@ describe("behind the experiment", () => {
 
   it("hides the home screen link until the experiment is on", () => {
     expect(canvasList).toContain('const lensOn = useUiStore((s) => s.experiments.includes("lens"))');
-    expect(canvasList).toMatch(/\{lensOn && \(\s*<Link className="btn quiet" to="\/lens">/);
+    expect(canvasList).toMatch(/\{lensOn && \(\s*<Link className="[^"]*" to="\/lens"/);
   });
 
   it("does not mount the page body or fetch canvases while the experiment is off", () => {

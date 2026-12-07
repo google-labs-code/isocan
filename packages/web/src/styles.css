@@ -1232,6 +1232,15 @@ img { height: auto; }
    the leading side, and a trailing space here would double the gap the faces
    are meant to sit against. */
 .presence-cluster .conn { margin-left: 4px; margin-right: 0; }
+.btn.share-pill {
+  background: var(--ink);
+  color: var(--card);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn.share-pill:hover:not(:disabled) {
+  opacity: 0.9;
+}
 /* Hover is the same story: a flat button gets a chip behind it, and one that
    already carries a fill keeps its own — otherwise `--accent-ink` ends up on
    `--chip`, which is white on pale grey. */
@@ -3221,19 +3230,19 @@ img { height: auto; }
 .module-overlay:not(:has(> :not(.float-handle))) { display: none; }
 
 .tool-rail {
-  position: absolute; right: var(--edge); top: var(--edge); bottom: var(--edge);
+  position: absolute; left: var(--edge); top: var(--edge); bottom: var(--edge);
   margin: auto 0; height: fit-content; z-index: var(--z-float);
   display: flex; flex-direction: column; gap: 4px; padding: 6px;
-  border-radius: 16px;
+  border-radius: 999px;
 }
 .tool-btn {
   position: relative; /* the tip hangs off the button, not the rail */
   display: flex; align-items: center; justify-content: center;
-  width: 38px; height: 38px; border-radius: 11px;
+  width: 38px; height: 38px; border-radius: 999px;
   background: none; border: 1px solid transparent; color: var(--ink-muted);
 }
 .tool-btn:hover { background: var(--glass-chip-hover); color: var(--ink); }
-.tool-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tool-btn.active { background: var(--ink); border-color: var(--ink); color: var(--card); }
 /* The rail's tooltips, drawn rather than left to `title` — the same reason
    `.fullscreen-btn::after` gives: the native tip waits about a second,
    appears at the pointer, and takes no styling. Here it had a third fault.
@@ -3257,8 +3266,8 @@ img { height: auto; }
    its way to the control it describes. */
 .tool-btn[data-tip]::after {
   content: attr(data-tip);
-  position: absolute; right: calc(100% + 12px); top: 50%;
-  transform: translate(4px, -50%);
+  position: absolute; left: calc(100% + 12px); top: 50%;
+  transform: translate(-4px, -50%);
   width: max-content; max-width: 220px; padding: 5px 10px; border-radius: 9px;
   white-space: pre-line; text-align: left;
   background: var(--card); border: 1px solid var(--line); color: var(--ink);
@@ -3268,14 +3277,13 @@ img { height: auto; }
   transition: opacity 0.1s ease, transform 0.1s ease;
 }
 /* The chevron: a square wearing two of the tip's borders, turned so its
-   corner meets the button. It sits over the tip's right edge (z 2 over 1),
-   so the edge it crosses is its own. */
+   corner meets the button. */
 .tool-btn[data-tip]::before {
   content: "";
-  position: absolute; right: calc(100% + 8px); top: 50%;
+  position: absolute; left: calc(100% + 8px); top: 50%;
   width: 8px; height: 8px;
-  transform: translate(4px, -50%) rotate(45deg);
-  background: var(--card); border-right: 1px solid var(--line); border-top: 1px solid var(--line);
+  transform: translate(-4px, -50%) rotate(45deg);
+  background: var(--card); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line);
   opacity: 0; pointer-events: none; z-index: 2;
   transition: opacity 0.1s ease, transform 0.1s ease;
 }
@@ -3335,53 +3343,68 @@ img { height: auto; }
    rather than what the Pen is dipped in. */
 .identity-colors { display: flex; align-items: center; gap: 8px; padding: 2px 0 4px; }
 
-/* ---------- bottom-right navigation (zoom + history) ---------- */
+/* ---------- bottom-right vertical navigation (zoom + follow the work) ---------- */
 .zoom-controls {
   position: absolute; right: var(--edge); bottom: var(--edge); z-index: var(--z-float);
-  display: flex; align-items: center; justify-content: flex-end; gap: 5px; padding: 5px 7px;
-  border-radius: 12px;
-  /* Its own height, declared, so the minimap can clear it on a narrow window
-     without a second opinion about how tall this is (`--zoom-row`). */
+  display: flex; flex-direction: column; align-items: center; gap: var(--pill-inset);
+  padding: var(--pill-inset);
+  border-radius: 999px;
+  /* Keeps --zoom-row min-height contract for narrow-viewport clearance guards. */
   box-sizing: border-box; min-height: var(--zoom-row);
 }
-/* Keep the zoom pill stationary and the restored buttons un-squished while
-   `.zoom-controls` smoothly widens leftward to receive undo and redo. */
 .zoom-controls > * { flex: none; }
 .zoom-controls .btn:not(.primary):not(.active) {
-  background: var(--glass-chip); border-color: var(--glass-border);
+  background: none; border-color: transparent;
 }
 .zoom-controls .btn:not(.primary):not(.active):hover {
   background: var(--glass-chip-hover);
 }
-.zoom-group { position: relative; display: flex; align-items: center; gap: 1px; }
-.zoom-step {
-  background: none; border: none; color: var(--ink-muted);
-  font-size: 15px; padding: 3px 8px; border-radius: 6px; line-height: 1;
+.zoom-btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0;
+  border-radius: 999px; border: 1px solid transparent;
+  background: none; color: var(--ink-muted);
+  font-size: 16px; line-height: 1; cursor: pointer;
 }
-.zoom-step:hover { background: var(--glass-chip-hover); color: var(--ink); }
-.zoom-pct {
-  min-width: 50px; text-align: center; font-variant-numeric: tabular-nums;
-  font-size: 12px; color: var(--ink); background: var(--glass-chip);
-  border: 1px solid var(--glass-border); border-radius: 999px; padding: 4px 10px;
+.zoom-btn:hover { background: var(--glass-chip-hover); color: var(--ink); }
+.zoom-follow.active {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
 }
-.zoom-pct:hover, .zoom-pct.active { border-color: var(--accent); }
-.zoom-menu {
-  position: absolute; bottom: calc(100% + 8px); right: 0; z-index: var(--z-popover);
-  min-width: 216px; padding: 5px;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-border); border-radius: 10px;
-  box-shadow: var(--shadow-glass);
+.zoom-sep { width: 18px; height: 1px; background: var(--glass-border); }
+.zoom-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute; right: calc(100% + 12px); top: 50%;
+  transform: translate(4px, -50%);
+  width: max-content; max-width: 240px; padding: var(--pill-inset) var(--radius);
+  border-radius: var(--radius);
+  white-space: pre-line; text-align: left;
+  background: var(--card); border: 1px solid var(--line); color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px; line-height: 1.35; font-weight: 400;
+  opacity: 0; pointer-events: none; z-index: 1;
+  transition: opacity 0.1s ease, transform 0.1s ease;
 }
-.zoom-menu-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 20px;
-  width: 100%; padding: 7px 10px; border-radius: 6px;
-  background: none; border: none; color: var(--ink); font-size: 13px; text-align: left;
+.zoom-btn[data-tip]::before {
+  content: "";
+  position: absolute; right: calc(100% + 8px); top: 50%;
+  width: 8px; height: 8px;
+  transform: translate(4px, -50%) rotate(45deg);
+  background: var(--card); border-right: 1px solid var(--line); border-top: 1px solid var(--line);
+  opacity: 0; pointer-events: none; z-index: 2;
+  transition: opacity 0.1s ease, transform 0.1s ease;
 }
-.zoom-menu-row:hover:enabled { background: var(--glass-chip-hover); }
-.zoom-menu-row:disabled { opacity: 0.4; cursor: default; }
-.zoom-menu-keys { color: var(--ink-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.zoom-btn[data-tip]:hover::after,
+.zoom-btn[data-tip]:hover::before { opacity: 1; transition-delay: 0.2s; }
+.zoom-btn[data-tip]:focus-visible::after,
+.zoom-btn[data-tip]:focus-visible::before { opacity: 1; transition-delay: 0s; }
+.zoom-btn[data-tip]:hover::after,
+.zoom-btn[data-tip]:focus-visible::after { transform: translate(0, -50%); }
+.zoom-btn[data-tip]:hover::before,
+.zoom-btn[data-tip]:focus-visible::before { transform: translate(0, -50%) rotate(45deg); }
+.zoom-btn[data-tip]:active::after,
+.zoom-btn[data-tip]:active::before { opacity: 0; transition: none; }
 
 /* ---------- trash panel ---------- */
 .trash-panel {

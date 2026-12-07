@@ -3565,6 +3565,20 @@ spaceCommand
   );
 
 spaceCommand
+  .command("rename <name> <new-name>")
+  .description("Rename a space you own, keeping its id, canvases, and sharing rows")
+  .action(
+    run(async (name: string, newName: string, _opts: unknown, cmd: Command) => {
+      const ctx = await ctxOf(cmd);
+      const writeCtx = await ownerCtx(ctx, "space");
+      const space = await resolveSpace(ctx, name);
+      const { space: updated } = await writeCtx.client.renameSpace(space.id, newName, writeCtx.actor.id);
+      if (ctx.json) return printJson(updated);
+      console.log(`renamed the space ${space.name} -> ${updated.name} (${updated.id})`);
+    }),
+  );
+
+spaceCommand
   .command("rm <name>")
   .alias("delete")
   .description("Delete a space — every canvas stays, with its own sharing; the space's rows stop reaching them")

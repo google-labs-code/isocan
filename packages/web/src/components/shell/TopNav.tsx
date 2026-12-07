@@ -15,84 +15,126 @@
  */
 
 import "./TopNav.css";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
-
-const SettingsShell = lazy(() => import("./SettingsShell.tsx"));
 import { useLocation, useMatch, useNavigate } from "react-router-dom";
 import {
   CANVAS_ROUTE,
   MODULE_PAGE_ROUTE,
   MOTION_RENDER_ROUTE,
+  atLeast,
   canvasPath,
+  fuzzyMatch,
+  isShelved,
+  isSpaceLive,
   newCanvasId,
-  newSince,
+  ownsCanvas,
+  ownsSpace,
+  shelvePatch,
+  spaceNameRefusal,
   type Actor,
+  type Canvas,
+  type Space,
 } from "@isocan/core";
-import {
-  PROJECT_TABS_STORAGE_KEY,
-  activateProjectTab,
-  closeProjectTab,
-  focusNextProjectTab,
-  openProjectTab,
-  parseProjectTabs,
-  renameProjectTab,
-  serializeProjectTabs,
-  setProjectTabActivity,
-  type ProjectTabsState,
-  type TabActivity,
-} from "@isocan/core/project-tabs";
-import { sendOp } from "../../lib/api.ts";
-import { useCanvasStore } from "../../stores/canvasStore.ts";
-import { useInboxStore } from "../../stores/inboxStore.ts";
+import { listCanvases, sendOp } from "../../lib/api.ts";
+import { useDismissOnOutside } from "../../lib/dismiss.ts";
+import { sendEchoed, useCanvasStore } from "../../stores/canvasStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { HomeGlyph } from "../Glyphs.tsx";
 
-function loadStoredTabs(): ProjectTabsState {
-  try {
-    return parseProjectTabs(localStorage.getItem(PROJECT_TABS_STORAGE_KEY));
-  } catch {
-    return parseProjectTabs(null);
-  }
-}
+const SettingsShell = lazy(() => import("./SettingsShell.tsx"));
 
-function saveStoredTabs(state: ProjectTabsState): void {
-  try {
-    localStorage.setItem(PROJECT_TABS_STORAGE_KEY, serializeProjectTabs(state));
-  } catch {
-    // Storage unavailable (private mode); keep tabs in memory for this session.
-  }
-}
+const PERSONAL_LABEL = "Personal";
 
-/** Props for the lazy Stitch top navigation pill. */
+/** Virtual filter target representing ungrouped canvases ("Personal") or all workspaces on Home. */
+export type WorkspaceSelection = "all" | "personal" | string;
+
+/** Props for the lazy OS1-style top-left navigation pill and workspace/canvas switcher. */
 export interface TopNavProps {
   actor: Actor;
-  /** Optional right-cluster controls mounted inside the top pill. */
+  /** Optional right-cluster controls mounted inside the standalone top pill. */
   rightSlot?: ReactNode;
-  /** When true, renders inline inside Toolbar's top-left pill instead of a second fixed pill. */
+  /** When true, renders inline inside Toolbar's or Home's top-left floating pill. */
   inline?: boolean;
-  /** Optional canvas menu button (`···`) appended to the inline tab strip. */
+  /** Optional menu trigger (`≡`) mounted between Home and the switcher pill. */
   moreSlot?: ReactNode;
-  /** Optional external control for opening SettingsShell from Toolbar's right pill. */
+  /** Optional external control for opening SettingsShell. */
   settingsOpen?: boolean;
   /** Called when externally controlled SettingsShell closes. */
   onSettingsClose?: () => void;
-  /** Optional controlled initial tab state (useful in tests). */
-  initialState?: ProjectTabsState;
   /** Optional navigation override (defaults to react-router `navigate`). */
   onNavigate?: (path: string) => void;
   /** Optional create-canvas handler override. */
-  onCreateCanvas?: () => Promise<{ id: string; title: string } | null>;
+  onCreateCanvas?: (opts?: { title?: string; spaceId?: string | null }) => Promise<{ id: string; title: string } | null>;
   /** Optional rename handler override. */
   onRenameCanvas?: (id: string, title: string) => Promise<void> | void;
-  /** When true, creating a new canvas via `+` seeds the Welcome to Open Stitch card. */
+  /** When true, creating a new canvas seeds the Welcome card. */
   seedWelcome?: boolean;
+  /** Optional pre-loaded canvases (passed by Home to avoid duplicate fetches). */
+  canvases?: Canvas[];
+  /** Optional pre-loaded spaces/workspaces (passed by Home to avoid duplicate fetches). */
+  spaces?: Space[];
+  /** Selected workspace filter when rendered on Home (`/`). */
+  activeSpace?: WorkspaceSelection;
+  /** Called when a user picks a workspace heading on Home (`/`). */
+  onSelectSpace?: (selection: WorkspaceSelection) => void;
+  /** Called after the switcher mutates spaces (create/rename/delete/move). */
+  onSpacesChanged?: () => void;
+  /** Called after the switcher mutates canvases (create/rename/archive/delete). */
+  onCanvasesChanged?: () => void;
+  /** Optional handler to open the share popover for a workspace. */
+  onShareSpace?: (space: Space) => void;
+}
+
+const FOLDER_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+    <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+  </svg>
+);
+
+const FOLDER_PLUS_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+    <path d="M8 7v3.2M6.4 8.6h3.2" />
+  </svg>
+);
+
+const CHEVRON_DOWN = (
+  <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m4.5 6.25 3.5 3.5 3.5-3.5" />
+  </svg>
+);
+
+const SEARCH_ICON = (
+  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <circle cx="7" cy="7" r="4.25" />
+    <path d="m10.2 10.2 3.3 3.3" />
+  </svg>
+);
+
+const CHECK_ICON = (
+  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="m3.5 8.5 3 3 6-6.5" />
+  </svg>
+);
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 /**
- * Compact Stitch-pill top navigation bar with persistent closable project tabs,
- * live activity marks, inline rename, keyboard arrow traversal, `+` new canvas,
- * and Hide-UI restore affordance.
+ * OS1-aligned top-left navigation capsule (`[Home] [≡] [Workspace  Canvas ▾]`)
+ * with filter-or-create workspace/canvas switcher dropdown, plus Hide-UI restore
+ * pill and lazy Settings dialog.
  */
 export function TopNav({
   actor,
@@ -101,11 +143,17 @@ export function TopNav({
   moreSlot,
   settingsOpen: controlledSettingsOpen,
   onSettingsClose,
-  initialState,
   onNavigate,
   onCreateCanvas,
   onRenameCanvas,
   seedWelcome = false,
+  canvases: propCanvases,
+  spaces: propSpaces,
+  activeSpace = "all",
+  onSelectSpace,
+  onSpacesChanged,
+  onCanvasesChanged,
+  onShareSpace,
 }: TopNavProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -113,28 +161,69 @@ export function TopNav({
   const onModulePage = Boolean(useMatch(MODULE_PAGE_ROUTE));
   const onMotionRender = Boolean(useMatch(MOTION_RENDER_ROUTE));
 
+  const onHome = pathname === "/";
   const activeCanvasId = canvasMatch?.params.canvasId ?? null;
   const record = useCanvasStore((s) => s.record);
   const queueLen = useCanvasStore((s) => s.queue.length);
   const activeWorking = useCanvasStore((s) =>
-    s.sessions.some((session) => Boolean(session.status) || (session.actor.id !== actor.id && Boolean(session.label))),
+    s.sessions.some(
+      (session) => Boolean(session.status) || (session.actor.id !== actor.id && Boolean(session.label)),
+    ),
   );
   const capability = useCanvasStore((s) => s.capability);
+  const canCreate = capability !== "view" || onHome;
 
-  const inbox = useInboxStore((s) => (s.actorId === actor.id ? s.data : null));
   const uiHidden = useUiStore((s) => s.uiHidden);
   const toggleUiHidden = useUiStore((s) => s.toggleUiHidden);
   const setUiHidden = useUiStore((s) => s.setUiHidden);
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
   const storeSettingsOpen = useUiStore((s) => s.settingsOpen);
 
-  const [tabsState, setTabsState] = useState<ProjectTabsState>(() => initialState ?? loadStoredTabs());
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [draftTitle, setDraftTitle] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [fetchedCanvases, setFetchedCanvases] = useState<Canvas[]>([]);
+  const [fetchedSpaces, setFetchedSpaces] = useState<Space[]>([]);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+  const [errMsg, setErrMsg] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const closingIdRef = useRef<string | null>(null);
+
+  const [newSpaceOpen, setNewSpaceOpen] = useState(false);
+  const [newSpaceName, setNewSpaceName] = useState("");
+
+  const [menuSpaceId, setMenuSpaceId] = useState<string | null>(null);
+  const [confirmDeleteSpaceId, setConfirmDeleteSpaceId] = useState<string | null>(null);
+  const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
+  const [spaceDraft, setSpaceDraft] = useState("");
+
+  const [menuCanvasId, setMenuCanvasId] = useState<string | null>(null);
+  const [confirmDeleteCanvasId, setConfirmDeleteCanvasId] = useState<string | null>(null);
+  const [renamingCanvasId, setRenamingCanvasId] = useState<string | null>(null);
+  const [canvasDraft, setCanvasDraft] = useState("");
+  const [movingCanvasId, setMovingCanvasId] = useState<string | null>(null);
+
+  const filterRef = useRef<HTMLInputElement>(null);
+
+  const resetMenus = useCallback(() => {
+    setErrMsg(null);
+    setMenuSpaceId(null);
+    setConfirmDeleteSpaceId(null);
+    setRenamingSpaceId(null);
+    setMenuCanvasId(null);
+    setConfirmDeleteCanvasId(null);
+    setRenamingCanvasId(null);
+    setMovingCanvasId(null);
+    setNewSpaceOpen(false);
+    setNewSpaceName("");
+  }, []);
+
+  const closeDropdown = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+    resetMenus();
+  }, [resetMenus]);
+
+  const switcherRef = useDismissOnOutside<HTMLDivElement>(open, closeDropdown);
 
   const go = useCallback(
     (path: string) => {
@@ -144,73 +233,133 @@ export function TopNav({
     [navigate, onNavigate],
   );
 
-  const commitTabs = useCallback((updater: (prev: ProjectTabsState) => ProjectTabsState) => {
-    setTabsState((prev) => {
-      const next = updater(prev);
-      saveStoredTabs(next);
-      return next;
-    });
-  }, []);
-
-  // Sync the currently open canvas route + record title into the persistent tab strip.
-  const recordId = record?.id;
-  const recordTitle = record?.title;
-  useEffect(() => {
-    if (pathname === "/") {
-      closingIdRef.current = null;
-      commitTabs((prev) => (prev.activeId === null ? prev : activateProjectTab(prev, null)));
-      return;
-    }
-    if (!activeCanvasId) return;
-    if (closingIdRef.current === activeCanvasId) return;
-    closingIdRef.current = null;
-    const title = recordId === activeCanvasId ? recordTitle ?? null : null;
-    commitTabs((prev) => {
-      const existing = prev.tabs.find((t) => t.id === activeCanvasId);
-      const nextTitle = title ?? existing?.title ?? "Untitled";
-      if (existing && prev.activeId === activeCanvasId && existing.title === nextTitle) return prev;
-      return openProjectTab(prev, { id: activeCanvasId, title: nextTitle, now: Date.now() });
-    });
-  }, [activeCanvasId, pathname, recordId, recordTitle, commitTabs]);
-
-  // Reflect live saving / working / unread activity states onto open tabs.
-  const unreadCanvases = useMemo(() => {
-    if (!inbox) return new Set<string>();
-    return new Set(newSince(inbox.entries, inbox.marks).map((entry) => entry.canvasId));
-  }, [inbox]);
-
-  useEffect(() => {
-    setTabsState((prev) => {
-      let next = prev;
-      for (const tab of prev.tabs) {
-        let activity: TabActivity = "idle";
-        if (tab.id === activeCanvasId && queueLen > 0) {
-          activity = "saving";
-        } else if (tab.id === activeCanvasId && activeWorking) {
-          activity = "working";
-        } else if (unreadCanvases.has(tab.id)) {
-          activity = "unread";
-        }
-        next = setProjectTabActivity(next, tab.id, activity);
+  const refreshRemote = useCallback(
+    async (signal?: AbortSignal) => {
+      const needCanvases = propCanvases === undefined;
+      const needSpaces = propSpaces === undefined;
+      if (!needCanvases && !needSpaces) return;
+      try {
+        const [nextCanvases, nextSpaces] = await Promise.all([
+          needCanvases ? listCanvases(signal).catch(() => null) : Promise.resolve(null),
+          needSpaces
+            ? import("../../lib/api-access.ts")
+                .then((m) => m.listSpaces(signal))
+                .then((r) => r.spaces)
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (signal?.aborted) return;
+        if (nextCanvases) setFetchedCanvases(nextCanvases);
+        if (nextSpaces) setFetchedSpaces(nextSpaces);
+      } catch {
+        // Offline or unreachable — keep existing state quietly.
       }
-      return next;
-    });
-  }, [activeCanvasId, queueLen, activeWorking, unreadCanvases]);
+    },
+    [propCanvases, propSpaces],
+  );
 
-  const navHidden = onMotionRender || onModulePage || capability === "view" || uiHidden;
-  const onHome = pathname === "/";
+  // Load workspace membership on canvas mount so the trigger names the right workspace.
+  useEffect(() => {
+    if (propSpaces !== undefined && !open) return;
+    if (!activeCanvasId && !open) return;
+    const ac = new AbortController();
+    void refreshRemote(ac.signal);
+    return () => ac.abort();
+  }, [activeCanvasId, open, propSpaces, refreshRemote]);
 
   useEffect(() => {
-    if (navHidden || onHome || !tabsState.activeId) return;
-    tabRefs.current.get(tabsState.activeId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [navHidden, onHome, tabsState.activeId]);
+    if (!open) return;
+    const id = requestAnimationFrame(() => filterRef.current?.focus());
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeDropdown();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, closeDropdown]);
 
-  useEffect(() => {
-    if (navHidden || !editingId) return;
-    tabRefs.current.get(editingId)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [navHidden, editingId]);
+  const allSpaces = useMemo(
+    () => (propSpaces ?? fetchedSpaces).filter(isSpaceLive).sort((a, b) => a.name.localeCompare(b.name)),
+    [propSpaces, fetchedSpaces],
+  );
 
-  if (onMotionRender || onModulePage || capability === "view") return null;
+  const ownedSpaces = useMemo(
+    () => allSpaces.filter((s) => ownsSpace(s, actor.id)),
+    [allSpaces, actor.id],
+  );
+
+  const spaceByCanvasId = useMemo(() => {
+    const map = new Map<string, Space>();
+    for (const s of allSpaces) {
+      for (const cid of s.canvasIds) map.set(cid, s);
+    }
+    return map;
+  }, [allSpaces]);
+
+  const liveCanvases = useMemo(() => {
+    const base = (propCanvases ?? fetchedCanvases).filter((c) => !isShelved(c));
+    if (activeCanvasId && record && record.id === activeCanvasId && !base.some((c) => c.id === activeCanvasId)) {
+      return [record, ...base];
+    }
+    return base.map((c) => (record && c.id === record.id ? { ...c, title: record.title } : c));
+  }, [propCanvases, fetchedCanvases, activeCanvasId, record]);
+
+  const trimmedQuery = query.trim();
+
+  const filteredCanvases = useMemo(() => {
+    const sorted = [...liveCanvases].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+    if (!trimmedQuery) return sorted;
+    return sorted
+      .map((c) => {
+        const spaceName = spaceByCanvasId.get(c.id)?.name ?? PERSONAL_LABEL;
+        const mTitle = fuzzyMatch(trimmedQuery, c.title || "Untitled");
+        const mSpace = fuzzyMatch(trimmedQuery, spaceName);
+        const score = mTitle ? mTitle.score + 100 : mSpace ? mSpace.score : -1;
+        return { canvas: c, score };
+      })
+      .filter((entry) => entry.score >= 0)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.canvas);
+  }, [liveCanvases, trimmedQuery, spaceByCanvasId]);
+
+  const grouped = useMemo(() => {
+    const bySpace = new Map<string, Canvas[]>();
+    const personal: Canvas[] = [];
+    for (const c of filteredCanvases) {
+      const s = spaceByCanvasId.get(c.id);
+      if (s) {
+        const list = bySpace.get(s.id) ?? [];
+        list.push(c);
+        bySpace.set(s.id, list);
+      } else {
+        personal.push(c);
+      }
+    }
+    const groups: Array<{ key: string; label: string; space: Space | null; canvases: Canvas[] }> = [];
+    const showPersonal = personal.length > 0 || !trimmedQuery || fuzzyMatch(trimmedQuery, PERSONAL_LABEL) !== null;
+    if (showPersonal) {
+      groups.push({ key: "personal", label: PERSONAL_LABEL, space: null, canvases: personal });
+    }
+    for (const space of allSpaces) {
+      const list = bySpace.get(space.id) ?? [];
+      if (trimmedQuery && list.length === 0 && !fuzzyMatch(trimmedQuery, space.name)) continue;
+      groups.push({ key: space.id, label: space.name, space, canvases: list });
+    }
+    return groups;
+  }, [filteredCanvases, spaceByCanvasId, allSpaces, trimmedQuery]);
+
+  const exactMatchExists = useMemo(() => {
+    if (!trimmedQuery) return true;
+    const lower = trimmedQuery.toLowerCase();
+    return liveCanvases.some((c) => (c.title || "Untitled").trim().toLowerCase() === lower);
+  }, [liveCanvases, trimmedQuery]);
+
+  if (onMotionRender || onModulePage) return null;
 
   if (uiHidden) {
     const restoreBtn = (
@@ -227,74 +376,238 @@ export function TopNav({
     return inline && typeof document !== "undefined" ? createPortal(restoreBtn, document.body) : restoreBtn;
   }
 
-  // Only show the standalone fixed tab pill once at least one tab is open (or when rightSlot is provided).
-  if (!inline && tabsState.tabs.length === 0 && !rightSlot && pathname === "/") return null;
+  const currentCanvasSpace = activeCanvasId ? spaceByCanvasId.get(activeCanvasId) ?? null : null;
+  const activeWorkspaceLabel = currentCanvasSpace?.name ?? PERSONAL_LABEL;
+  const activeCanvasTitle =
+    (activeCanvasId && record?.id === activeCanvasId ? record.title : null) ??
+    liveCanvases.find((c) => c.id === activeCanvasId)?.title ??
+    "Untitled";
 
-  function handleSelectTab(id: string): void {
-    commitTabs((prev) => activateProjectTab(prev, id));
-    go(canvasPath(id));
-  }
+  const homeWorkspaceLabel =
+    activeSpace === "all"
+      ? allSpaces.length === 0
+        ? PERSONAL_LABEL
+        : "All workspaces"
+      : activeSpace === "personal"
+        ? PERSONAL_LABEL
+        : allSpaces.find((s) => s.id === activeSpace)?.name ?? PERSONAL_LABEL;
 
-  function handleCloseTab(id: string): void {
-    closingIdRef.current = id;
-    const next = closeProjectTab(tabsState, id);
-    setTabsState(next);
-    saveStoredTabs(next);
-    if (tabsState.activeId === id) {
-      go(next.activeId ? canvasPath(next.activeId) : "/");
-    }
-  }
+  const activity: "idle" | "saving" | "working" =
+    activeCanvasId && queueLen > 0 ? "saving" : activeCanvasId && activeWorking ? "working" : "idle";
 
-  async function handleNewCanvas(): Promise<void> {
-    if (creating) return;
-    setCreating(true);
+  async function handleCreateCanvas(title = "Untitled", spaceId: string | null = null): Promise<void> {
+    if (busy || !canCreate) return;
+    setBusy(true);
+    setErrMsg(null);
     try {
+      const cleanTitle = title.trim() || "Untitled";
       if (onCreateCanvas) {
-        const created = await onCreateCanvas();
+        const created = await onCreateCanvas({ title: cleanTitle, spaceId });
         if (created) {
-          commitTabs((prev) => openProjectTab(prev, { id: created.id, title: created.title, now: Date.now() }));
+          closeDropdown();
           go(canvasPath(created.id));
         }
         return;
       }
       const canvasId = newCanvasId();
-      const title = "Untitled";
-      await sendOp(null, actor, { type: "project.create", canvasId, title });
+      await sendOp(
+        null,
+        actor,
+        { type: "project.create", canvasId, title: cleanTitle },
+        undefined,
+        undefined,
+        spaceId ?? undefined,
+      );
       if (seedWelcome) {
         const { seedWelcomeItem } = await import("./welcomeSeed.ts");
         await seedWelcomeItem(canvasId, actor).catch(() => {});
       }
-      commitTabs((prev) => openProjectTab(prev, { id: canvasId, title, now: Date.now() }));
+      onCanvasesChanged?.();
+      if (spaceId) onSpacesChanged?.();
+      closeDropdown();
       go(canvasPath(canvasId));
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not create canvas."));
     } finally {
-      setCreating(false);
+      setBusy(false);
     }
   }
 
-  async function commitRename(id: string): Promise<void> {
-    const trimmed = draftTitle.trim();
-    setEditingId(null);
-    if (!trimmed) return;
-    commitTabs((prev) => renameProjectTab(prev, id, trimmed));
-    if (onRenameCanvas) {
-      await onRenameCanvas(id, trimmed);
-    } else {
-      await sendOp(id, actor, { type: "project.update", patch: { title: trimmed } }).catch(() => {});
+  async function handleCreateSpace(): Promise<void> {
+    const refusal = spaceNameRefusal(newSpaceName);
+    if (refusal) {
+      setErrMsg(refusal);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const { createSpace } = await import("../../lib/api-access.ts");
+      const { space } = await createSpace(newSpaceName.trim(), actor.id);
+      setFetchedSpaces((prev) => [...prev.filter((s) => s.id !== space.id), space]);
+      setNewSpaceOpen(false);
+      setNewSpaceName("");
+      onSpacesChanged?.();
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not create workspace."));
+    } finally {
+      setBusy(false);
     }
   }
 
-  function onTabKeyDown(e: KeyboardEvent<HTMLDivElement>, tabId: string): void {
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-      e.preventDefault();
-      const targetId = focusNextProjectTab(tabsState, tabId, e.key === "ArrowRight" ? 1 : -1);
-      if (targetId) {
-        tabRefs.current.get(targetId)?.focus();
+  async function handleRenameSpace(spaceId: string): Promise<void> {
+    const refusal = spaceNameRefusal(spaceDraft);
+    if (refusal) {
+      setErrMsg(refusal);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const { renameSpace } = await import("../../lib/api-access.ts");
+      const { space } = await renameSpace(spaceId, spaceDraft.trim(), actor.id);
+      setFetchedSpaces((prev) => prev.map((s) => (s.id === space.id ? space : s)));
+      setRenamingSpaceId(null);
+      setMenuSpaceId(null);
+      onSpacesChanged?.();
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not rename workspace."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSpace(spaceId: string): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const { deleteSpace } = await import("../../lib/api-access.ts");
+      await deleteSpace(spaceId, actor.id);
+      setFetchedSpaces((prev) => prev.filter((s) => s.id !== spaceId));
+      setConfirmDeleteSpaceId(null);
+      setMenuSpaceId(null);
+      if (activeSpace === spaceId) onSelectSpace?.("all");
+      onSpacesChanged?.();
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not delete workspace."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRenameCanvas(canvasId: string): Promise<void> {
+    const trimmed = canvasDraft.trim();
+    if (!trimmed) {
+      setRenamingCanvasId(null);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      if (onRenameCanvas) {
+        await onRenameCanvas(canvasId, trimmed);
+      } else if (canvasId === activeCanvasId) {
+        await sendEchoed(canvasId, actor, { type: "project.update", patch: { title: trimmed } });
+      } else {
+        await sendOp(canvasId, actor, { type: "project.update", patch: { title: trimmed } });
       }
-    } else if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      handleSelectTab(tabId);
+      setFetchedCanvases((prev) => prev.map((c) => (c.id === canvasId ? { ...c, title: trimmed } : c)));
+      setRenamingCanvasId(null);
+      setMenuCanvasId(null);
+      onCanvasesChanged?.();
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not rename canvas."));
+    } finally {
+      setBusy(false);
     }
   }
+
+  async function handleMoveCanvas(canvasId: string, targetSpaceId: string | null): Promise<void> {
+    const current = spaceByCanvasId.get(canvasId) ?? null;
+    if ((current?.id ?? null) === targetSpaceId || busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const { addToSpace, removeFromSpace } = await import("../../lib/api-access.ts");
+      if (current) await removeFromSpace(current.id, canvasId, actor.id);
+      if (targetSpaceId) await addToSpace(targetSpaceId, canvasId, actor.id);
+      setFetchedSpaces((prev) =>
+        prev.map((s) => {
+          const without = s.canvasIds.filter((id) => id !== canvasId);
+          return s.id === targetSpaceId ? { ...s, canvasIds: [...without, canvasId] } : { ...s, canvasIds: without };
+        }),
+      );
+      setMovingCanvasId(null);
+      setMenuCanvasId(null);
+      onSpacesChanged?.();
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not move canvas."));
+      onSpacesChanged?.();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleArchiveCanvas(canvasId: string): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      const patch = shelvePatch(new Date().toISOString());
+      if (canvasId === activeCanvasId) {
+        await sendEchoed(canvasId, actor, { type: "project.update", patch });
+      } else {
+        await sendOp(canvasId, actor, { type: "project.update", patch });
+      }
+      setFetchedCanvases((prev) => prev.filter((c) => c.id !== canvasId));
+      setMenuCanvasId(null);
+      onCanvasesChanged?.();
+      if (canvasId === activeCanvasId) {
+        closeDropdown();
+        go("/");
+      }
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not archive canvas."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteCanvas(canvasId: string): Promise<void> {
+    if (busy) return;
+    setBusy(true);
+    setErrMsg(null);
+    try {
+      if (canvasId === activeCanvasId) {
+        await sendEchoed(canvasId, actor, { type: "project.delete" });
+      } else {
+        await sendOp(canvasId, actor, { type: "project.delete" });
+      }
+      setFetchedCanvases((prev) => prev.filter((c) => c.id !== canvasId));
+      setConfirmDeleteCanvasId(null);
+      setMenuCanvasId(null);
+      onCanvasesChanged?.();
+      if (canvasId === activeCanvasId) {
+        closeDropdown();
+        go("/");
+      }
+    } catch (err) {
+      setErrMsg(errorMessage(err, "Could not delete canvas."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const defaultCreateSpaceId =
+    currentCanvasSpace && ownsSpace(currentCanvasSpace, actor.id)
+      ? currentCanvasSpace.id
+      : activeSpace !== "all" && activeSpace !== "personal" && ownedSpaces.some((s) => s.id === activeSpace)
+        ? activeSpace
+        : null;
 
   const modalOpen = controlledSettingsOpen ?? (settingsOpen || storeSettingsOpen);
   const closeSettings = () => {
@@ -313,100 +626,458 @@ export function TopNav({
     <>
       <button
         type="button"
-        className={`shell-topnav-btn${tabsState.activeId === null ? " active" : ""}`}
+        className={`shell-topnav-btn${onHome ? " active" : ""}`}
         title="Home — all canvases"
         aria-label="Home"
         onClick={() => {
-          commitTabs((prev) => activateProjectTab(prev, null));
+          closeDropdown();
           go("/");
         }}
       >
         <HomeGlyph size={14} />
       </button>
 
-      <div className="shell-topnav-tablist" role="tablist" aria-label="Canvas tabs">
-        {tabsState.tabs.map((tab) => {
-          const active = tabsState.activeId === tab.id;
-          const editing = editingId === tab.id;
-          return (
-            <div
-              key={tab.id}
-              ref={(el) => {
-                if (el) tabRefs.current.set(tab.id, el);
-                else tabRefs.current.delete(tab.id);
-              }}
-              role="tab"
-              tabIndex={active ? 0 : -1}
-              aria-selected={active}
-              className={`shell-tab${active ? " active" : ""}`}
-              onClick={() => {
-                if (!editing) handleSelectTab(tab.id);
-              }}
-              onDoubleClick={() => {
-                setEditingId(tab.id);
-                setDraftTitle(tab.title);
-              }}
-              onKeyDown={(e) => {
-                if (!editing) onTabKeyDown(e, tab.id);
-              }}
-            >
-              {tab.activity !== "idle" && (
-                <span
-                  className="shell-tab-dot"
-                  data-activity={tab.activity}
-                  title={tab.activity}
-                  aria-label={tab.activity}
-                />
-              )}
-              {editing ? (
-                <input
-                  className="shell-tab-rename"
-                  aria-label="Rename canvas tab"
-                  value={draftTitle}
-                  autoFocus
-                  onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => setDraftTitle(e.target.value)}
-                  onBlur={() => void commitRename(tab.id)}
-                  onKeyDown={(e) => {
-                    e.stopPropagation();
-                    if (e.key === "Enter") void commitRename(tab.id);
-                    else if (e.key === "Escape") setEditingId(null);
-                  }}
-                />
-              ) : (
-                <span className="shell-tab-title" title={tab.title}>{tab.title}</span>
-              )}
+      {inline && moreSlot}
+
+      <div className="shell-switcher" ref={switcherRef}>
+        <button
+          type="button"
+          className={`shell-switcher-trigger${open ? " active" : ""}`}
+          aria-label="Workspace and canvas switcher"
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => {
+            if (open) closeDropdown();
+            else setOpen(true);
+          }}
+        >
+          {activity !== "idle" && (
+            <span
+              className="shell-switcher-dot"
+              data-activity={activity}
+              title={activity}
+              aria-label={activity}
+            />
+          )}
+          {onHome ? (
+            <span className="shell-switcher-title">{homeWorkspaceLabel}</span>
+          ) : (
+            <>
+              <span className="shell-switcher-space">{activeWorkspaceLabel}</span>
+              <span className="shell-switcher-title" title={activeCanvasTitle}>
+                {activeCanvasTitle}
+              </span>
+            </>
+          )}
+          <span className="shell-switcher-caret">{CHEVRON_DOWN}</span>
+        </button>
+
+        {open && (
+          <div className="shell-switcher-menu" role="menu" aria-label="Workspaces and canvases">
+            <label className="shell-switcher-search">
+              <span className="shell-switcher-search-icon">{SEARCH_ICON}</span>
+              <input
+                ref={filterRef}
+                type="search"
+                className="shell-switcher-input"
+                placeholder="Filter or create…"
+                aria-label="Filter or create canvas"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && trimmedQuery) {
+                    e.preventDefault();
+                    if (filteredCanvases.length === 1 && exactMatchExists) {
+                      const target = filteredCanvases[0]!;
+                      closeDropdown();
+                      go(canvasPath(target.id));
+                    } else if (canCreate && !exactMatchExists) {
+                      void handleCreateCanvas(trimmedQuery, defaultCreateSpaceId);
+                    } else if (filteredCanvases.length > 0) {
+                      const target = filteredCanvases[0]!;
+                      closeDropdown();
+                      go(canvasPath(target.id));
+                    }
+                  }
+                }}
+              />
+            </label>
+
+            {errMsg && (
+              <div className="shell-switcher-error" role="alert">
+                {errMsg}
+              </div>
+            )}
+
+            {canCreate && trimmedQuery && !exactMatchExists && (
               <button
                 type="button"
-                className="shell-tab-close"
-                title={`Close ${tab.title}`}
-                aria-label={`Close ${tab.title}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  handleCloseTab(tab.id);
-                }}
+                className="shell-switcher-create"
+                disabled={busy}
+                onClick={() => void handleCreateCanvas(trimmedQuery, defaultCreateSpaceId)}
               >
-                ×
+                + Create “{trimmedQuery}”
               </button>
+            )}
+
+            <div className="shell-switcher-list">
+              {onHome && onSelectSpace && allSpaces.length > 0 && !trimmedQuery && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={`shell-switcher-row${activeSpace === "all" ? " active" : ""}`}
+                  onClick={() => {
+                    onSelectSpace("all");
+                    closeDropdown();
+                  }}
+                >
+                  <span className="shell-switcher-check">{activeSpace === "all" ? CHECK_ICON : null}</span>
+                  <span className="shell-switcher-row-label">All workspaces</span>
+                </button>
+              )}
+
+              {grouped.map((group) => {
+                const isCollapsed = Boolean(collapsed[group.key]) && !trimmedQuery;
+                const canManageSpace = group.space !== null && ownsSpace(group.space, actor.id);
+                const canAddInGroup = canCreate && (group.space === null || canManageSpace);
+                const spaceId = group.space?.id ?? null;
+
+                return (
+                  <div key={group.key} className="shell-switcher-group">
+                    <div className="shell-switcher-group-head">
+                      <button
+                        type="button"
+                        className="shell-switcher-group-toggle"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => {
+                          if (onHome && onSelectSpace) {
+                            onSelectSpace(spaceId ?? "personal");
+                            closeDropdown();
+                          } else {
+                            setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                          }
+                        }}
+                      >
+                        <span
+                          className={`shell-switcher-fold${isCollapsed ? " folded" : ""}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                          }}
+                        >
+                          {CHEVRON_DOWN}
+                        </span>
+                        {FOLDER_ICON}
+                        <span className="shell-switcher-group-name">{group.label}</span>
+                      </button>
+
+                      {canManageSpace && spaceId && (
+                        <button
+                          type="button"
+                          className="shell-switcher-icon-btn"
+                          title={`Manage ${group.label}`}
+                          aria-label={`Manage ${group.label}`}
+                          onClick={() => {
+                            setMenuSpaceId((prev) => (prev === spaceId ? null : spaceId));
+                            setConfirmDeleteSpaceId(null);
+                            setRenamingSpaceId(null);
+                          }}
+                        >
+                          ···
+                        </button>
+                      )}
+
+                      {canAddInGroup && (
+                        <button
+                          type="button"
+                          className="shell-switcher-icon-btn"
+                          title={`New canvas in ${group.label}`}
+                          aria-label={`New canvas in ${group.label}`}
+                          disabled={busy}
+                          onClick={() => void handleCreateCanvas("Untitled", spaceId)}
+                        >
+                          +
+                        </button>
+                      )}
+                    </div>
+
+                    {spaceId && renamingSpaceId === spaceId && (
+                      <form
+                        className="shell-switcher-inline-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void handleRenameSpace(spaceId);
+                        }}
+                      >
+                        <input
+                          className="shell-switcher-inline-input"
+                          aria-label="Rename workspace"
+                          value={spaceDraft}
+                          autoFocus
+                          onChange={(e) => setSpaceDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setRenamingSpaceId(null);
+                            }
+                          }}
+                        />
+                        <button type="submit" className="shell-switcher-mini-btn" disabled={busy}>
+                          Save
+                        </button>
+                      </form>
+                    )}
+
+                    {spaceId && menuSpaceId === spaceId && renamingSpaceId !== spaceId && (
+                      <div className="shell-switcher-actions">
+                        <button
+                          type="button"
+                          className="shell-switcher-mini-btn"
+                          onClick={() => {
+                            setRenamingSpaceId(spaceId);
+                            setSpaceDraft(group.label);
+                          }}
+                        >
+                          Rename
+                        </button>
+                        {onShareSpace && group.space && (
+                          <button
+                            type="button"
+                            className="shell-switcher-mini-btn"
+                            onClick={() => {
+                              const target = group.space!;
+                              closeDropdown();
+                              onShareSpace(target);
+                            }}
+                          >
+                            Share
+                          </button>
+                        )}
+                        {confirmDeleteSpaceId === spaceId ? (
+                          <button
+                            type="button"
+                            className="shell-switcher-mini-btn danger"
+                            disabled={busy}
+                            onClick={() => void handleDeleteSpace(spaceId)}
+                          >
+                            Confirm delete
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className="shell-switcher-mini-btn danger"
+                            onClick={() => setConfirmDeleteSpaceId(spaceId)}
+                          >
+                            Delete
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {!isCollapsed &&
+                      group.canvases.map((c) => {
+                        const isActive = c.id === activeCanvasId;
+                        const isOwner = ownsCanvas(c, actor.id);
+                        const label = c.title || "Untitled";
+                        return (
+                          <div key={c.id} className="shell-switcher-item">
+                            {renamingCanvasId === c.id ? (
+                              <form
+                                className="shell-switcher-inline-form"
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void handleRenameCanvas(c.id);
+                                }}
+                              >
+                                <input
+                                  className="shell-switcher-inline-input"
+                                  aria-label="Rename canvas"
+                                  value={canvasDraft}
+                                  autoFocus
+                                  onChange={(e) => setCanvasDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Escape") {
+                                      e.stopPropagation();
+                                      setRenamingCanvasId(null);
+                                    }
+                                  }}
+                                />
+                                <button type="submit" className="shell-switcher-mini-btn" disabled={busy}>
+                                  Save
+                                </button>
+                              </form>
+                            ) : (
+                              <div className={`shell-switcher-row${isActive ? " active" : ""}`}>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="shell-switcher-row-btn"
+                                  onClick={() => {
+                                    closeDropdown();
+                                    go(canvasPath(c.id));
+                                  }}
+                                >
+                                  <span className="shell-switcher-check">{isActive ? CHECK_ICON : null}</span>
+                                  <span className="shell-switcher-row-label" title={label}>
+                                    {label}
+                                  </span>
+                                </button>
+                                {(isOwner || (isActive && atLeast(capability, "edit"))) && (
+                                  <button
+                                    type="button"
+                                    className="shell-switcher-icon-btn"
+                                    title={`Actions for ${label}`}
+                                    aria-label={`Actions for ${label}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setMenuCanvasId((prev) => (prev === c.id ? null : c.id));
+                                      setConfirmDeleteCanvasId(null);
+                                      setMovingCanvasId(null);
+                                    }}
+                                  >
+                                    ···
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {menuCanvasId === c.id && renamingCanvasId !== c.id && (
+                              <div className="shell-switcher-actions">
+                                <button
+                                  type="button"
+                                  className="shell-switcher-mini-btn"
+                                  onClick={() => {
+                                    setRenamingCanvasId(c.id);
+                                    setCanvasDraft(label);
+                                  }}
+                                >
+                                  Rename
+                                </button>
+                                {isOwner && ownedSpaces.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="shell-switcher-mini-btn"
+                                    onClick={() => setMovingCanvasId((prev) => (prev === c.id ? null : c.id))}
+                                  >
+                                    Move
+                                  </button>
+                                )}
+                                {isOwner && (
+                                  <button
+                                    type="button"
+                                    className="shell-switcher-mini-btn"
+                                    disabled={busy}
+                                    onClick={() => void handleArchiveCanvas(c.id)}
+                                  >
+                                    Archive
+                                  </button>
+                                )}
+                                {isOwner &&
+                                  (confirmDeleteCanvasId === c.id ? (
+                                    <button
+                                      type="button"
+                                      className="shell-switcher-mini-btn danger"
+                                      disabled={busy}
+                                      onClick={() => void handleDeleteCanvas(c.id)}
+                                    >
+                                      Confirm
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="shell-switcher-mini-btn danger"
+                                      onClick={() => setConfirmDeleteCanvasId(c.id)}
+                                    >
+                                      Delete
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+
+                            {movingCanvasId === c.id && (
+                              <div className="shell-switcher-actions">
+                                <button
+                                  type="button"
+                                  className="shell-switcher-mini-btn"
+                                  disabled={busy || !spaceByCanvasId.has(c.id)}
+                                  onClick={() => void handleMoveCanvas(c.id, null)}
+                                >
+                                  {PERSONAL_LABEL}
+                                </button>
+                                {ownedSpaces.map((s) => (
+                                  <button
+                                    key={s.id}
+                                    type="button"
+                                    className="shell-switcher-mini-btn"
+                                    disabled={busy || spaceByCanvasId.get(c.id)?.id === s.id}
+                                    onClick={() => void handleMoveCanvas(c.id, s.id)}
+                                  >
+                                    {s.name}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                );
+              })}
+
+              {grouped.length === 0 && (
+                <div className="shell-switcher-empty">No matching canvases</div>
+              )}
             </div>
-          );
-        })}
+
+            {canCreate && (
+              <div className="shell-switcher-foot">
+                {newSpaceOpen ? (
+                  <form
+                    className="shell-switcher-inline-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      void handleCreateSpace();
+                    }}
+                  >
+                    <input
+                      className="shell-switcher-inline-input"
+                      placeholder="Workspace name…"
+                      aria-label="New workspace name"
+                      value={newSpaceName}
+                      autoFocus
+                      onChange={(e) => setNewSpaceName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setNewSpaceOpen(false);
+                          setNewSpaceName("");
+                        }
+                      }}
+                    />
+                    <button type="submit" className="shell-switcher-mini-btn" disabled={busy}>
+                      Create
+                    </button>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    className="shell-switcher-new-space"
+                    onClick={() => {
+                      setErrMsg(null);
+                      setNewSpaceOpen(true);
+                    }}
+                  >
+                    {FOLDER_PLUS_ICON}
+                    <span>New workspace</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      <button
-        type="button"
-        className="shell-topnav-btn"
-        title="New canvas"
-        aria-label="New canvas"
-        disabled={creating}
-        onClick={() => void handleNewCanvas()}
-      >
-        +
-      </button>
-
-      {inline ? (
-        moreSlot
-      ) : (
+      {!inline && (
         <div className="shell-topnav-right">
           <button
             type="button"
@@ -447,7 +1118,7 @@ export function TopNav({
   if (inline) {
     return (
       <>
-        <nav className="shell-topnav-inline" aria-label="Open canvases">
+        <nav className="shell-topnav-inline" aria-label="Workspace and canvas navigation">
           {navContent}
         </nav>
         {portalledModal}
@@ -458,7 +1129,7 @@ export function TopNav({
   return (
     <>
       <div className="shell-topnav-wrap">
-        <nav className="shell-topnav" aria-label="Open canvases">
+        <nav className="shell-topnav" aria-label="Workspace and canvas navigation">
           {navContent}
         </nav>
       </div>

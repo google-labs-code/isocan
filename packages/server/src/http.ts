@@ -33,6 +33,7 @@ import type { ModuleSeams } from "./module-routes.ts";
 import type { JobManager } from "./jobs.ts";
 import { registerModelRoutes } from "./model-routes.ts";
 import { registerKeyRoutes, type KeyRouteOptions } from "./key-routes.ts";
+import { registerSpaceCoreRoutes } from "./space-routes.ts";
 import type { UserKeyStore } from "./user-keys.ts";
 import type { UserModelSettingsStore } from "./user-model-settings.ts";
 import { judgeWorkerPolicy, registerModelFileRoutes } from "./model-files.ts";
@@ -77,12 +78,9 @@ import type {
   RcAskRequest,
   SignedBlobsResponse,
   Space,
-  SpacesResponse,
   SeenMarksResponse,
   SeenResponse,
   MarkSeenRequest,
-  SpaceResponse,
-  CreateSpaceRequest,
   SpaceCanvasRequest,
   SpaceCanvasResponse,
   SpaceLinkRequest,
@@ -100,10 +98,7 @@ import {
   BAD_SPACE,
   CANVAS_IN_SPACE,
   isSpaceLive,
-  sameSpaceName,
-  SPACE_NAME_TAKEN,
   SPACE_NOT_FOUND,
-  spaceNameRefusal,
   SPACES_ROUTE,
   SEEN_ROUTE,
   mergeSeen,
@@ -3321,92 +3316,15 @@ export function registerRoutes(
   // `heldRungOnSpace`, and a badge that may not see a space is told there is
   // none.
 
-  /** The spaces this badge may see, each with its canvases — the canvas
-   * list joins these to `GET /api/projects`, which does not change. */
-  app.get(SPACES_ROUTE, async (req, reply) => {
-    const stuck = refuseAmbiguousHome(reply, homes, "list spaces");
-    if (stuck) return stuck;
-    const home = homes?.homeScoped() ?? null;
-    if (home) return home.spaces();
-    // `spacesFor` is the bounded query; a bar on a space names the badge too,
-    // and a space that only keeps you out is not one you may see.
-    const spaces: Space[] = [];
-    for (const space of await desk.spacesFor(req.badge!)) {
-      if ((await heldRungOnSpace(desk, space, req.badge!)) !== null) spaces.push(space);
-    }
-    return { spaces } satisfies SpacesResponse;
-  });
-
-  /** Make one. Any actor may; the creator is the floor, and a space with no
-   * rows is visible to nobody else, so this is a private act until it is
-   * shared. The name is unique among the ones THIS actor owns. */
-  app.post(SPACES_ROUTE, async (req, reply) => {
-    const body = (req.body ?? {}) as Partial<CreateSpaceRequest>;
-    const refusal = spaceNameRefusal(body.name);
-    if (refusal) return reply.status(400).send({ error: refusal, code: BAD_SPACE });
-    const name = body.name!.trim();
-    const stuck = refuseAmbiguousHome(reply, homes, "make a space");
-    if (stuck) return stuck;
-    const actorId = await actingActor(req, body.actorId);
-    if (await refuseAgentOwner(engine, reply, "space", actorId)) return;
-    const home = homes?.homeScoped() ?? null;
-    if (home) return home.createSpace(name, await actorNamed(actorId));
-    if (!actorId) {
-      return reply.status(400).send({
-        error:
-          "a space needs a maker, and this badge did not say who — claim an actor first, or name " +
-          "one of this badge's actors as `actorId`",
-        code: BAD_SPACE,
-      });
-    }
-    const mine = (await desk.spacesFor(req.badge!)).filter((space) => space.createdBy === actorId);
-    const taken = mine.find((space) => sameSpaceName(space.name, name));
-    if (taken) {
-      return reply.status(409).send({
-        error: `you already have a space called ${taken.name} (${taken.id}) — names are unique among the spaces you own`,
-        code: SPACE_NAME_TAKEN,
-      });
-    }
-    const space: Space = {
-      id: newId("spc"),
-      name,
-      createdBy: actorId,
-      canvasIds: [],
-      at: new Date().toISOString(),
-    };
-    await desk.putSpace(space);
-    return { space } satisfies SpaceResponse;
-  });
-
-  /**
-   * Delete one: a tombstone, like a grant's. Every canvas stays where it was
-   * with its own rows, and each is swept, because the space's rows stop
-   * reaching it the moment `spaceOf` stops naming it. Idempotent: deleting a
-   * deleted space answers with the tombstone and sweeps nothing.
-   */
-  app.delete(`${SPACES_ROUTE}/:id`, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const query = req.query as { actorId?: unknown };
-    const stuck = refuseAmbiguousHome(reply, homes, "delete a space");
-    if (stuck) return stuck;
-    const actorId = await actingActor(req, query.actorId);
-    const home = homes?.homeScoped() ?? null;
-    if (home) return home.deleteSpace(id, await actorNamed(actorId));
-    const existing = await desk.space(id);
-    if (!existing) return spaceNotFound(reply, id);
-    if (!isSpaceLive(existing)) {
-      // The tombstone's rows still say who may see it; an owner is told it
-      // is already gone, a stranger that it is not here.
-      const held = await heldRungOnSpace(desk, existing, req.badge!, actorId ?? null);
-      if (held === null || !atLeast(held, "own")) return spaceNotFound(reply, id);
-      return { space: existing, swept: { expelled: 0, rerooted: 0 }, reached: 0 } satisfies SpaceCanvasResponse;
-    }
-    const owned = await ownedSpace(req, reply, id, actorId);
-    if ("refused" in owned) return owned.refused;
-    const gone: Space = { ...owned.space, deletedAt: new Date().toISOString() };
-    await desk.putSpace(gone);
-    const { expelled, rerooted, reached } = await sweepCanvases(desk, gone.canvasIds, creatorOf, sweeps.report);
-    return { space: gone, swept: { expelled, rerooted }, reached } satisfies SpaceCanvasResponse;
+  registerSpaceCoreRoutes(app, {
+    desk,
+    ...(homes ? { homes } : {}),
+    actingActor,
+    actorNamed,
+    refuseAgentOwner: (reply, what, actorId) => refuseAgentOwner(engine, reply, what, actorId),
+    spaceNotFound,
+    ownedSpace,
+    sweepSpaceCanvases: (canvasIds) => sweepCanvases(desk, canvasIds, creatorOf, sweeps.report),
   });
 
   /**

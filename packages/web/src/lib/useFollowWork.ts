@@ -1,0 +1,246 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import { isDrawingItem, sameActor, type Actor, type Item } from "@isocan/core";
+import {
+  FOLLOW_WORK_RESUME_MS,
+  consumeFollowWorkTarget,
+  createFollowWorkState,
+  pauseFollowWork,
+  recordAgentPlacement,
+  shouldFollowCanvasActor,
+  shouldPreserveZoomOnFrame,
+  type FollowWorkState,
+} from "@isocan/core/safe-viewport";
+import { useCanvasStore } from "../stores/canvasStore.ts";
+import { useUiStore } from "../stores/uiStore.ts";
+import { useViewportStore } from "../stores/viewportStore.ts";
+import { useRcPolicies } from "./answerable.ts";
+import { GLIDE_MS, glideToBox } from "./zoomactions.ts";
+
+/** Local storage key for the OS1 "Follow the work" toggle (default ON). */
+export const FOLLOW_WORK_STORAGE_KEY = "isocan.followWork.v1";
+
+/** Read persisted Follow-the-work preference, defaulting to `true` (OS1 parity). */
+export function readFollowWorkPref(): boolean {
+  try {
+    const raw = localStorage.getItem(FOLLOW_WORK_STORAGE_KEY);
+    if (raw === "0" || raw === "false") return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+function writeFollowWorkPref(on: boolean): void {
+  try {
+    localStorage.setItem(FOLLOW_WORK_STORAGE_KEY, on ? "1" : "0");
+  } catch {
+    // Ignore storage failures in restricted browsers.
+  }
+}
+
+interface WorldBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+const EXCLUDED_KINDS = new Set(["ink", "stroke"]);
+
+function isExcludedItem(item: Item): boolean {
+  if (item.properties && isDrawingItem(item)) return true;
+  const kind = item.properties?.kind;
+  return typeof kind === "string" && EXCLUDED_KINDS.has(kind);
+}
+
+function itemWorldBox(item: Item): WorldBox | null {
+  const x = item.x;
+  const y = item.y;
+  const width = item.width;
+  const height = item.height;
+  if (
+    typeof x !== "number" ||
+    typeof y !== "number" ||
+    typeof width !== "number" ||
+    typeof height !== "number" ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    width <= 0 ||
+    height <= 0
+  ) {
+    return null;
+  }
+  return { x, y, width, height };
+}
+
+/**
+ * Wires `@isocan/core/safe-viewport` Follow-the-work to live agent item
+ * insertions on the active canvas. Manual pan/wheel pauses following for
+ * `FOLLOW_WORK_RESUME_MS` (8s) without turning off the toggle.
+ */
+export function useFollowWork(canvasId: string, actor: Actor): {
+  enabled: boolean;
+  toggle: () => void;
+} {
+  const [enabled, setEnabled] = useState<boolean>(() => readFollowWorkPref());
+  const policies = useRcPolicies(canvasId);
+  const policiesRef = useRef(policies);
+  useEffect(() => {
+    policiesRef.current = policies;
+  }, [policies]);
+  const stateRef = useRef<FollowWorkState>(createFollowWorkState());
+  const seenIdsRef = useRef<Set<string> | null>(null);
+  const lastCanvasRef = useRef<string>(canvasId);
+  const selfGlidingUntilRef = useRef<number>(0);
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const toggle = () => {
+    const next = !enabled;
+    setEnabled(next);
+    writeFollowWorkPref(next);
+    if (next) {
+      useUiStore.getState().setFollow(null);
+      stateRef.current = createFollowWorkState();
+    }
+  };
+
+  useEffect(() => {
+    const clearFlush = () => {
+      if (flushTimerRef.current !== null) {
+        clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+    };
+
+    const resetForCanvas = () => {
+      const snap = useCanvasStore.getState();
+      const items = snap.canvasId === canvasId ? snap.canvas?.items : undefined;
+      seenIdsRef.current = items ? new Set(Object.keys(items)) : null;
+      stateRef.current = createFollowWorkState();
+      lastCanvasRef.current = canvasId;
+      clearFlush();
+    };
+    resetForCanvas();
+
+    if (!enabled) return clearFlush;
+
+    const tryFlush = () => {
+      flushTimerRef.current = null;
+      if (useUiStore.getState().followSessionId !== null) return;
+      const now = Date.now();
+      const { target, state } = consumeFollowWorkTarget(stateRef.current, now);
+      stateRef.current = state;
+      if (!target) {
+        if (state.burstBoxes.length > 0 && state.pausedUntil !== null && state.pausedUntil > now) {
+          flushTimerRef.current = setTimeout(tryFlush, Math.max(50, state.pausedUntil - now));
+        }
+        return;
+      }
+      const viewport = useViewportStore.getState().viewport;
+      const view = {
+        width: typeof window !== "undefined" ? window.innerWidth : 1280,
+        height: typeof window !== "undefined" ? window.innerHeight : 800,
+      };
+      if (shouldPreserveZoomOnFrame(viewport, view, target)) return;
+      selfGlidingUntilRef.current = now + GLIDE_MS + 150;
+      glideToBox({
+        minX: target.x,
+        minY: target.y,
+        maxX: target.x + target.width,
+        maxY: target.y + target.height,
+      });
+    };
+
+    const unsubCanvas = useCanvasStore.subscribe((snap) => {
+      if (snap.canvasId !== canvasId) return;
+      const items = snap.canvas?.items;
+      if (!items) {
+        seenIdsRef.current = null;
+        return;
+      }
+      if (lastCanvasRef.current !== canvasId || seenIdsRef.current === null) {
+        lastCanvasRef.current = canvasId;
+        seenIdsRef.current = new Set(Object.keys(items));
+        return;
+      }
+
+      const seen = seenIdsRef.current;
+      const agentIds = new Set<string>();
+      for (const s of snap.sessions) {
+        if (s.kind === "cli" && s.actor.id !== actor.id) agentIds.add(s.actor.id);
+      }
+      const enrolledAgents = snap.canvas?.agents;
+      const livePolicies = policiesRef.current;
+      const joined = snap.actorJoins;
+
+      const boxes: WorldBox[] = [];
+      for (const [id, item] of Object.entries(items)) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const authorId = item.createdBy?.id;
+        const ownerActor =
+          typeof authorId === "string"
+            ? (livePolicies[authorId]?.owner ?? enrolledAgents?.[authorId]?.writtenBy ?? null)
+            : null;
+        const isAgentAuthor =
+          typeof authorId === "string" &&
+          authorId !== actor.id &&
+          (agentIds.has(authorId) || authorId.startsWith("ext_") || enrolledAgents?.[authorId] !== undefined);
+        const ownerAccountId = ownerActor
+          ? (sameActor(joined, ownerActor.id, actor.id) ? actor.id : ownerActor.id)
+          : null;
+        const mutationActor = isAgentAuthor
+          ? ({ kind: "agent", accountId: ownerAccountId } as const)
+          : ({ kind: "user", accountId: authorId ?? null } as const);
+        if (
+          !shouldFollowCanvasActor(mutationActor, actor.id, {
+            isLiveDelta: true,
+            isNewInsertion: true,
+            isExcludedKind: isExcludedItem(item),
+          })
+        ) {
+          continue;
+        }
+        const box = itemWorldBox(item);
+        if (box) boxes.push(box);
+      }
+
+      if (boxes.length === 0) return;
+      const now = Date.now();
+      stateRef.current = recordAgentPlacement(stateRef.current, boxes, now);
+      clearFlush();
+      flushTimerRef.current = setTimeout(tryFlush, 160);
+    });
+
+    const unsubViewport = useViewportStore.subscribe((cur, prev) => {
+      if (cur.viewport === prev.viewport) return;
+      const now = Date.now();
+      if (now < selfGlidingUntilRef.current) return;
+      stateRef.current = pauseFollowWork(stateRef.current, now, FOLLOW_WORK_RESUME_MS);
+    });
+
+    return () => {
+      clearFlush();
+      unsubCanvas();
+      unsubViewport();
+    };
+  }, [canvasId, actor.id, enabled]);
+
+  return { enabled, toggle };
+}

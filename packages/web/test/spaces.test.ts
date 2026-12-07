@@ -109,33 +109,25 @@ const bare = (source: string) =>
 
 describe("the canvas list", () => {
   const page = bare(list);
-  it("joins the spaces list to the canvases and draws a heading per space, No space last", () => {
-    // Read under its own deadline, never awaited with the list itself
-    // (behaviourally: canvaslist-reads.test.ts, late spaces become headings).
+  it("joins the spaces list to the canvases and draws Personal plus a heading per workspace", () => {
     expect(page).toMatch(/withDeadline\(SIDE_READ_DEADLINE_MS, "the spaces did not answer", listSpaces\)/);
     expect(page).toMatch(/\(answer\) => \{ if \(current\(\)\) setSpaces\(answer\.spaces\); \}/);
-    expect(page).toMatch(/space \? space\.name : "No space"/);
-    // The last group is the null one, after every space in name order.
-    expect(page).toMatch(/\{ space: null, canvases: byGroup\.get\(null\)! \}\]/);
+    expect(page).toContain('const PERSONAL_LABEL = "Personal"');
+    expect(page).toMatch(/\{ key: "personal", label: PERSONAL_LABEL, space: null, canvases: byGroup\.get\(null\)! \}/);
   });
 
-  it("draws no heading at all when the home has no spaces", () => {
-    expect(page).toMatch(/if \(spaces\.length === 0\) return null;/);
-    expect(page).toMatch(/groups === null \? \(/);
-  });
-
-  it("has Move to space… on a card, and a drop on a heading does the same", () => {
-    expect(page).toContain("Move to space…");
+  it("has Move to workspace… in card actions, and a drop on a heading does the same", () => {
+    expect(page).toContain("Move to workspace…");
     expect(page).toMatch(/onDrop=\{dropOn\(space\)\}/);
     expect(page).toMatch(/dataTransfer\.setData\("text\/isocan-canvas", canvas\.id\)/);
-    // Both reach one function: a remove and an add, in that order.
     expect(page).toMatch(/if \(from\) await removeFromSpace\(from\.id, canvas\.id, actor\.id\);\s*if \(to\) await addToSpace\(to\.id, canvas\.id, actor\.id\);/);
   });
 
-  it("opens the space's Share from its heading, and gates the space controls on the owner", () => {
+  it("opens the space's Share from its heading, supports inline rename, and gates controls on ownership", () => {
     expect(page).toMatch(/<ShareDialog[\s\S]*?space=\{space\}/);
-    expect(page).toMatch(/disabled=\{!ownsSpace\(space, actor\.id\)\}/);
-    expect(page).toMatch(/disabled=\{!ownsCanvas\(canvas, actor\.id\)\}/);
+    expect(page).toMatch(/ownsSpace\(space, actor\.id\)/);
+    expect(page).toMatch(/ownsCanvas\(canvas, actor\.id\)/);
+    expect(page).toContain("renameSpace(space.id");
   });
 });
 

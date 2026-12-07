@@ -204,7 +204,7 @@ export function ShareButton({ actor }: { actor: Actor }) {
   return (
     <div className="identity-anchor" ref={shareRef}>
       <button
-        className={`btn${shareOpen ? " active" : ""}`}
+        className={`btn primary share-pill${shareOpen ? " active" : ""}`}
         title="Who may enter this canvas"
         disabled={!canvas}
         onClick={() => useUiStore.getState().setShareOpen(!shareOpen)}

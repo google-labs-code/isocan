@@ -104,7 +104,7 @@ describe("every surface is handed the same actor", () => {
   it("the header chip and the menu read the same name", () => {
     // The chip draws `actor.name` of the reconciled actor; the menu's field
     // asks the registry. Both are the registry's answer now.
-    expect(read("../src/pages/CanvasListPage.tsx")).toMatch(/\{faceMark\(marks, actor\)\}\s*<\/span>\s*\{actor\.name\}/);
+    expect(read("../src/pages/CanvasListPage.tsx")).toMatch(/\{faceMark\(marks, actor\)\}\s*<\/span>\s*(?:<span className="who-name">)?\{actor\.name\}/);
     expect(read("../src/components/IdentityMenu.tsx")).toContain("const current = actorNameIn(useActorNames(), actor);");
   });
 });

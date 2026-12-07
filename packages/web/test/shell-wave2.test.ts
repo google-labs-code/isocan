@@ -121,13 +121,18 @@ describe("PromptPill (OS1 ADR 0214)", () => {
     expect(pill().dataset.size).toBe("pill");
     expect(PROMPT_FOLDED_SIZE.width).toBe(302);
 
-    // Clicking the folded pill expands back to 480px card.
-    const expandBtn = host.querySelector<HTMLButtonElement>(".shell-prompt-folded-btn")!;
+    // Resting pill shows compact controls (no "Ask the canvas" label) and unfolds on mouseover.
+    expect(host.querySelector(".shell-prompt-mode-btn")?.textContent).toBe("Default");
+    expect(host.querySelector(".shell-prompt-input")).toBeNull();
     await act(async () => {
-      expandBtn.click();
+      pill().dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      vi.advanceTimersByTime(80);
     });
     expect(pill().dataset.folded).toBe("false");
     expect(pill().dataset.size).toBe("compact");
+    expect(host.querySelector<HTMLTextAreaElement>(".shell-prompt-input")?.placeholder).toBe(
+      "Ask, brainstorm, or describe what to make",
+    );
 
     // Auto-widens to 640px once draft exceeds 72 chars (manual 480px/640px and dock buttons moved out).
     expect(host.querySelector('button[aria-label="Wide width"]')).toBeNull();

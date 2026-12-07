@@ -101,6 +101,10 @@ export function RailStrip({ canvasId, actor }: { canvasId: string; actor: Actor 
     return session ? sessionState(session, canvas, now) : null;
   };
 
+  // Stay quiet when there are no unread messages, active agents, or canvas panels
+  // so the left OS1 tool rail sits alone on a fresh canvas.
+  if (unread === 0 && agents.length === 0 && panels.length === 0) return null;
+
   return (
     <div className="rail-strip floats" aria-label="Chat and agents">
       {!hideChat && (
