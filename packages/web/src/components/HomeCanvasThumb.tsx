@@ -1,0 +1,240 @@
+/**
+ * Copyright 2026 Google LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { useEffect, useRef, useState } from "react";
+import {
+  automaticCanvasTarget,
+  groupAncestors,
+  isArea,
+  isGroupItem,
+  itemKind,
+  sourceOf,
+  type CanvasContents,
+  type Item,
+} from "@isocan/core";
+import { blobUrl, getSnapshot } from "../lib/api.ts";
+
+const MAX_CACHE = 60;
+const MAX_IN_FLIGHT = 3;
+const MAX_ITEMS = 60;
+
+interface MiniBlock {
+  id: string;
+  kind: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  title: string;
+  imageUrl: string | null;
+}
+
+const thumbCache = new Map<string, readonly MiniBlock[]>();
+let inFlight = 0;
+const waitQueue: Array<() => void> = [];
+
+function acquireSlot(): Promise<void> {
+  if (inFlight < MAX_IN_FLIGHT) {
+    inFlight += 1;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    waitQueue.push(() => {
+      inFlight += 1;
+      resolve();
+    });
+  });
+}
+
+function releaseSlot(): void {
+  inFlight = Math.max(0, inFlight - 1);
+  const next = waitQueue.shift();
+  if (next) next();
+}
+
+function rememberThumb(key: string, blocks: readonly MiniBlock[]): void {
+  if (thumbCache.has(key)) thumbCache.delete(key);
+  thumbCache.set(key, blocks);
+  while (thumbCache.size > MAX_CACHE) {
+    const oldest = thumbCache.keys().next().value;
+    if (oldest !== undefined) thumbCache.delete(oldest);
+  }
+}
+
+function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly MiniBlock[] {
+  const items: Item[] = Object.values(canvas.items);
+  if (items.length === 0) return [];
+  const minX = Math.min(...items.map((one) => one.x));
+  const minY = Math.min(...items.map((one) => one.y));
+  const maxX = Math.max(...items.map((one) => one.x + one.width));
+  const maxY = Math.max(...items.map((one) => one.y + one.height));
+  const spanX = Math.max(1, maxX - minX);
+  const spanY = Math.max(1, maxY - minY);
+  // Fit world bounds into a 16:9 normalized box with gentle padding.
+  const padX = 8;
+  const padY = 10;
+  const availW = 100 - padX * 2;
+  const availH = 100 - padY * 2;
+  const aspect = 16 / 9;
+  const normSpanX = spanX;
+  const normSpanY = spanY * aspect;
+  const scale = Math.min(availW / normSpanX, availH / normSpanY);
+  const drawW = normSpanX * scale;
+  const drawH = normSpanY * scale;
+  const offX = padX + (availW - drawW) / 2;
+  const offY = padY + (availH - drawH) / 2;
+
+  const ordered = [...items]
+    .sort(
+      (a, b) =>
+        Number(isArea(b) || isGroupItem(b)) - Number(isArea(a) || isGroupItem(a)) ||
+        (isGroupItem(a) && isGroupItem(b)
+          ? groupAncestors(canvas, a.id).length - groupAncestors(canvas, b.id).length
+          : 0),
+    )
+    .slice(0, MAX_ITEMS);
+
+  return ordered.map((one) => {
+    const kind = isArea(one) || isGroupItem(one) ? "area" : itemKind(one);
+    const current = one.versions.find((v) => v.id === one.currentVersionId) ?? one.versions[0];
+    const isImage =
+      automaticCanvasTarget(one.properties.canvas ?? null, sourceOf(one)).kind === "none" &&
+      kind === "image" &&
+      Boolean(current?.blobHash);
+    return {
+      id: one.id,
+      kind,
+      leftPct: offX + (one.x - minX) * scale,
+      topPct: offY + (one.y - minY) * aspect * scale,
+      widthPct: Math.max(2, one.width * scale),
+      heightPct: Math.max(2.5, one.height * aspect * scale),
+      title: one.title || "",
+      imageUrl: isImage && current ? blobUrl(canvasId, current.blobHash) : null,
+    };
+  });
+}
+
+const PLACEHOLDER_GRID = (
+  <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.2" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.2" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.2" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.2" />
+  </svg>
+);
+
+/**
+ * Lazy, viewport-gated miniature preview for Home canvas cards.
+ * Empty or not-yet-loaded canvases show a clean OS1 dot-grid placeholder.
+ */
+export function HomeCanvasThumb({
+  canvasId,
+  title,
+  updatedAt,
+  compact = false,
+  disabled = false,
+}: {
+  canvasId: string;
+  title: string;
+  updatedAt: string;
+  compact?: boolean;
+  disabled?: boolean;
+}) {
+  const cacheKey = `${canvasId}:${updatedAt}`;
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+  const [blocks, setBlocks] = useState<readonly MiniBlock[] | null>(() => thumbCache.get(cacheKey) ?? null);
+
+  useEffect(() => {
+    setBlocks(thumbCache.get(cacheKey) ?? null);
+  }, [cacheKey]);
+
+  useEffect(() => {
+    if (disabled || visible) return;
+    if (typeof IntersectionObserver !== "function") return;
+    const node = hostRef.current;
+    if (!node) return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          obs.disconnect();
+        }
+      },
+      { rootMargin: "160px" },
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [disabled, visible]);
+
+  useEffect(() => {
+    if (disabled || !visible || !updatedAt || thumbCache.has(cacheKey)) return;
+    let alive = true;
+    const ac = new AbortController();
+    void acquireSlot().then(async () => {
+      try {
+        if (!alive || ac.signal.aborted) return;
+        const snap = await getSnapshot(canvasId, ac.signal);
+        if (!alive || ac.signal.aborted) return;
+        const next = buildMiniBlocks(canvasId, snap.canvas);
+        rememberThumb(cacheKey, next);
+        setBlocks(next);
+      } catch {
+        // Keep graceful dot-grid placeholder on offline or refused canvases.
+      } finally {
+        releaseSlot();
+      }
+    });
+    return () => {
+      alive = false;
+      ac.abort();
+    };
+  }, [disabled, visible, updatedAt, cacheKey, canvasId]);
+
+  const cleanLabel = (title || "Untitled").trim().toUpperCase().slice(0, 12);
+
+  return (
+    <div ref={hostRef} className={`home-thumb${compact ? " compact" : ""}`} aria-hidden="true">
+      {blocks && blocks.length > 0 ? (
+        <div className="home-thumb-stage">
+          {blocks.map((b) => (
+            <span
+              key={b.id}
+              className={`home-thumb-block kind-${b.kind}`}
+              style={{
+                left: `${b.leftPct}%`,
+                top: `${b.topPct}%`,
+                width: `${b.widthPct}%`,
+                height: `${b.heightPct}%`,
+              }}
+            >
+              {b.imageUrl ? (
+                <img src={b.imageUrl} alt="" loading="lazy" />
+              ) : !compact && b.widthPct > 18 && b.heightPct > 12 && b.title ? (
+                <span className="home-thumb-block-title">{b.title}</span>
+              ) : null}
+            </span>
+          ))}
+        </div>
+      ) : (
+        <div className="home-thumb-empty">
+          {PLACEHOLDER_GRID}
+          {!compact && <span className="home-thumb-empty-label">{cleanLabel}</span>}
+        </div>
+      )}
+    </div>
+  );
+}

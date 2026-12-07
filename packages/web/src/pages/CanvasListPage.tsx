@@ -17,32 +17,30 @@
 import "../components/canvas-list.css";
 import { useUiStore } from "../stores/uiStore.ts";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { Actor, MetaPatch, Canvas, Space } from "@isocan/core";
 import {
   ago,
-  CANVAS_SORTS,
-  CANVAS_SORT_LABEL,
   canvasPath,
+  faceMark,
   filterCanvases,
   inScope,
   isShelved,
-  shelvePatch,
-  unshelvePatch,
-  isCanvasSort,
   newCanvasId,
+  newSince,
   opWords,
   ownsCanvas,
   ownsSpace,
+  shelvePatch,
   sortCanvases,
-  type CanvasSort,
+  spaceNameRefusal,
+  unshelvePatch,
   type TakedownNotice,
-  faceMark,
 } from "@isocan/core";
 import {
   HOME_FILTERS,
   HOME_FILTER_LABEL,
-  HOME_SPACE_GRID_CAP,
+  HOME_SPACE_LIST_CAP,
   buildRecentCanvases,
   countHomeFilterMatches,
   filterCanvasesByChip,
@@ -51,17 +49,16 @@ import {
   parseHomeFilter,
   rankSpacesByActivity,
   serializeCollapsedIds,
-  slicePreviewGroup,
   toggleCollapsedId,
   type CanvasActivityMap,
   type HomeFilter,
 } from "@isocan/core/home-activity";
-import { newSince } from "@isocan/core";
 import { useInboxStore } from "../stores/inboxStore.ts";
-import { recentCanvases } from "../lib/recents.ts";
+import { readRecents, recentCanvases } from "../lib/recents.ts";
 import {
   ApiError,
   fetchHomes,
+  fetchPresenceWhere,
   fetchTakedowns,
   listCanvases,
   sendOp,
@@ -73,37 +70,103 @@ import {
   deleteSpace,
   listSpaces,
   removeFromSpace,
+  renameSpace,
 } from "../lib/api-access.ts";
-// A modal, loaded when it is opened — see `CanvasCrumb` for the reasoning.
-const ShareDialog = lazy(() =>
-  import("../components/ShareDialog.tsx").then((m) => ({ default: m.ShareDialog })),
-);
-const PublicCatalogue = lazy(() => import("../components/PublicCatalogue.tsx").then((m) => ({ default: m.PublicCatalogue })));
-const HomeInbox = lazy(() => import("../components/shell/HomeInbox.tsx"));
-const TopNav = lazy(() => import("../components/shell/TopNav.tsx"));
 import { GroupsPanel } from "../components/GroupsPanel.tsx";
+import { HomeCanvasThumb } from "../components/HomeCanvasThumb.tsx";
+import { CanvasEditor } from "../components/CanvasEditor.tsx";
+import { HomeGlyph } from "../components/Glyphs.tsx";
 import { useActorColors } from "../lib/colors.ts";
 import { faceMarkClass, faceMarkStyle } from "../lib/face.ts";
 import { useDismissOnOutside } from "../lib/dismiss.ts";
-import { CanvasEditor } from "../components/CanvasEditor.tsx";
-import { CardPeek } from "../components/CardPeek.tsx";
-/** Opened from a click, so it arrives on the click (#195's budget). */
-const IdentityMenu = lazy(() => import("../components/IdentityMenu.tsx").then((m) => ({ default: m.IdentityMenu })));
-import { HomeGlyph } from "../components/Glyphs.tsx";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
 import { useActorMarks } from "../lib/marks.ts";
 import { isSsoHome } from "../lib/faces.ts";
+import type { WorkspaceSelection } from "../components/shell/TopNav.tsx";
 
-const SORT_KEY = "isocan.canvases.sort";
+const ShareDialog = lazy(() =>
+  import("../components/ShareDialog.tsx").then((m) => ({ default: m.ShareDialog })),
+);
+const PublicCatalogue = lazy(() =>
+  import("../components/PublicCatalogue.tsx").then((m) => ({ default: m.PublicCatalogue })),
+);
+const HomeInbox = lazy(() => import("../components/shell/HomeInbox.tsx"));
+const TopNav = lazy(() => import("../components/shell/TopNav.tsx"));
+const IdentityMenu = lazy(() => import("../components/IdentityMenu.tsx").then((m) => ({ default: m.IdentityMenu })));
+
 const COLLAPSED_SPACES_KEY = "isocan.home.collapsedSpaces.v1";
-/** Above this many canvases, the filter and the sort appear. */
-const BROWSE_FROM = 8;
-/** How long the canvas list may take before the page says it could not be
- * read. Longer than a slow home, shorter than somebody's patience. */
+const VIEW_MODE_KEY = "isocan.home.view.v1";
+const PERSONAL_LABEL = "Personal";
 const LIST_READ_DEADLINE_MS = 10_000;
-/** The spaces and the takedowns cost only headings and greying when late. */
 const SIDE_READ_DEADLINE_MS = 10_000;
 
+type HomeViewMode = "grid" | "list";
+
+function readViewMode(): HomeViewMode {
+  try {
+    return localStorage.getItem(VIEW_MODE_KEY) === "list" ? "list" : "grid";
+  } catch {
+    return "grid";
+  }
+}
+
+const FOLDER_PLUS = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+    <path d="M8 7v3.2M6.4 8.6h3.2" />
+  </svg>
+);
+
+const SEARCH_ICON = (
+  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <circle cx="7" cy="7" r="4.25" />
+    <path d="m10.2 10.2 3.3 3.3" />
+  </svg>
+);
+
+const GRID_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+    <rect x="2.5" y="2.5" width="4.4" height="4.4" rx="0.9" />
+    <rect x="9.1" y="2.5" width="4.4" height="4.4" rx="0.9" />
+    <rect x="2.5" y="9.1" width="4.4" height="4.4" rx="0.9" />
+    <rect x="9.1" y="9.1" width="4.4" height="4.4" rx="0.9" />
+  </svg>
+);
+
+const LIST_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round">
+    <path d="M5.5 4.2h8M5.5 8h8M5.5 11.8h8M2.5 4.2h.5M2.5 8h.5M2.5 11.8h.5" />
+  </svg>
+);
+
+const PENCIL_ICON = (
+  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M2.5 13.5l.8-2.8 7.5-7.5a1.2 1.2 0 0 1 1.7 0l.7.7a1.2 1.2 0 0 1 0 1.7l-7.5 7.5-2.8.8z" />
+  </svg>
+);
+
+const SLIDERS_ICON = (
+  <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round">
+    <path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11" />
+    <circle cx="5.5" cy="4.5" r="1.4" fill="var(--card)" />
+    <circle cx="10.5" cy="8" r="1.4" fill="var(--card)" />
+    <circle cx="6.5" cy="11.5" r="1.4" fill="var(--card)" />
+  </svg>
+);
+
+const MENU_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+    <path d="M2.5 4.25h11M2.5 8h11M2.5 11.75h11" />
+  </svg>
+);
+
+/**
+ * OS1-aligned Home view: rich 16:9 lazy miniature canvas previews grouped by
+ * workspace (`Personal` default bucket + owned/shared spaces), always-visible
+ * filter chips wired to live presence, search, Grid/List toggle, multi-select,
+ * inline workspace rename, per-workspace `+ New canvas`, clean `···` card menus,
+ * zero hover-expanding overlays, and a quiet bottom-left Settings button.
+ */
 export function CanvasListPage({
   actor,
   onIdentity,
@@ -111,82 +174,74 @@ export function CanvasListPage({
   actor: Actor;
   onIdentity: (actor: Actor | null) => void;
 }) {
+  const navigate = useNavigate();
   const colors = useActorColors();
   const marks = useActorMarks();
   const names = useActorNames();
-  /** The home's half of the Inbox experiment; `Navigation` owns the reading,
-   * and with the experiment off nothing here asks for one. */
   const inboxOn = useUiStore((s) => s.experiments.includes("inbox"));
-  /** Lens is behind an experiment (off by default) to keep the home screen simpler. */
   const lensOn = useUiStore((s) => s.experiments.includes("lens"));
+  const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
+
   const [canvases, setCanvases] = useState<Canvas[] | null>(null);
-  const [title, setTitle] = useState("");
+  const [listError, setListError] = useState<string | null>(null);
+  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [workingIds, setWorkingIds] = useState<Set<string>>(() => new Set());
+  const [takenDown, setTakenDown] = useState<Map<string, TakedownNotice>>(new Map());
+  const [birthHome, setBirthHome] = useState<string | null>(null);
+
+  const [activeSpace, setActiveSpace] = useState<WorkspaceSelection>("all");
+  const [viewMode, setViewMode] = useState<HomeViewMode>(() => readViewMode());
+  const [query, setQuery] = useState("");
+  const [activeChip, setActiveChip] = useState<HomeFilter>(() => {
+    try {
+      return parseHomeFilter(new URLSearchParams(window.location.search).get("filter"));
+    } catch {
+      return "all";
+    }
+  });
+  const [collapsedSpaces, setCollapsedSpaces] = useState<string[]>(() => {
+    try {
+      return parseCollapsedIds(localStorage.getItem(COLLAPSED_SPACES_KEY));
+    } catch {
+      return [];
+    }
+  });
+
+  const [creatingIn, setCreatingIn] = useState<string | null>(null);
+  const [createNote, setCreateNote] = useState<{ kind: "error" | "elsewhere"; text: string } | null>(null);
+  const [justMade, setJustMade] = useState<string | null>(null);
+  const [spaceNote, setSpaceNote] = useState<string | null>(null);
+
+  const [naming, setNaming] = useState(false);
+  const [spaceName, setSpaceName] = useState("");
+  const [renamingSpaceId, setRenamingSpaceId] = useState<string | null>(null);
+  const [spaceDraft, setSpaceDraft] = useState("");
+  const [confirmDeleteSpaceId, setConfirmDeleteSpaceId] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<string | null>(null);
+  const sharingRef = useDismissOnOutside<HTMLDivElement>(sharing !== null, () => setSharing(null));
+  const [over, setOver] = useState<string | null | undefined>(undefined);
+
+  const [menuCanvasId, setMenuCanvasId] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const cardMenuRef = useDismissOnOutside<HTMLDivElement>(menuCanvasId !== null, () => {
+    setMenuCanvasId(null);
+    setConfirmingDelete(null);
+    setMoving(null);
+  });
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
   const [identityOpen, setIdentityOpen] = useState(false);
   const whoRef = useDismissOnOutside<HTMLDivElement>(identityOpen, () => setIdentityOpen(false));
+  const [homeMenuOpen, setHomeMenuOpen] = useState(false);
+  const homeMenuRef = useDismissOnOutside<HTMLDivElement>(homeMenuOpen, () => setHomeMenuOpen(false));
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const groupsRef = useDismissOnOutside<HTMLDivElement>(groupsOpen, () => setGroupsOpen(false));
 
-  /**
-   * The canvases **this origin is the home of** — not every canvas the daemon
-   * holds (phase 10.3; `listCanvases` in `lib/api.ts` carries the argument).
-   *
-   * Every title below is a `<Link>`, and a `<Link>` is a client-side
-   * navigation that never touches the server. The daemon's per-canvas page
-   * guard therefore cannot see it, and a wide list here would be a working
-   * button that opens a local, stale second copy of a canvas that lives at
-   * dev.isocan.io. The narrowing is what makes the list's links true: what you
-   * can see here is what this door opens.
-   *
-   * A replica's canvases are not lost — `isocan status` lists every one of
-   * them with its home, and each opens in a browser at the address that IS its
-   * home. This page is one origin talking about itself.
-   */
-  /**
-   * **A list that could not be read is not an empty list.**
-   *
-   * This swallowed the failure into `setCanvases([])`, so a daemon that was
-   * down, a badge that was refused and a genuinely empty home all rendered the
-   * same page: "no canvases yet". That is the most confident possible way to
-   * be wrong, and it is the same silence the create below had.
-   */
-  const [listError, setListError] = useState<string | null>(null);
-  /**
-   * **The spaces this badge may see** (roles phase 4), from `GET /api/spaces`
-   * and joined to the canvas list here: `GET /api/projects` does not change
-   * its shape, because a space id is desk state and does not belong on the
-   * canvas record. A heading per space, the flat grid under **No space**
-   * last, and no heading at all on a home with none — journey 8's line.
-   * Read beside the canvases and never instead of them: a home from before
-   * spaces answers this with an unknown route, and that must cost nothing
-   * but the headings.
-   */
-  const [spaces, setSpaces] = useState<Space[]>([]);
-  const [birthSpaceId, setBirthSpaceId] = useState("");
-  /**
-   * **Which of these this home has stopped serving, and what it says about
-   * them** (operator phase 2), by canvas id.
-   *
-   * Read BESIDE the canvases and never instead of them, exactly as the spaces
-   * beside it are: a home too old for the route, or one that simply will not
-   * answer, must cost this list nothing but the greying. Empty is the answer
-   * on every home in this repo, and an empty map renders the list it always
-   * rendered.
-   */
-  const [takenDown, setTakenDown] = useState<Map<string, TakedownNotice>>(new Map());
-  /**
-   * **Three reads, and only one of them can hold the list.**
-   *
-   * They were one `Promise.all`, which is "beside" in the comments above and
-   * "instead" in the code: a rejection was caught, but a takedowns or spaces
-   * read that simply never answered held the canvases with it, and the page
-   * sat on "Loading…" for good (14 Oct 2026). So each lands on its own, the
-   * canvases paint the moment they arrive, and every read has a deadline —
-   * a list that does not answer in time takes the error path it always had
-   * (the sentence, and the recent canvases), never an endless "Loading…".
-   *
-   * `asked` numbers each refresh, so a slow answer from an earlier one cannot
-   * land over a newer one's.
-   */
   const asked = useRef(0);
   const refresh = useCallback(() => {
     const turn = ++asked.current;
@@ -198,6 +253,21 @@ export function CanvasListPage({
     void withDeadline(SIDE_READ_DEADLINE_MS, "the takedowns did not answer", (signal) => fetchTakedowns(undefined, signal)).then(
       (down) => { if (current()) setTakenDown(new Map(down.map((row) => [row.canvasId, row]))); },
       () => { if (current()) setTakenDown(new Map()); },
+    );
+    void withDeadline(SIDE_READ_DEADLINE_MS, "presence did not answer", (signal) =>
+      fetchPresenceWhere(signal),
+    ).then(
+      (answer) => {
+        if (!current()) return;
+        const active = new Set<string>();
+        for (const row of answer.where ?? []) {
+          if (row.status || row.kind === "cli") active.add(row.canvasId);
+        }
+        setWorkingIds(active);
+      },
+      () => {
+        if (current()) setWorkingIds(new Set());
+      },
     );
     return withDeadline(
       LIST_READ_DEADLINE_MS,
@@ -221,144 +291,52 @@ export function CanvasListPage({
       },
     );
   }, []);
+
   useEffect(() => {
     void refresh();
   }, [refresh]);
 
-  /**
-   * Where a canvas born here would actually be born. Read once, and only used
-   * to explain a create that landed somewhere this list cannot show — see
-   * `create`. A daemon that will not answer this is not an obstacle to
-   * anything: the explanation is simply less specific.
-   */
-  const [birthHome, setBirthHome] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     void fetchHomes().then(
-      (homes) => { if (live) setBirthHome(homes.birth); },
+      (homes) => {
+        if (live) setBirthHome(homes.birth);
+      },
       () => {},
     );
-    return () => { live = false; };
+    return () => {
+      live = false;
+    };
   }, []);
 
-  /**
-   * A named seam, so the next person meets it as a known cost rather than as a
-   * bug: **on a daemon with a birth default set, a canvas created here is born
-   * at that home and will not appear in this list** — the list is "canvases
-   * this origin is the home of", and the newborn's home is somewhere else. The
-   * only rig where that is reachable is a mixed one (a birth default AND at
-   * least one local canvas, since a pure replica serves no pages at all), and
-   * the honest fix is a sentence saying where it went, with a link to it. That
-   * needs `/api/homes` read at this page and a notice this page does not have;
-   * phase 10.3's scope was the two changes that close the stale-replica hole,
-   * and this is a follow-up rather than a silent omission.
-   */
-  const [creating, setCreating] = useState(false);
-  /**
-   * **The canvas that just arrived, so the page can point at it.**
-   *
-   * The bug this closes was reported twice, and the second time as "I created
-   * a canvas and it didn't work". It worked both times. `file-store.ts` sorts
-   * the list `createdAt` ASCENDING and the create form is the FIRST cell in
-   * the grid — so a new canvas appears in the one place you are not looking,
-   * the far end of a list you are at the top of, while the only thing that
-   * changes where you ARE looking is the field going empty. A create that
-   * succeeds and a create that does nothing looked identical.
-   *
-   * Sorting newest-first would fix the symptom by hiding it: the list's order
-   * is the order these were made, which is a true thing worth keeping, and
-   * every OTHER canvas would move to make this point. So the page keeps its
-   * order and takes responsibility for the introduction instead — it walks you
-   * to the new card and marks it for a moment.
-   */
-  const [justMade, setJustMade] = useState<string | null>(null);
-  /** The card somebody is pointing at or has tabbed to, if any. */
-  const [peeking, setPeeking] = useState<string | null>(null);
-
-  /**
-   * **Escape puts a floating preview away.** The peek is an overlay now —
-   * it covers the cards under the one being read — so it owes the dismissal
-   * every overlay gets. Pointer and keyboard both: the listener is on the
-   * window because a pointer-hovered card may hold no focus at all.
-   */
-  const peekOpen = peeking !== null;
-  useEffect(() => {
-    if (!peekOpen) return;
-    const dismiss = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setPeeking(null);
-    };
-    window.addEventListener("keydown", dismiss);
-    return () => window.removeEventListener("keydown", dismiss);
-  }, [peekOpen]);
-
-  /**
-   * **A clock, because "8m ago" is a lie the moment it is painted.**
-   *
-   * Coarse on purpose: every 30s is finer than the smallest thing these labels
-   * say (a minute) and cheap enough to leave running on a page somebody parks
-   * a tab on. It is the whole reason these are relative at all — a stamp does
-   * not need a clock, and a stamp is what this screen had.
-   */
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 30_000);
     return () => clearInterval(t);
   }, []);
 
-  /**
-   * **At a hundred canvases the order is the feature**, and filtering is what
-   * actually saves somebody — a sort only rearranges the haystack.
-   *
-   * Both remembered, like the text tool's step: a person who works
-   * alphabetically works alphabetically tomorrow too, and re-choosing on every
-   * visit is the kind of small tax that makes a screen feel like it is not
-   * paying attention.
-   */
-  const [sort, setSort] = useState<CanvasSort>(() => {
+  useEffect(() => {
+    if (!justMade) return;
+    const node = document.querySelector(".canvas-card.just-made");
+    if (!node) return;
+    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    node.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
+  }, [justMade, canvases]);
+
+  useEffect(() => {
+    if (!justMade) return;
+    const t = setTimeout(() => setJustMade(null), 2600);
+    return () => clearTimeout(t);
+  }, [justMade]);
+
+  const chooseViewMode = (mode: HomeViewMode) => {
+    setViewMode(mode);
     try {
-      const raw = localStorage.getItem(SORT_KEY);
-      return isCanvasSort(raw) ? raw : "recent";
+      localStorage.setItem(VIEW_MODE_KEY, mode);
     } catch {
-      return "recent";
-    }
-  });
-  const [query, setQuery] = useState("");
-  const chooseSort = (next: CanvasSort) => {
-    setSort(next);
-    try {
-      localStorage.setItem(SORT_KEY, next);
-    } catch {
-      // A browser refusing storage is not a reason to refuse the control.
+      // Ignore storage errors.
     }
   };
-
-  /**
-   * **Archived canvases are not in the list** (#194), which is the feature:
-   * a list that only grows stops meaning "my canvases".
-   *
-   * Scoped before filter and sort, so the count and the order are about the
-   * set actually on screen. `Show archived` widens it to everything rather
-   * than swapping to the shelf alone — somebody looking for one they put away
-   * is usually not sure whether they did, and a view that hides the live ones
-   * answers a question nobody asked.
-   */
-  const [showArchived, setShowArchived] = useState(false);
-  const [activeChip, setActiveChip] = useState<HomeFilter>(() => {
-    try {
-      return parseHomeFilter(new URLSearchParams(window.location.search).get("filter"));
-    } catch {
-      return "all";
-    }
-  });
-  const [collapsedSpaces, setCollapsedSpaces] = useState<string[]>(() => {
-    try {
-      return parseCollapsedIds(localStorage.getItem(COLLAPSED_SPACES_KEY));
-    } catch {
-      return [];
-    }
-  });
-  const [expandedSpaces, setExpandedSpaces] = useState<Record<string, boolean>>({});
-  const inboxStore = useInboxStore();
 
   const chooseChip = (next: HomeFilter) => {
     setActiveChip(next);
@@ -369,7 +347,7 @@ export function CanvasListPage({
       else url.searchParams.delete("filter");
       window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
     } catch {
-      // Ignore history restrictions in non-browser test environments.
+      // Ignore history restrictions in non-browser environments.
     }
   };
 
@@ -379,11 +357,20 @@ export function CanvasListPage({
       try {
         localStorage.setItem(COLLAPSED_SPACES_KEY, serializeCollapsedIds(next));
       } catch {
-        // Storage unavailable.
+        // Ignore storage errors.
       }
       return next;
     });
   };
+
+  const inboxStore = useInboxStore();
+  const openedAtById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of readRecents()) {
+      if (r.lastOpenedAt) map.set(r.id, r.lastOpenedAt);
+    }
+    return map;
+  }, [canvases]);
 
   const activitySignals = useMemo<CanvasActivityMap>(() => {
     const unreadIds = new Set<string>();
@@ -392,118 +379,125 @@ export function CanvasListPage({
         unreadIds.add(entry.canvasId);
       }
     }
-    const map: Record<string, { needsYou?: boolean; shared?: boolean }> = {};
+    const map: Record<string, { working?: boolean; needsYou?: boolean; shared?: boolean; lastOpenedAt?: string }> = {};
     for (const canvas of canvases ?? []) {
+      const working = workingIds.has(canvas.id);
       const needsYou = unreadIds.has(canvas.id);
       const shared = !ownsCanvas(canvas, actor.id);
-      if (needsYou || shared) {
-        map[canvas.id] = { ...(needsYou ? { needsYou: true } : {}), ...(shared ? { shared: true } : {}) };
+      const lastOpenedAt = openedAtById.get(canvas.id);
+      if (working || needsYou || shared || lastOpenedAt) {
+        map[canvas.id] = {
+          ...(working ? { working: true } : {}),
+          ...(needsYou ? { needsYou: true } : {}),
+          ...(shared ? { shared: true } : {}),
+          ...(lastOpenedAt ? { lastOpenedAt } : {}),
+        };
       }
     }
     return map;
-  }, [canvases, actor.id, inboxStore.actorId, inboxStore.data]);
+  }, [canvases, actor.id, inboxStore.actorId, inboxStore.data, workingIds, openedAtById]);
 
   const filterCounts = useMemo(
     () => countHomeFilterMatches(canvases ?? [], activitySignals),
     [canvases, activitySignals],
   );
 
-  /** Enough canvases to want a filter and a sort. */
-  const browsing = (canvases?.length ?? 0) > BROWSE_FROM;
-  /** Anything on the shelf — the one thing `Archived` should depend on. */
-  const hasShelf = (canvases ?? []).some(isShelved);
   const filtering = query.trim() !== "" || activeChip !== "all";
-  /* Filter first, then sort: sorting what will be thrown away is work nobody
-     sees, and at a hundred canvases the difference is real. */
   const baseShown = useMemo(
     () =>
       sortCanvases(
         filterCanvases(
-          (canvases ?? []).filter((one) => inScope(one, showArchived || activeChip === "archived" ? "all" : "live")),
+          (canvases ?? []).filter((one) => inScope(one, activeChip === "archived" ? "all" : "live")),
           query,
         ),
-        sort,
+        "recent",
       ),
-    [canvases, query, sort, showArchived, activeChip],
+    [canvases, query, activeChip],
   );
   const shown = useMemo(
     () => (activeChip === "all" ? baseShown : filterCanvasesByChip(baseShown, activeChip, activitySignals)),
     [baseShown, activeChip, activitySignals],
   );
-  const recentStrip = useMemo(
-    () => (browsing && !filtering && spaces.length > 0 ? buildRecentCanvases(canvases ?? [], activitySignals) : []),
-    [browsing, filtering, spaces.length, canvases, activitySignals],
-  );
 
-  /** What just happened, when what just happened was not a new card. */
-  const [createNote, setCreateNote] = useState<{ kind: "error" | "elsewhere"; text: string } | null>(
-    null,
-  );
-
-  /**
-   * **The groups** (roles design, "The Share dialog"): a heading per space the
-   * badge may see, in name order, and **No space** last with everything the
-   * spaces do not hold. A space with nothing under it still draws its heading
-   * — journey 4 step 1's *the list now shows Design as a heading with nothing
-   * under it* — because the heading is the thing a card is dragged onto.
-   * Empty when the home has no spaces, in which case the grid is the flat
-   * grid it always was.
-   */
   const spaceOf = useMemo(() => {
     const map = new Map<string, Space>();
     for (const space of spaces) for (const id of space.canvasIds) map.set(id, space);
     return map;
   }, [spaces]);
-  const groups = useMemo(() => {
-    if (spaces.length === 0) return null;
-    const ordered =
-      sort === "recent"
-        ? rankSpacesByActivity(spaces, canvases ?? [], activitySignals)
-        : [...spaces].sort((a, b) => a.name.localeCompare(b.name));
-    const byGroup = new Map<string | null, Canvas[]>(ordered.map((space) => [space.id, []]));
-    byGroup.set(null, []);
-    for (const canvas of shown) byGroup.get(spaceOf.get(canvas.id)?.id ?? null)!.push(canvas);
-    return [...ordered.map((space) => ({ space, canvases: byGroup.get(space.id)! })), { space: null, canvases: byGroup.get(null)! }];
-  }, [spaces, canvases, shown, spaceOf, sort, activitySignals]);
-  /** Something a space control said no to — the daemon's refusal, in its
-   * own words, because every space control is the daemon's to refuse. */
-  const [spaceNote, setSpaceNote] = useState<string | null>(null);
-  /** The card whose **Move to space…** picker is open. */
-  const [moving, setMoving] = useState<string | null>(null);
-  /** The space whose Share is open, from its heading. */
-  const [sharing, setSharing] = useState<string | null>(null);
-  const sharingRef = useDismissOnOutside<HTMLDivElement>(sharing !== null, () => setSharing(null));
-  /** The heading a dragged card is over. */
-  const [over, setOver] = useState<string | null | undefined>(undefined);
-  const [naming, setNaming] = useState(false);
-  const [spaceName, setSpaceName] = useState("");
-  /** **Groups…** (roles phase 5): the panel where a group is made and its
-   * members edited, beside **New space** because both are made once and
-   * used across canvases. */
-  const [groupsOpen, setGroupsOpen] = useState(false);
-  const groupsRef = useDismissOnOutside<HTMLDivElement>(groupsOpen, () => setGroupsOpen(false));
-  /** The spaces this person may move a canvas into: the ones they made. A
-   * space owned through a row is the CLI's or the space's Share to reach —
-   * the list holds no rung to gate on. */
+
   const mine = useMemo(() => spaces.filter((space) => ownsSpace(space, actor.id)), [spaces, actor.id]);
 
-  /**
-   * **Move to space…**, and dragging onto a heading, which is the same call.
-   * A canvas is in at most one space, so moving between two is a remove and
-   * an add — two desk writes, in that order, so the second cannot be refused
-   * with `canvas-in-space`. `null` is **No space**. The daemon asks `own` on
-   * the canvas and on the space; the refusal is shown, not predicted.
-   */
+  const recentStrip = useMemo(() => {
+    if (filtering || activeSpace !== "all") return [];
+    const cap = viewMode === "list" ? Math.min(6, HOME_SPACE_LIST_CAP) : 4;
+    return buildRecentCanvases(canvases ?? [], activitySignals, cap);
+  }, [filtering, activeSpace, viewMode, canvases, activitySignals]);
+
+  const sections = useMemo(() => {
+    const ordered = rankSpacesByActivity(spaces, canvases ?? [], activitySignals);
+    const byGroup = new Map<string | null, Canvas[]>(ordered.map((space) => [space.id, []]));
+    byGroup.set(null, []);
+    for (const canvas of shown) {
+      byGroup.get(spaceOf.get(canvas.id)?.id ?? null)!.push(canvas);
+    }
+    const all: Array<{ key: string; label: string; space: Space | null; canvases: Canvas[] }> = [
+      { key: "personal", label: PERSONAL_LABEL, space: null, canvases: byGroup.get(null)! },
+      ...ordered.map((space) => ({ key: space.id, label: space.name, space, canvases: byGroup.get(space.id)! })),
+    ];
+    if (activeSpace === "personal") return all.filter((g) => g.space === null);
+    if (activeSpace !== "all") return all.filter((g) => g.space?.id === activeSpace);
+    return all.filter((g) => g.canvases.length > 0 || !filtering);
+  }, [spaces, canvases, shown, spaceOf, activitySignals, activeSpace, filtering]);
+
+  async function quickCreate(spaceId: string | null): Promise<void> {
+    const token = spaceId ?? "personal";
+    if (creatingIn !== null) return;
+    setCreatingIn(token);
+    setCreateNote(null);
+    const canvasId = newCanvasId();
+    try {
+      await sendOp(
+        null,
+        actor,
+        { type: "project.create", canvasId, title: "Untitled" },
+        undefined,
+        undefined,
+        spaceId ?? undefined,
+      );
+    } catch (err) {
+      setCreateNote({
+        kind: "error",
+        text: err instanceof Error ? err.message : "that canvas could not be created",
+      });
+      setCreatingIn(null);
+      return;
+    }
+    const found = await refresh();
+    setCreatingIn(null);
+    if (found.some((c) => c.id === canvasId)) {
+      setJustMade(canvasId);
+      navigate(canvasPath(canvasId));
+      return;
+    }
+    setCreateNote({
+      kind: "elsewhere",
+      text: birthHome
+        ? `Created at ${new URL(birthHome).host} — new canvases are born there, so it will not appear in this list.`
+        : "Created, but not at this address — new canvases are born at this daemon's home, so it will not appear in this list.",
+    });
+  }
+
   async function move(canvas: Canvas, to: Space | null): Promise<void> {
     const from = spaceOf.get(canvas.id) ?? null;
     setMoving(null);
+    setMenuCanvasId(null);
     setSpaceNote(null);
     if ((from?.id ?? null) === (to?.id ?? null)) return;
     try {
       if (from) await removeFromSpace(from.id, canvas.id, actor.id);
       if (to) await addToSpace(to.id, canvas.id, actor.id);
     } catch (err) {
-      setSpaceNote(err instanceof ApiError ? err.message : `that canvas could not be moved`);
+      setSpaceNote(err instanceof ApiError ? err.message : "that canvas could not be moved");
     }
     await refresh();
   }
@@ -518,21 +512,123 @@ export function CanvasListPage({
       setSpaceName("");
       setNaming(false);
     } catch (err) {
-      setSpaceNote(err instanceof Error ? err.message : "that space could not be made");
+      setSpaceNote(err instanceof Error ? err.message : "that workspace could not be made");
     }
     await refresh();
   }
 
-  /** Delete a space: every canvas stays, with its own rows, under **No
-   * space**. The daemon sweeps each. */
-  async function removeSpace(space: Space): Promise<void> {
+  async function saveSpaceRename(space: Space): Promise<void> {
+    const refusal = spaceNameRefusal(spaceDraft);
+    if (refusal) {
+      setSpaceNote(refusal);
+      return;
+    }
     setSpaceNote(null);
     try {
-      await deleteSpace(space.id, actor.id);
+      await renameSpace(space.id, spaceDraft.trim(), actor.id);
+      setRenamingSpaceId(null);
     } catch (err) {
-      setSpaceNote(err instanceof Error ? err.message : "that space could not be deleted");
+      setSpaceNote(err instanceof Error ? err.message : "that workspace could not be renamed");
     }
     await refresh();
+  }
+
+  async function removeSpace(space: Space): Promise<void> {
+    setSpaceNote(null);
+    setConfirmDeleteSpaceId(null);
+    try {
+      await deleteSpace(space.id, actor.id);
+      if (activeSpace === space.id) setActiveSpace("all");
+    } catch (err) {
+      setSpaceNote(err instanceof Error ? err.message : "that workspace could not be deleted");
+    }
+    await refresh();
+  }
+
+  async function edit(canvas: Canvas, patch: MetaPatch) {
+    await sendOp(canvas.id, actor, { type: "project.update", patch });
+    setEditing(null);
+    setMenuCanvasId(null);
+    await refresh();
+  }
+
+  async function toggleArchive(canvas: Canvas) {
+    await edit(canvas, isShelved(canvas) ? unshelvePatch() : shelvePatch(new Date().toISOString()));
+  }
+
+  async function remove(canvas: Canvas) {
+    await sendOp(canvas.id, actor, { type: "project.delete" });
+    setConfirmingDelete(null);
+    setMenuCanvasId(null);
+    setSelectedIds((prev) => {
+      if (!prev.has(canvas.id)) return prev;
+      const next = new Set(prev);
+      next.delete(canvas.id);
+      return next;
+    });
+    await refresh();
+  }
+
+  function toggleSelect(canvasId: string): void {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(canvasId)) next.delete(canvasId);
+      else next.add(canvasId);
+      return next;
+    });
+  }
+
+  async function runBulkArchive(): Promise<void> {
+    if (bulkBusy || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const targets = (canvases ?? []).filter((c) => selectedIds.has(c.id));
+      for (const c of targets) {
+        const patch = isShelved(c) ? unshelvePatch() : shelvePatch(new Date().toISOString());
+        await sendOp(c.id, actor, { type: "project.update", patch });
+      }
+      setSelectedIds(new Set());
+      await refresh();
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function runBulkMove(target: Space | null): Promise<void> {
+    if (bulkBusy || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    setBulkMoveOpen(false);
+    setSpaceNote(null);
+    try {
+      const targets = (canvases ?? []).filter((c) => selectedIds.has(c.id) && ownsCanvas(c, actor.id));
+      for (const c of targets) {
+        const from = spaceOf.get(c.id) ?? null;
+        if ((from?.id ?? null) === (target?.id ?? null)) continue;
+        if (from) await removeFromSpace(from.id, c.id, actor.id);
+        if (target) await addToSpace(target.id, c.id, actor.id);
+      }
+      setSelectedIds(new Set());
+      await refresh();
+    } catch (err) {
+      setSpaceNote(err instanceof ApiError ? err.message : "could not move selected canvases");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
+
+  async function runBulkDelete(): Promise<void> {
+    if (bulkBusy || selectedIds.size === 0) return;
+    setBulkBusy(true);
+    try {
+      const targets = (canvases ?? []).filter((c) => selectedIds.has(c.id));
+      for (const c of targets) {
+        await sendOp(c.id, actor, { type: "project.delete" });
+      }
+      setSelectedIds(new Set());
+      await refresh();
+    } finally {
+      setBulkBusy(false);
+    }
   }
 
   const dropOn = (space: Space | null) => (e: React.DragEvent) => {
@@ -543,397 +639,246 @@ export function CanvasListPage({
     if (canvas) void move(canvas, space);
   };
 
-  /**
-   * **Walk to the new card.**
-   *
-   * The class is the marker, and it is the one thing already proven to be on
-   * the right element — the ring is rendered from it. So this asks the
-   * document rather than keeping a second, parallel record of which card is
-   * which; an earlier attempt kept a `Map` of cards by id and that is one more
-   * thing that can fall out of step with the render for no gain.
-   *
-   * An effect rather than the card's own callback ref, and the reason is a
-   * one-render gap: `refresh()` sets the list and returns, `setJustMade` runs
-   * after that await in a later tick, so the card MOUNTS while the mark is
-   * still null. A ref that checks the mark as it attaches is asking a question
-   * whose answer has not arrived. An effect has no such gap.
-   *
-   * `canvases` is in the deps and not incidental: the mark can be set before
-   * the list holding its card has rendered, and this must run again when the
-   * card finally exists.
-   *
-   * `block: "center"` rather than `"nearest"` — the point is not to make the
-   * card technically visible but to put it where somebody is already looking.
-   * Honouring `prefers-reduced-motion` is not decoration: an involuntary
-   * smooth scroll down a long page is exactly the motion that setting exists
-   * to refuse, so it becomes an instant jump. It still arrives.
-   *
-   * **What was actually measured**, since this repo keeps finding instruments
-   * that report healthy: driving the built app, this effect calls
-   * `scrollIntoView` on the element carrying `just-made` with
-   * `{behavior:"smooth",block:"center"}`, and an `auto` scroll to that element
-   * moves the page. The `smooth` scroll itself could NOT be observed there —
-   * smooth scrolling is driven by the compositor, `requestAnimationFrame` does
-   * not tick in a hidden tab, and the harness's pane was hidden. That is a
-   * property of the harness rather than of this code, and it is written down
-   * instead of being quietly counted as a pass.
-   */
-  useEffect(() => {
-    if (!justMade) return;
-    const node = document.querySelector(".canvas-card.just-made");
-    if (!node) return;
-    const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    node.scrollIntoView({ behavior: still ? "auto" : "smooth", block: "center" });
-  }, [justMade, canvases]);
-
-  /**
-   * **The mark is an introduction, not a state.** It says "here it is" and
-   * then stops; a ring that stayed would become a second kind of card, and by
-   * the next visit nobody would remember what it meant. Cleared rather than
-   * left to the animation ending on its own, because the class is what a test
-   * can see and "it fades but the DOM still says just-made" is the sort of
-   * half-truth this codebase keeps getting bitten by.
-   */
-  useEffect(() => {
-    if (!justMade) return;
-    const t = setTimeout(() => setJustMade(null), 2600);
-    return () => clearTimeout(t);
-  }, [justMade]);
-
-  const birthSpacePicker = spaces.length > 0 || birthSpaceId ? (
-    <>
-      <label htmlFor="birth-space">Space</label>
-      <select
-        id="birth-space"
-        className="text-input"
-        value={birthSpaceId}
-        disabled={creating}
-        onChange={(e) => setBirthSpaceId(e.target.value)}
-        aria-describedby={birthSpaceId ? "birth-space-note" : undefined}
+  const homeMenuButton = (
+    <div className="identity-anchor" ref={homeMenuRef}>
+      <button
+        type="button"
+        className={`btn drawer-handle${homeMenuOpen ? " active" : ""}`}
+        aria-label="Home menu"
+        aria-haspopup="menu"
+        aria-expanded={homeMenuOpen}
+        onClick={() => setHomeMenuOpen((prev) => !prev)}
       >
-        <option value="">No space</option>
-        {birthSpaceId && !spaces.some((space) => space.id === birthSpaceId) && (
-          <option value={birthSpaceId}>Selected space unavailable</option>
-        )}
-        {spaces.map((space) => <option key={space.id} value={space.id}>{space.name}</option>)}
-      </select>
-      {birthSpaceId && <p className="create-note" id="birth-space-note">A space owner can create here. Access comes from this space.</p>}
-    </>
-  ) : null;
-
-  async function create(e: React.FormEvent) {
-    e.preventDefault();
-    const trimmed = title.trim();
-    if (!trimmed || creating) return;
-    setCreating(true);
-    setCreateNote(null);
-    const canvasId = newCanvasId();
-    try {
-      await sendOp(null, actor, { type: "project.create", canvasId, title: trimmed }, undefined, undefined, birthSpaceId || undefined);
-    } catch (err) {
-      /**
-       * **It threw into nothing before.** `create` was an async submit handler
-       * with no catch, and `project.create` is deliberately NOT queueable
-       * (`queueable` in `lib/writequeue.ts`: a canvas born with no network is
-       * offline BIRTH, a design of its own) — so a refusal became an unhandled
-       * rejection and the page said nothing at all.
-       */
-      setCreateNote({
-        kind: "error",
-        text: err instanceof Error ? err.message : "that canvas could not be created",
-      });
-      setCreating(false);
-      return;
-    }
-    const found = await refresh();
-    setCreating(false);
-    if (found.some((canvas) => canvas.id === canvasId)) {
-      setTitle("");
-      setJustMade(canvasId);
-      return;
-    }
-    /**
-     * **The seam named above, now said out loud.**
-     *
-     * The comment on `refresh` has always warned that on a daemon with a birth
-     * default, a canvas created here is born at THAT home and cannot appear in
-     * this list — and called the honest fix "a sentence saying where it went,
-     * with a link to it". Until now the page did the opposite: it cleared the
-     * field and showed nothing, which reads exactly like a button that does
-     * not work. It was reported as precisely that.
-     *
-     * The title is deliberately NOT cleared. The canvas exists, but not here,
-     * and leaving the words in the field is what makes the difference between
-     * "it worked, elsewhere" and "it worked" visible without reading anything.
-     */
-    setCreateNote({
-      kind: "elsewhere",
-      text: birthHome
-        ? `Created at ${new URL(birthHome).host} — new canvases are born there, so it will not appear in this list.`
-        : "Created, but not at this address — new canvases are born at this daemon's home, so it will not appear in this list.",
-    });
-  }
-
-  async function edit(canvas: Canvas, patch: MetaPatch) {
-    await sendOp(canvas.id, actor, { type: "project.update", patch });
-    setEditing(null);
-    refresh();
-  }
-
-  /**
-   * Out of the list, or back into it (#194). One `project.update` carrying a
-   * property, the same op and the same patch `isocan canvas archive` sends —
-   * so the two surfaces cannot disagree about what archiving IS.
-   */
-  async function toggleArchive(canvas: Canvas) {
-    await edit(canvas, isShelved(canvas) ? unshelvePatch() : shelvePatch(new Date().toISOString()));
-  }
-
-  async function remove(canvas: Canvas) {
-    await sendOp(canvas.id, actor, { type: "project.delete" });
-    setConfirmingDelete(null);
-    refresh();
-  }
-
-  /**
-   * One card. A function rather than a component so the cards in every group
-   * share this page's state without a prop per control.
-   */
-  function card(canvas: Canvas) {
-    /**
-     * **A canvas this home has taken down is here, greyed, with the sentence**
-     * (operator phase 2; journey 4 step 3) — *listed for its members with the
-     * sentence, not hidden, so the owner is told.*
-     *
-     * Hiding it was the obvious alternative and is the wrong one: Priya's
-     * canvas disappearing from her own list is indistinguishable from her
-     * having lost it, and she would spend her afternoon looking for a thing
-     * that has an explanation nobody showed her.
-     */
-    const down = takenDown.get(canvas.id) ?? null;
-    return (
-          <div
-            className={`canvas-card${justMade === canvas.id ? " just-made" : ""}${
-              down ? " taken-down" : ""
-            }`}
-            key={canvas.id}
-            /* A card is dragged onto a heading (roles phase 4): the id rides
-               the drag, and the drop is `move`. */
-            draggable={groups !== null}
-            onDragStart={(e) => {
-              e.dataTransfer.setData("text/isocan-canvas", canvas.id);
-              e.dataTransfer.effectAllowed = "move";
-            }}
-            /**
-             * **Pointer AND focus**, because a hover-only affordance does not
-             * exist for a keyboard or a touch screen — and this one holds the
-             * only account of what happened here before the last thing.
-             *
-             * `focusWithin` rather than the card's own focus: the card is a
-             * div wrapping links and buttons, so what actually receives focus
-             * is a child, and listening on the card catches all of them.
-             */
-            onPointerEnter={() => setPeeking(canvas.id)}
-            onPointerLeave={(e) => {
-              /* The pointer leaving must not take a preview the keyboard is
-                 still reading: focus within the card is a second hold on it. */
-              if (e.currentTarget.contains(document.activeElement)) return;
-              setPeeking((at) => (at === canvas.id ? null : at));
-            }}
-            onFocus={() => setPeeking(canvas.id)}
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setPeeking((at) => (at === canvas.id ? null : at));
-              }
+        {MENU_ICON}
+      </button>
+      {homeMenuOpen && (
+        <div className="home-card-menu home-nav-menu" role="menu" aria-label="Home menu">
+          <button
+            type="button"
+            role="menuitem"
+            className="home-card-menu-row"
+            onClick={() => {
+              setHomeMenuOpen(false);
+              setGroupsOpen(true);
             }}
           >
-            {editing === canvas.id ? (
-              <CanvasEditor
-                title={canvas.title}
-                description={canvas.description}
-                onSave={(patch) => edit(canvas, patch)}
-                onCancel={() => setEditing(null)}
-              />
+            Groups…
+          </button>
+          {lensOn && (
+            <Link className="home-card-menu-row" to="/lens" role="menuitem" onClick={() => setHomeMenuOpen(false)}>
+              Lens
+            </Link>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className="home-card-menu-row"
+            onClick={() => {
+              setHomeMenuOpen(false);
+              setSettingsOpen(true);
+            }}
+          >
+            Settings…
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  function renderCard(canvas: Canvas) {
+    const down = takenDown.get(canvas.id) ?? null;
+    const holder = spaceOf.get(canvas.id) ?? null;
+    const badgeLabel = holder ? holder.name : PERSONAL_LABEL;
+    const isSelected = selectedIds.has(canvas.id);
+    const menuOpen = menuCanvasId === canvas.id;
+    const relTime = ago(canvas.updatedAt, nowMs) || "just now";
+    const exactTime = canvas.updatedAt ? new Date(canvas.updatedAt).toLocaleString() : "";
+    const isWorking = workingIds.has(canvas.id);
+    const opLabel = opWords(canvas.lastOp);
+    const listLayout = viewMode === "list";
+
+    return (
+      <div
+        className={`canvas-card${listLayout ? " is-list" : ""}${justMade === canvas.id ? " just-made" : ""}${
+          down ? " taken-down" : ""
+        }${isSelected ? " is-selected" : ""}`}
+        key={canvas.id}
+        draggable={!down}
+        onDragStart={(e) => {
+          e.dataTransfer.setData("text/isocan-canvas", canvas.id);
+          e.dataTransfer.effectAllowed = "move";
+        }}
+      >
+        {editing === canvas.id ? (
+          <div className="home-card-edit">
+            <CanvasEditor
+              title={canvas.title}
+              description={canvas.description}
+              onSave={(patch) => edit(canvas, patch)}
+              onCancel={() => setEditing(null)}
+            />
+          </div>
+        ) : (
+          <>
+            {!down && (
+              <label
+                className={`home-card-check${isSelected || selectedIds.size > 0 ? " visible" : ""}`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${canvas.title || "Untitled"}`}
+                  checked={isSelected}
+                  onChange={() => toggleSelect(canvas.id)}
+                />
+              </label>
+            )}
+
+            {down ? (
+              <div className="card-open">
+                <HomeCanvasThumb
+                  canvasId={canvas.id}
+                  title={canvas.title}
+                  updatedAt={canvas.updatedAt}
+                  compact={listLayout}
+                  disabled
+                />
+                <div className="home-card-body">
+                  <h3>{canvas.title || "Untitled"}</h3>
+                  <div className="card-taken-down">{down.sentence}</div>
+                  <div className="meta">Nothing has been erased, and it can be brought back.</div>
+                </div>
+              </div>
             ) : (
-              <>
-                {/* **The whole card opens it.** Three equal buttons made
-                    "Open" — the thing you want every time — compete with two
-                    you want rarely, one of which deletes. The card is the
-                    link now and the other two are behind the same `···` the
-                    canvas uses, which is also what stops Delete sitting one
-                    pixel from Open. */}
-                {/**
-                 * **It does not open**, and the sentence is in its place.
-                 *
-                 * A `<Link>` that led to the refusal would be one more click
-                 * to reach the same words; a card that looked ordinary and
-                 * refused when clicked would be the silence this whole phase
-                 * exists to remove. So the card keeps its title and its meta
-                 * line — it is still her canvas — and the thing that opened it
-                 * is replaced by the home's own account of why it does not.
-                 */}
-                {down ? (
-                  <div className="card-open">
-                    <h3>{canvas.title}</h3>
-                    <div className="card-taken-down">{down.sentence}</div>
-                    <div className="meta">Nothing has been erased, and it can be brought back.</div>
-                  </div>
-                ) : (
-                <Link className="card-open" to={canvasPath(canvas.id)}>
-                  {/**
-                    * **Which of these did I put away?** (#194). `Archived`
-                    * widens this grid to everything rather than swapping to
-                    * the shelf alone — deliberately, since somebody hunting
-                    * for one is usually not sure they archived it — and a
-                    * mixed grid where the two look identical answers the
-                    * question it was widened to ask with a shrug. The `···`
-                    * row saying Unarchive is an answer you have to go and
-                    * find; this one is on the card. Same chip the switcher's
-                    * rows carry, same word.
-                    */}
+              <Link className="card-open" to={canvasPath(canvas.id)}>
+                <HomeCanvasThumb
+                  canvasId={canvas.id}
+                  title={canvas.title}
+                  updatedAt={canvas.updatedAt}
+                  compact={listLayout}
+                />
+                <div className="home-card-body">
                   <h3>
-                    {canvas.title}
+                    <span className="home-card-title">{canvas.title || "Untitled"}</span>
                     {isShelved(canvas) && <span className="shelf-tag">Archived</span>}
+                    {isWorking && <span className="home-working-dot" title="Active now" />}
                   </h3>
-                  {canvas.description && <div className="desc">{canvas.description}</div>}
-                  {/**
-                   * **What last happened here, as a sentence.**
-                   *
-                   * It read `8/17/2026 · Admiral One` — a date and a name,
-                   * which says when somebody was here and nothing about what
-                   * they did. Worse, the date was wrong: `updatedAt` only
-                   * moved on a RENAME, so a canvas worked on all week
-                   * reported the day it was last retitled. The reducer stamps
-                   * every operation now, and this says which one.
-                   *
-                   * The words come from `opWords` in core — the same table
-                   * the timeline's seams read, so a canvas card, a tick on a
-                   * track and `isocan timeline` describe one event with one
-                   * set of words.
-                   */}
                   <div className="meta">
-                    {actorNameIn(names, canvas.updatedBy)}{" "}
-                    {opWords(canvas.lastOp) ?? "did something"}
-                    {" · "}
-                    <span title={new Date(canvas.updatedAt).toLocaleString()}>
-                      {ago(canvas.updatedAt, nowMs) || "just now"}
+                    <span className="home-space-badge">{badgeLabel}</span>
+                    <span
+                      title={
+                        exactTime
+                          ? `${actorNameIn(names, canvas.updatedBy)} ${opLabel ?? "edited"} · ${exactTime}`
+                          : undefined
+                      }
+                    >
+                      Edited {relTime}
                     </span>
                   </div>
-                </Link>
-                )}
-                {/* In the card's box but OUT of its flow. This used to sit
-                    in flow between the link and the ··· row — "the card has
-                    room for it" — and every hover grew the card by the peek's
-                    height and pushed the whole grid down: the page jumped
-                    under the pointer. `.card-peek` is absolutely positioned
-                    now and overlays the cards below; the grid never moves.
-                    The DOM position stays, so Tab still reaches the peek's
-                    rows between the open link and the ··· buttons. */}
-                <CardPeek canvasId={canvas.id} open={peeking === canvas.id} />
-                <div className="card-more">
+                </div>
+              </Link>
+            )}
+
+            <div className="home-card-menu-anchor" ref={menuOpen ? cardMenuRef : undefined}>
+              <button
+                type="button"
+                className="home-card-menu-btn"
+                aria-label={`Actions for ${canvas.title || "Untitled"}`}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMenuCanvasId((prev) => (prev === canvas.id ? null : canvas.id));
+                  setConfirmingDelete(null);
+                  setMoving(null);
+                }}
+              >
+                ···
+              </button>
+              {menuOpen && (
+                <div className="home-card-menu" role="menu" aria-label="Canvas actions">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="home-card-menu-row"
+                    onClick={() => {
+                      setEditing(canvas.id);
+                      setMenuCanvasId(null);
+                    }}
+                  >
+                    Rename
+                  </button>
+                  {ownsCanvas(canvas, actor.id) && spaces.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="home-card-menu-row"
+                      onClick={() => setMoving((prev) => (prev === canvas.id ? null : canvas.id))}
+                    >
+                      Move to workspace…
+                    </button>
+                  )}
+                  {moving === canvas.id && (
+                    <div className="home-card-move-list">
+                      <button
+                        type="button"
+                        className="home-card-menu-row"
+                        disabled={!holder}
+                        onClick={() => void move(canvas, null)}
+                      >
+                        {PERSONAL_LABEL}
+                      </button>
+                      {mine.map((space) => (
+                        <button
+                          key={space.id}
+                          type="button"
+                          className="home-card-menu-row"
+                          disabled={holder?.id === space.id}
+                          onClick={() => void move(canvas, space)}
+                        >
+                          {space.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="home-card-menu-row"
+                    onClick={() => void toggleArchive(canvas)}
+                  >
+                    {isShelved(canvas) ? "Unarchive" : "Archive"}
+                  </button>
                   {confirmingDelete === canvas.id ? (
-                    <>
-                      <button className="btn danger" onClick={() => remove(canvas)}>
-                        Really delete
-                      </button>
-                      <button className="btn" onClick={() => setConfirmingDelete(null)}>
-                        Keep
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="home-card-menu-row danger"
+                      onClick={() => void remove(canvas)}
+                    >
+                      Really delete
+                    </button>
                   ) : (
-                    <>
-                      <button
-                        className="btn card-act"
-                        title="Rename, or describe it"
-                        onClick={() => {
-                          setEditing(canvas.id);
-                          setConfirmingDelete(null);
-                        }}
-                      >
-                        Rename
-                      </button>
-                      {/**
-                        * **Archive** (#194): out of the list, and nothing
-                        * else. The canvas keeps its address, its history and
-                        * its agents; a `view` link to it still opens the
-                        * deck. That is why this sits beside Rename and not
-                        * beside Delete — it is a change to what you see, not
-                        * to what exists.
-                        */}
-                      <button
-                        className="btn card-act"
-                        title={
-                          isShelved(canvas)
-                            ? "Put it back in the list"
-                            : "Out of the list — it keeps its address, history and agents"
-                        }
-                        onClick={() => void toggleArchive(canvas)}
-                      >
-                        {isShelved(canvas) ? "Unarchive" : "Archive"}
-                      </button>
-                      {/* **Move to space…** (roles phase 4): a picker of the
-                          spaces this person made, and **No space** to take
-                          it out. The daemon asks `own` on both; the creator
-                          of the canvas is who the list can gate on. */}
-                      {groups !== null &&
-                        (moving === canvas.id ? (
-                          <select
-                            className="text-input share-rung"
-                            aria-label="Move to space"
-                            autoFocus
-                            value={spaceOf.get(canvas.id)?.id ?? ""}
-                            onBlur={() => setMoving(null)}
-                            onChange={(e) =>
-                              void move(canvas, mine.find((space) => space.id === e.target.value) ?? null)
-                            }
-                          >
-                            <option value="">No space</option>
-                            {mine.map((space) => (
-                              <option key={space.id} value={space.id}>
-                                {space.name}
-                              </option>
-                            ))}
-                            {spaceOf.get(canvas.id) && !mine.some((s) => s.id === spaceOf.get(canvas.id)!.id) && (
-                              <option value={spaceOf.get(canvas.id)!.id}>{spaceOf.get(canvas.id)!.name}</option>
-                            )}
-                          </select>
-                        ) : (
-                          <button
-                            className="btn card-act"
-                            disabled={!ownsCanvas(canvas, actor.id)}
-                            title={
-                              ownsCanvas(canvas, actor.id)
-                                ? "Put this canvas in a space, or take it out of one"
-                                : `only ${actorNameIn(names, canvas.createdBy)}, who owns this canvas, can move it into a space`
-                            }
-                            onClick={() => setMoving(canvas.id)}
-                          >
-                            Move to space…
-                          </button>
-                        ))}
-                      <button
-                        className="btn card-act danger"
-                        title="Delete this canvas"
-                        onClick={() => setConfirmingDelete(canvas.id)}
-                      >
-                        Delete
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="home-card-menu-row danger"
+                      onClick={() => setConfirmingDelete(canvas.id)}
+                    >
+                      Delete
+                    </button>
                   )}
                 </div>
-              </>
-            )}
-          </div>
-
+              )}
+            </div>
+          </>
+        )}
+      </div>
     );
   }
 
   return (
     <div className="canvases-page">
-      {/* **The same header the canvas wears.** A floating cluster on the
-          shared inset, not a page title with a name floating beside it — this
-          is the same product one screen earlier, and it was the last surface
-          still dressed the old way. */}
       <div className="canvases-head">
         <div className="canvases-head-left">
           <div className="bar-cluster floats canvases-head-nav">
@@ -944,34 +889,82 @@ export function CanvasListPage({
                 </span>
               }
             >
-              <TopNav inline actor={actor} />
+              <TopNav
+                inline
+                actor={actor}
+                moreSlot={homeMenuButton}
+                canvases={canvases ?? []}
+                spaces={spaces}
+                activeSpace={activeSpace}
+                onSelectSpace={setActiveSpace}
+                onSpacesChanged={() => void refresh()}
+                onCanvasesChanged={() => void refresh()}
+                onShareSpace={(space) => setSharing(space.id)}
+              />
             </Suspense>
           </div>
-        </div>
-        <div className="canvases-head-actions">
-          {/* The way to the lens (behind the `lens` experiment). On the home
-              screen because the question it answers — what has this agent been
-              doing — is asked ABOUT the canvases rather than inside one, and
-              there is nowhere else it belongs. */}
-          {lensOn && (
-            <Link className="btn quiet" to="/lens">
-              Lens
-            </Link>
+          {groupsOpen && (
+            <div className="identity-anchor" ref={groupsRef}>
+              <div className="identity-popover share-popover">
+                <GroupsPanel actor={actor} onClose={() => setGroupsOpen(false)} />
+              </div>
+            </div>
           )}
-          {/* **New space** (roles journey 4, step 1): a named set of canvases
-              access is set on once. A private act until it is shared, so
-              anybody with a name may make one. */}
+        </div>
+
+        <div className="canvases-head-actions">
+          <div className="who" ref={whoRef}>
+            <button
+              className={`who-btn${identityOpen ? " active" : ""}`}
+              aria-label={actor.name}
+              title={
+                isSsoHome()
+                  ? `${actor.name} — rename yourself`
+                  : `${actor.name} — rename yourself, or enter as someone else`
+              }
+              onClick={() => setIdentityOpen(!identityOpen)}
+            >
+              <span className={faceMarkClass(marks, actor)} style={faceMarkStyle(colors, actor)}>
+                {faceMark(marks, actor)}
+              </span>
+              <span className="who-name">{actor.name}</span>
+            </button>
+            {identityOpen && (
+              <div className="identity-popover">
+                <Suspense fallback={null}>
+                  <IdentityMenu
+                    actor={actor}
+                    canvasId={null}
+                    onIdentity={onIdentity}
+                    onClose={() => setIdentityOpen(false)}
+                  />
+                </Suspense>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <header className="home-hero">
+        <div className="home-hero-copy">
+          <h1 className="home-title">Home</h1>
+          <p className="home-subtitle">Your workspaces and canvases, ready when you are.</p>
+        </div>
+        <div className="home-hero-actions">
           {naming ? (
             <form className="canvas-space-new" onSubmit={makeSpace}>
               <input
                 className="text-input"
-                placeholder="Name a new space…"
-                aria-label="Name a new space"
+                placeholder="Name a new workspace…"
+                aria-label="Name a new workspace"
                 value={spaceName}
                 autoFocus
                 onChange={(e) => setSpaceName(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setNaming(false);
+                  if (e.key === "Escape") {
+                    setNaming(false);
+                    setSpaceName("");
+                  }
                 }}
               />
               <button className="btn primary" type="submit" disabled={!spaceName.trim()}>
@@ -979,118 +972,15 @@ export function CanvasListPage({
               </button>
             </form>
           ) : (
-            <button className="btn quiet" onClick={() => setNaming(true)}>
-              New space
-            </button>
-          )}
-          <div className="identity-anchor" ref={groupsRef}>
-            <button
-              className={`btn quiet${groupsOpen ? " active" : ""}`}
-              title="Your groups — sets of people you share a canvas or a space with once"
-              onClick={() => setGroupsOpen(!groupsOpen)}
-            >
-              Groups…
-            </button>
-            {groupsOpen && (
-              <div className="identity-popover share-popover">
-                <GroupsPanel actor={actor} onClose={() => setGroupsOpen(false)} />
-              </div>
-            )}
-          </div>
-          <div className="who" ref={whoRef}>
-            <button
-              className={`who-btn${identityOpen ? " active" : ""}`}
-              title={isSsoHome() ? "You — rename yourself" : "You — rename yourself, or enter as someone else"}
-              onClick={() => setIdentityOpen(!identityOpen)}
-            >
-              <span className={faceMarkClass(marks, actor)} style={faceMarkStyle(colors, actor)}>
-                {faceMark(marks, actor)}
-              </span>
-              {actor.name}
-            </button>
-            {identityOpen && (
-              <div className="identity-popover">
-                <Suspense fallback={null}>
-                <IdentityMenu
-                  actor={actor}
-                  /* No canvas here, so no pass to mint: escalation is onto one
-                     canvas, and this page is about all of them. */
-                  canvasId={null}
-                  onIdentity={onIdentity}
-                  onClose={() => setIdentityOpen(false)}
-                />
-                </Suspense>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-      {/**
-       * **Only when the list is big enough to need it — or when there is a
-       * shelf.**
-       *
-       * Six canvases do not need a search box and a sort menu; a hundred are
-       * unusable without them. Chrome that appears when it becomes useful is
-       * the whole reason a home screen can serve both, and a filter above four
-       * cards is furniture that makes a small canvas list look like an admin
-       * console.
-       *
-       * The threshold is on the number the person HAS, not the number shown —
-       * otherwise typing a query that matches three canvases would remove the
-       * box you are typing into.
-       *
-       * **`browsing` is that threshold; `hasShelf` is a second, separate
-       * reason for this row to exist** (#194), and it had to be split out
-       * after watching it fail. `Archived` shipped INSIDE the size gate, so
-       * on a home of eight or fewer canvases archiving one made it vanish
-       * with no control anywhere in the app to bring it back — a visibility
-       * change that was, on a small home, a one-way door. Nothing about "is
-       * there a shelf" has anything to do with "is this list long", and
-       * nesting the two made the smaller question inherit the larger one's
-       * answer.
-       */}
-      {inboxOn && (
-        <Suspense fallback={null}><HomeInbox actor={actor} canvases={canvases ?? []} /></Suspense>
-      )}
-      <h2 className="working-canvases-head">Your canvases</h2>
-      {(browsing || hasShelf) && (
-        <div className="canvas-browse">
-          {browsing && (
-            <input
-              className="text-input canvas-filter"
-              type="search"
-              placeholder={`Filter ${canvases!.length} canvases…`}
-              aria-label="Filter canvases by name"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          )}
-          {browsing && (
-            <div className="canvas-sorts segmented" role="group" aria-label="Order">
-              {CANVAS_SORTS.map((option) => (
-                <button
-                  key={option}
-                  className={`btn quiet${option === sort ? " on" : ""}`}
-                  aria-pressed={option === sort}
-                  onClick={() => chooseSort(option)}
-                >
-                  {CANVAS_SORT_LABEL[option]}
-                </button>
-              ))}
-            </div>
-          )}
-          {hasShelf && !(browsing || activeChip !== "all" || filterCounts.needsYou > 0 || filterCounts.shared > 0) && (
-            <button
-              className={`btn quiet canvas-archived${showArchived ? " on" : ""}`}
-              aria-pressed={showArchived}
-              onClick={() => setShowArchived((was) => !was)}
-            >
-              Archived
+            <button type="button" className="home-pill-btn" onClick={() => setNaming(true)}>
+              {FOLDER_PLUS}
+              <span>New workspace</span>
             </button>
           )}
         </div>
-      )}
-      {(browsing || activeChip !== "all" || filterCounts.needsYou > 0 || filterCounts.shared > 0) && (
+      </header>
+
+      <div className="home-toolbar">
         <div className="home-filter-chips" role="group" aria-label="Quick filters">
           {HOME_FILTERS.map((chip) => {
             const count =
@@ -1103,13 +993,12 @@ export function CanvasListPage({
                     : chip === "shared"
                       ? filterCounts.shared
                       : filterCounts.archived;
-            if (chip !== "all" && count === 0 && activeChip !== chip) return null;
             const suffix = chip === "working" || chip === "needs-you" ? ` (${count})` : "";
             return (
               <button
                 key={chip}
                 type="button"
-                className={`btn quiet home-filter-chip${activeChip === chip ? " on" : ""}`}
+                className={`home-filter-chip${activeChip === chip ? " on" : ""}`}
                 aria-pressed={activeChip === chip}
                 onClick={() => chooseChip(chip)}
               >
@@ -1119,198 +1008,285 @@ export function CanvasListPage({
             );
           })}
         </div>
+
+        <div className="home-toolbar-right">
+          <label className="home-search">
+            <span className="home-search-icon">{SEARCH_ICON}</span>
+            <input
+              className="canvas-filter"
+              type="search"
+              placeholder="Search canvases"
+              aria-label="Search canvases"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+          <div className="home-view-toggle" role="group" aria-label="View layout">
+            <button
+              type="button"
+              className={`home-view-btn${viewMode === "grid" ? " on" : ""}`}
+              aria-label="Grid view"
+              aria-pressed={viewMode === "grid"}
+              onClick={() => chooseViewMode("grid")}
+            >
+              {GRID_ICON}
+            </button>
+            <button
+              type="button"
+              className={`home-view-btn${viewMode === "list" ? " on" : ""}`}
+              aria-label="List view"
+              aria-pressed={viewMode === "list"}
+              onClick={() => chooseViewMode("list")}
+            >
+              {LIST_ICON}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {selectedIds.size > 0 && (
+        <div className="home-bulk-bar" role="region" aria-label="Selected canvases actions">
+          <span>{selectedIds.size} selected</span>
+          {mine.length > 0 && (
+            <div className="identity-anchor">
+              <button
+                type="button"
+                className="home-pill-btn"
+                disabled={bulkBusy}
+                onClick={() => setBulkMoveOpen((prev) => !prev)}
+              >
+                Move to workspace…
+              </button>
+              {bulkMoveOpen && (
+                <div className="home-card-menu">
+                  <button type="button" className="home-card-menu-row" onClick={() => void runBulkMove(null)}>
+                    {PERSONAL_LABEL}
+                  </button>
+                  {mine.map((space) => (
+                    <button
+                      key={space.id}
+                      type="button"
+                      className="home-card-menu-row"
+                      onClick={() => void runBulkMove(space)}
+                    >
+                      {space.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+          <button type="button" className="home-pill-btn" disabled={bulkBusy} onClick={() => void runBulkArchive()}>
+            Archive
+          </button>
+          <button
+            type="button"
+            className="home-pill-btn danger"
+            disabled={bulkBusy}
+            onClick={() => void runBulkDelete()}
+          >
+            Delete
+          </button>
+          <button type="button" className="home-pill-btn" onClick={() => setSelectedIds(new Set())}>
+            Clear
+          </button>
+        </div>
       )}
+
+      {inboxOn && (
+        <Suspense fallback={null}><HomeInbox actor={actor} canvases={canvases ?? []} /></Suspense>
+      )}
+
+      {createNote && (
+        <p className={`create-note${createNote.kind === "error" ? " bad" : ""}`}>
+          {createNote.text}
+          {createNote.kind === "elsewhere" && birthHome && (
+            <>
+              {" "}
+              <a href={birthHome} target="_blank" rel="noreferrer">
+                Open {new URL(birthHome).host}
+              </a>
+            </>
+          )}
+        </p>
+      )}
+      {spaceNote && <p className="canvases-error">{spaceNote}</p>}
+      {listError && <p className="canvases-error">{listError}</p>}
+
       {recentStrip.length > 0 && (
         <section className="home-recent-section" aria-label="Recent canvases">
           <div className="canvas-space-head">
             <h2>Recent</h2>
-            <span className="canvas-space-count">{recentStrip.length}</span>
           </div>
-          <div className="canvas-grid">{recentStrip.map(card)}</div>
+          <div className={`canvas-grid${viewMode === "list" ? " is-list" : ""}`}>
+            {recentStrip.map(renderCard)}
+          </div>
         </section>
       )}
-      {/* Said out loud rather than left as an empty grid: a filter that matches
-          nothing looks exactly like a home with no canvases, and one of those
-          is somebody's whole afternoon missing. */}
+
       {query.trim() !== "" && shown.length === 0 && (
         <p className="canvas-none">
           Nothing matches “{query.trim()}”.{" "}
-          <button className="btn quiet" onClick={() => setQuery("")}>
+          <button className="home-pill-btn" onClick={() => setQuery("")}>
             Clear the filter
           </button>
         </p>
       )}
-      {spaceNote && <p className="canvases-error">{spaceNote}</p>}
-      {groups === null ? (
-        <div className="canvas-grid">
-          {/* **Making one comes first**, because an empty home is somebody's
-              first screen and the one thing they need is the way in. It was
-              last, after every canvas, behind a dashed border that made the
-              only action on the page look like a placeholder. */}
-        <form className="canvas-card create" onSubmit={create}>
-          <input
-            className="text-input"
-            placeholder="Name a new canvas…"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          {birthSpacePicker}
-          <button className="btn primary" type="submit" disabled={!title.trim() || creating}>
-            {creating ? "Creating…" : "Create"}
-          </button>
-          {/* **Say what happened.** A create that lands at another home, or is
-              refused outright, used to leave an empty field and no card — a
-              button that reads as broken. */}
-          {createNote && (
-            <p className={`create-note${createNote.kind === "error" ? " bad" : ""}`}>
-              {createNote.text}
-              {createNote.kind === "elsewhere" && birthHome && (
-                <>
-                  {" "}
-                  <a href={birthHome} target="_blank" rel="noreferrer">
-                    Open {new URL(birthHome).host}
-                  </a>
-                </>
+
+      {sections.map(({ key, label, space, canvases: held }) => {
+        const isCollapsed = !filtering && collapsedSpaces.includes(key);
+        const canOwnSpace = space !== null && ownsSpace(space, actor.id);
+        const canCreateHere = space === null || canOwnSpace;
+        const isRenaming = space !== null && renamingSpaceId === space.id;
+        return (
+          <section
+            key={key}
+            className={`canvas-space${over === (space?.id ?? null) ? " over" : ""}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setOver(space?.id ?? null);
+            }}
+            onDragLeave={() => setOver(undefined)}
+            onDrop={dropOn(space)}
+          >
+            <div className="canvas-space-head">
+              <button
+                type="button"
+                className="canvas-space-toggle"
+                aria-expanded={!isCollapsed}
+                aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${label}`}
+                onClick={() => toggleSpaceCollapse(key)}
+              >
+                <span aria-hidden="true">{isCollapsed ? "▸" : "▾"}</span>
+              </button>
+              {isRenaming && space ? (
+                <form
+                  className="canvas-space-new"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void saveSpaceRename(space);
+                  }}
+                >
+                  <input
+                    className="text-input"
+                    aria-label="Rename workspace"
+                    value={spaceDraft}
+                    autoFocus
+                    onChange={(e) => setSpaceDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setRenamingSpaceId(null);
+                    }}
+                  />
+                  <button type="submit" className="btn primary" disabled={!spaceDraft.trim()}>
+                    Save
+                  </button>
+                </form>
+              ) : (
+                <h2>{label}</h2>
               )}
-            </p>
-          )}
-        </form>
-          {shown.map(card)}
-        </div>
-      ) : (
-        <>
-          <div className="canvas-grid">
-        <form className="canvas-card create" onSubmit={create}>
-          <input
-            className="text-input"
-            placeholder="Name a new canvas…"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-          />
-          {birthSpacePicker}
-          <button className="btn primary" type="submit" disabled={!title.trim() || creating}>
-            {creating ? "Creating…" : "Create"}
-          </button>
-          {/* **Say what happened.** A create that lands at another home, or is
-              refused outright, used to leave an empty field and no card — a
-              button that reads as broken. */}
-          {createNote && (
-            <p className={`create-note${createNote.kind === "error" ? " bad" : ""}`}>
-              {createNote.text}
-              {createNote.kind === "elsewhere" && birthHome && (
-                <>
-                  {" "}
-                  <a href={birthHome} target="_blank" rel="noreferrer">
-                    Open {new URL(birthHome).host}
-                  </a>
-                </>
-              )}
-            </p>
-          )}
-        </form>
-          </div>
-          {/* A heading per space, and **No space** last. The heading is a
-              drop target: dragging a card onto it is **Move to space…**. */}
-          {groups.map(({ space, canvases: held }) => {
-            const spaceKey = space?.id ?? "none";
-            const isCollapsed = !filtering && collapsedSpaces.includes(spaceKey);
-            const slice = slicePreviewGroup(held, {
-              expanded: Boolean(expandedSpaces[spaceKey]),
-              filtering,
-              limit: HOME_SPACE_GRID_CAP,
-            });
-            return (
-            <section
-              key={spaceKey}
-              className={`canvas-space${over === (space?.id ?? null) ? " over" : ""}`}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setOver(space?.id ?? null);
-              }}
-              onDragLeave={() => setOver(undefined)}
-              onDrop={dropOn(space)}
-            >
-              <div className="canvas-space-head">
+              <span className="canvas-space-count">({held.length})</span>
+
+              {canCreateHere && (
                 <button
                   type="button"
-                  className="btn quiet canvas-space-toggle"
-                  aria-expanded={!isCollapsed}
-                  aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${space ? space.name : "No space"}`}
-                  onClick={() => toggleSpaceCollapse(spaceKey)}
+                  className="home-pill-btn"
+                  disabled={creatingIn !== null}
+                  onClick={() => void quickCreate(space?.id ?? null)}
                 >
-                  <span aria-hidden="true">{isCollapsed ? "▸" : "▾"}</span>
+                  + {creatingIn === key ? "Creating…" : "New canvas"}
                 </button>
-                <h2>{space ? space.name : "No space"}</h2>
-                <span className="canvas-space-count">
-                  {held.length === 1 ? "1 canvas" : `${held.length} canvases`}
-                </span>
-                {space && (
-                  <div className="identity-anchor" ref={sharing === space.id ? sharingRef : undefined}>
-                    {/* The space's Share, from its heading: the same dialog
-                        with a space scope (roles design). */}
-                    <button
-                      className={`btn quiet${sharing === space.id ? " active" : ""}`}
-                      title="Who may enter every canvas in this space"
-                      onClick={() => setSharing(sharing === space.id ? null : space.id)}
-                    >
-                      Share
-                    </button>
-                    {sharing === space.id && (
-                      <div className="identity-popover share-popover">
-                        <Suspense fallback={null}>
+              )}
+
+              {canOwnSpace && space && !isRenaming && (
+                <button
+                  type="button"
+                  className="home-icon-btn"
+                  title={`Rename ${label}`}
+                  aria-label={`Rename ${label}`}
+                  onClick={() => {
+                    setRenamingSpaceId(space.id);
+                    setSpaceDraft(space.name);
+                  }}
+                >
+                  {PENCIL_ICON}
+                </button>
+              )}
+
+              {space && (
+                <div className="identity-anchor" ref={sharing === space.id ? sharingRef : undefined}>
+                  <button
+                    type="button"
+                    className={`home-pill-btn${sharing === space.id ? " active" : ""}`}
+                    title="Who may enter every canvas in this workspace"
+                    onClick={() => setSharing(sharing === space.id ? null : space.id)}
+                  >
+                    Share
+                  </button>
+                  {sharing === space.id && (
+                    <div className="identity-popover share-popover">
+                      <Suspense fallback={null}>
                         <ShareDialog
                           actor={actor}
                           space={space}
                           canvases={canvases ?? []}
                           onClose={() => setSharing(null)}
                         />
-                        </Suspense>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {space && (
-                  <button
-                    className="btn quiet card-act danger"
-                    disabled={!ownsSpace(space, actor.id)}
-                    title={
-                      ownsSpace(space, actor.id)
-                        ? "Delete this space — every canvas stays, with its own sharing"
-                        : "only the person who made this space can delete it"
-                    }
-                    onClick={() => void removeSpace(space)}
-                  >
-                    Delete space
-                  </button>
-                )}
-              </div>
-              {!isCollapsed && (
-                <>
-                  <div className="canvas-grid">{slice.visible.map(card)}</div>
-                  {(slice.hiddenCount > 0 || expandedSpaces[spaceKey]) && !filtering && held.length > HOME_SPACE_GRID_CAP && (
-                    <div className="canvas-space-more">
-                      <button
-                        type="button"
-                        className="btn quiet"
-                        onClick={() =>
-                          setExpandedSpaces((prev) => ({ ...prev, [spaceKey]: !prev[spaceKey] }))
-                        }
-                      >
-                        {expandedSpaces[spaceKey] ? "Show less" : `Show ${slice.hiddenCount} more`}
-                      </button>
+                      </Suspense>
                     </div>
                   )}
-                </>
+                </div>
               )}
-            </section>
-            );
-          })}
-        </>
-      )}
+
+              {canOwnSpace && space && (
+                confirmDeleteSpaceId === space.id ? (
+                  <button
+                    type="button"
+                    className="home-pill-btn danger"
+                    onClick={() => void removeSpace(space)}
+                  >
+                    Confirm delete
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="home-pill-btn danger"
+                    title="Delete this workspace — every canvas stays"
+                    onClick={() => setConfirmDeleteSpaceId(space.id)}
+                  >
+                    Delete
+                  </button>
+                )
+              )}
+            </div>
+
+            {!isCollapsed && (
+              held.length > 0 ? (
+                <div className={`canvas-grid${viewMode === "list" ? " is-list" : ""}`}>
+                  {held.map(renderCard)}
+                </div>
+              ) : (
+                <p className="home-empty-space">No canvases yet in {label}.</p>
+              )
+            )}
+          </section>
+        );
+      })}
+
       {canvases === null && <p className="canvases-loading">Loading…</p>}
-      {/* An unreadable list is not an empty one, and must not render as one. */}
-      {listError && <p className="canvases-error">{listError}</p>}
-      <Suspense fallback={<p>Loading public canvases…</p>}><PublicCatalogue /></Suspense>
+
+      <Suspense fallback={<p className="canvases-loading">Loading public canvases…</p>}>
+        <PublicCatalogue />
+      </Suspense>
+
+      <button
+        type="button"
+        className="home-settings-fab floats"
+        title="Settings (⌘,)"
+        aria-label="Settings"
+        onClick={() => setSettingsOpen(true)}
+      >
+        {SLIDERS_ICON}
+      </button>
     </div>
   );
 }
