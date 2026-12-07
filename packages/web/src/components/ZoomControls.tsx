@@ -31,6 +31,7 @@ import {
   clearChromeFlight,
   computeFlightKeyframes,
   consumeChromeFlight,
+  isChromeFlightFresh,
   type PendingChromeFlight,
 } from "../lib/hideable.ts";
 
@@ -54,20 +55,18 @@ function sayWhy(err: unknown): void {
   if (err instanceof OfflineError) setNotice(err.message);
 }
 
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    : false;
-}
-
 function runUndoRedoFlight(
   bar: HTMLDivElement | null,
   undoBtn: HTMLButtonElement | null,
   redoBtn: HTMLButtonElement | null,
   flight: PendingChromeFlight,
-): Animation[] {
-  if (prefersReducedMotion()) return [];
+): { animations: Animation[]; restorePointerEvents: () => void } {
+  const noop = () => {};
+  if (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    return { animations: [], restorePointerEvents: noop };
+  }
   const animations: Animation[] = [];
+  const mutedButtons: { btn: HTMLButtonElement; prev: string }[] = [];
 
   if (bar && typeof bar.animate === "function" && flight.containerWidth && flight.containerWidth > 0) {
     const toWidth = bar.getBoundingClientRect().width;
@@ -96,16 +95,24 @@ function runUndoRedoFlight(
       height: r.height,
     });
     if (!keyframes) continue;
-    animations.push(
-      btn.animate(keyframes, {
-        duration: 380,
-        delay,
-        fill: "backwards",
-        easing: "cubic-bezier(0.2, 0.9, 0.28, 1)",
-      }),
-    );
+    const anim = btn.animate(keyframes, {
+      duration: 380,
+      delay,
+      fill: "backwards",
+      easing: "cubic-bezier(0.2, 0.9, 0.28, 1)",
+    });
+    // Prevent an accidental fast double-click over the vanishing menu chip from firing undo/redo mid-flight.
+    mutedButtons.push({ btn, prev: btn.style.pointerEvents });
+    btn.style.pointerEvents = "none";
+    animations.push(anim);
   }
-  return animations;
+  let restored = false;
+  const restorePointerEvents = () => {
+    if (restored) return;
+    restored = true;
+    for (const { btn, prev } of mutedButtons) btn.style.pointerEvents = prev;
+  };
+  return { animations, restorePointerEvents };
 }
 
 export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Actor }) {
@@ -128,23 +135,33 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
       if (!canEdit) clearChromeFlight("zoom.undo");
       return;
     }
-    const flight = activeFlightRef.current ?? consumeChromeFlight("zoom.undo");
+    if (activeFlightRef.current && !isChromeFlightFresh(activeFlightRef.current)) {
+      activeFlightRef.current = null;
+    }
+    const flight = activeFlightRef.current ?? consumeChromeFlight("zoom.undo", barRef.current);
     if (!flight) return;
     activeFlightRef.current = flight;
-    const animations = runUndoRedoFlight(barRef.current, undoRef.current, redoRef.current, flight);
+    const { animations, restorePointerEvents } = runUndoRedoFlight(
+      barRef.current,
+      undoRef.current,
+      redoRef.current,
+      flight,
+    );
     let cancelled = false;
-    const clear = () => {
+    const finish = () => {
+      restorePointerEvents();
       if (!cancelled && activeFlightRef.current === flight) activeFlightRef.current = null;
     };
     if (animations.length === 0) {
-      clear();
+      finish();
       return;
     }
     void Promise.all(
       animations.map((a) => (a.finished ? a.finished.catch(() => {}) : Promise.resolve())),
-    ).then(clear);
+    ).then(finish);
     return () => {
       cancelled = true;
+      restorePointerEvents();
       for (const a of animations) a.cancel();
     };
   }, [canEdit, undoHidden]);

@@ -14,18 +14,8 @@
  * limitations under the License.
  */
 
-import type { MenuEntry } from "../components/ContextMenu.tsx";
+import type { MenuAnchor, MenuEntry } from "../components/ContextMenu.tsx";
 import { useUiStore } from "../stores/uiStore.ts";
-
-/** Screen-space anchor for a root context menu, with optional flip flags. */
-export interface MenuAnchor {
-  x: number;
-  y: number;
-  /** Place the menu's bottom edge at `y` (above its anchor) instead of its top edge at `y`. */
-  above?: boolean;
-  /** Align the menu's right edge with `x` instead of its left edge with `x`. */
-  alignRight?: boolean;
-}
 
 /**
  * Open and close from anywhere, the way the other popovers are driven.

@@ -156,33 +156,50 @@ export interface PendingChromeFlight {
   id: string;
   parts: Record<string, ChromeFlightRect>;
   containerWidth?: number;
+  /** The host container that opened the restore menu, so a second mounted (e.g.
+   *  `display: none` desktop) instance cannot steal another bar's flight. */
+  anchor?: Element;
   at: number;
 }
 
 const FLIGHT_TTL_MS = 1000;
 const pendingFlights = new Map<string, PendingChromeFlight>();
 
+/** Whether a captured restore flight is still within its playback window. */
+export function isChromeFlightFresh(flight: PendingChromeFlight, now = Date.now()): boolean {
+  return now - flight.at <= FLIGHT_TTL_MS;
+}
+
 /** Record the screen-space origin of a hideable control's preview icon(s) right
  *  before restoring it, so the newly mounted control can fly into its slot. */
 export function queueChromeFlight(
   id: string,
   parts: Record<string, ChromeFlightRect>,
-  containerWidth?: number,
-  now = Date.now(),
+  options: { containerWidth?: number; anchor?: Element; now?: number } = {},
 ): void {
-  pendingFlights.set(
-    id,
-    containerWidth === undefined ? { id, parts, at: now } : { id, parts, containerWidth, at: now },
-  );
+  const flight: PendingChromeFlight = { id, parts, at: options.now ?? Date.now() };
+  if (options.containerWidth !== undefined) flight.containerWidth = options.containerWidth;
+  if (options.anchor !== undefined) flight.anchor = options.anchor;
+  pendingFlights.set(id, flight);
 }
 
 /** Consume a queued restore flight once, discarding stale entries (e.g. if a
- *  read-only viewer toggled state and only gained edit permission later). */
-export function consumeChromeFlight(id: string, now = Date.now()): PendingChromeFlight | null {
+ *  read-only viewer toggled state and only gained edit permission later). When
+ *  the flight names an `anchor` element, a different mounted instance leaves it
+ *  queued so the visible bar that opened the menu receives it. */
+export function consumeChromeFlight(
+  id: string,
+  target?: Element | null,
+  now = Date.now(),
+): PendingChromeFlight | null {
   const flight = pendingFlights.get(id);
   if (!flight) return null;
+  if (!isChromeFlightFresh(flight, now)) {
+    pendingFlights.delete(id);
+    return null;
+  }
+  if (flight.anchor && flight.anchor !== target) return null;
   pendingFlights.delete(id);
-  if (now - flight.at > FLIGHT_TTL_MS) return null;
   return flight;
 }
 

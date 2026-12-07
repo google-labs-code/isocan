@@ -15,8 +15,9 @@
  */
 
 import type React from "react";
-import type { MenuAction } from "../components/ContextMenu.tsx";
-import { openContextMenu, type MenuAnchor } from "./contextmenu.ts";
+import type { MenuAction, MenuAnchor } from "../components/ContextMenu.tsx";
+import { canEditNow } from "./capability.ts";
+import { openContextMenu } from "./contextmenu.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import {
   HIDEABLE,
@@ -79,7 +80,10 @@ function restoreEntry(id: string, name: string, anchor: Element | null): MenuAct
       if (redoRect) parts.redo = redoRect;
       if (parts.undo || parts.redo) {
         const containerWidth = readRect(anchor)?.width;
-        queueChromeFlight(id, parts, containerWidth);
+        queueChromeFlight(id, parts, {
+          ...(containerWidth !== undefined ? { containerWidth } : {}),
+          ...(anchor ? { anchor } : {}),
+        });
       }
       showChrome(id);
     },
@@ -109,7 +113,12 @@ const CHROME_PIECES: readonly { selector: string; id: string; label: string; gla
  * with nothing to show does not grow a menu that says nothing.
  */
 export function showMenu(e: React.MouseEvent, where: string): void {
-  const hidden = HIDEABLE.filter((entry) => entry.where === where && useUiStore.getState().hiddenChrome.includes(entry.id));
+  const hidden = HIDEABLE.filter(
+    (entry) =>
+      entry.where === where &&
+      useUiStore.getState().hiddenChrome.includes(entry.id) &&
+      (entry.id !== "zoom.undo" || canEditNow()),
+  );
   if (hidden.length === 0) return;
   e.preventDefault();
   e.stopPropagation();

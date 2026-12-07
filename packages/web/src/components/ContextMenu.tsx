@@ -16,9 +16,6 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keyFor, renderKeys } from "@isocan/core";
-import type { MenuAnchor } from "../lib/contextmenu.ts";
-/** Re-exported so `uiStore` can type menu anchors without an extra import line. */
-export type { MenuAnchor };
 import { menuAim } from "../lib/menuaim.ts";
 import "./context-menu.css";
 
@@ -92,6 +89,16 @@ export interface MenuAction {
 }
 
 export type MenuEntry = MenuAction | { separator: string };
+
+/** Screen-space anchor for a root context menu, with optional flip flags. */
+export interface MenuAnchor {
+  x: number;
+  y: number;
+  /** Place the menu's bottom edge at `y` (above its anchor) instead of its top edge at `y`. */
+  above?: boolean;
+  /** Align the menu's right edge with `x` instead of its left edge with `x`. */
+  alignRight?: boolean;
+}
 
 /**
  * Pure screen-space placement for a root context menu. Honours optional
@@ -192,15 +199,15 @@ export function ContextMenu({
    * right edge would otherwise open a menu half of which cannot be reached,
    * and an `above` / `alignRight` anchor needs the menu's measured box to sit
    * cleanly above the control it belongs to. Temporarily resets left/top to
-   * the viewport margin before measuring when anchored from the far edge so a
-   * `position: fixed` element near the right edge does not wrap prematurely.
+   * the viewport margin before measuring so a `position: fixed` element near
+   * the right or bottom edge does not wrap prematurely before clamping.
    */
   const { x: atX, y: atY, above: atAbove = false, alignRight: atAlignRight = false } = at;
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    if (atAlignRight) el.style.left = "8px";
-    if (atAbove) el.style.top = "8px";
+    el.style.left = "8px";
+    el.style.top = "8px";
     const r = el.getBoundingClientRect();
     const { left, top } = placeMenu(
       { x: atX, y: atY, above: atAbove, alignRight: atAlignRight },
