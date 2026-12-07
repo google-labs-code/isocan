@@ -138,7 +138,83 @@ export function useChromeHidden(id: string): boolean {
   return useUiStore((s) => s.hiddenChrome.includes(id));
 }
 
+/** Canonical Undo mark shared by the zoom bar and its restore menu preview. */
+export const UNDO_GLYPH = "↩︎";
+/** Canonical Redo mark shared by the zoom bar and its restore menu preview. */
+export const REDO_GLYPH = "↪︎";
+
+/** Minimal screen-space box captured before a restore flight starts. */
+export interface ChromeFlightRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/** One-shot origin record consumed when a restored chrome control mounts. */
+export interface PendingChromeFlight {
+  id: string;
+  parts: Record<string, ChromeFlightRect>;
+  containerWidth?: number;
+  at: number;
+}
+
+const FLIGHT_TTL_MS = 1000;
+const pendingFlights = new Map<string, PendingChromeFlight>();
+
+/** Record the screen-space origin of a hideable control's preview icon(s) right
+ *  before restoring it, so the newly mounted control can fly into its slot. */
+export function queueChromeFlight(
+  id: string,
+  parts: Record<string, ChromeFlightRect>,
+  containerWidth?: number,
+  now = Date.now(),
+): void {
+  pendingFlights.set(
+    id,
+    containerWidth === undefined ? { id, parts, at: now } : { id, parts, containerWidth, at: now },
+  );
+}
+
+/** Consume a queued restore flight once, discarding stale entries (e.g. if a
+ *  read-only viewer toggled state and only gained edit permission later). */
+export function consumeChromeFlight(id: string, now = Date.now()): PendingChromeFlight | null {
+  const flight = pendingFlights.get(id);
+  if (!flight) return null;
+  pendingFlights.delete(id);
+  if (now - flight.at > FLIGHT_TTL_MS) return null;
+  return flight;
+}
+
+/** Discard any pending restore flight for `id`. */
+export function clearChromeFlight(id: string): void {
+  pendingFlights.delete(id);
+}
+
+/** FLIP keyframes from a menu preview chip into the mounted control's slot,
+ *  with a subtle upward arc and scale lift so the button feels like it flies
+ *  into place rather than snapping or sliding rigidly. */
+export function computeFlightKeyframes(
+  from: ChromeFlightRect,
+  to: ChromeFlightRect,
+): Keyframe[] | null {
+  if (from.width <= 0 || from.height <= 0 || to.width <= 0 || to.height <= 0) return null;
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+  const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  const sx = Math.max(0.5, Math.min(2, from.width / to.width));
+  const sy = Math.max(0.5, Math.min(2, from.height / to.height));
+  const arc = Math.min(8, Math.max(3, Math.hypot(dx, dy) * 0.08));
+  const midX = dx * 0.45;
+  const midY = dy * 0.4 - arc;
+  return [
+    { offset: 0, transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0.9 },
+    { offset: 0.5, transform: `translate(${midX}px, ${midY}px) scale(1.06)`, opacity: 1 },
+    { offset: 1, transform: "translate(0px, 0px) scale(1)", opacity: 1 },
+  ];
+}
+
 export function hideChrome(id: string): void {
+  clearChromeFlight(id);
   useUiStore.getState().setChromeHidden(id, true);
 }
 

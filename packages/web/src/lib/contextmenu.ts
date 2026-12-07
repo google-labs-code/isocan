@@ -17,6 +17,16 @@
 import type { MenuEntry } from "../components/ContextMenu.tsx";
 import { useUiStore } from "../stores/uiStore.ts";
 
+/** Screen-space anchor for a root context menu, with optional flip flags. */
+export interface MenuAnchor {
+  x: number;
+  y: number;
+  /** Place the menu's bottom edge at `y` (above its anchor) instead of its top edge at `y`. */
+  above?: boolean;
+  /** Align the menu's right edge with `x` instead of its left edge with `x`. */
+  alignRight?: boolean;
+}
+
 /**
  * Open and close from anywhere, the way the other popovers are driven.
  *
@@ -25,6 +35,6 @@ import { useUiStore } from "../stores/uiStore.ts";
  * component, a static import of it carried `ContextMenu` and `Submenu` into
  * every visit. The component now arrives on the first right-click.
  */
-export function openContextMenu(at: { x: number; y: number }, entries: MenuEntry[]): void {
+export function openContextMenu(at: MenuAnchor, entries: MenuEntry[]): void {
   useUiStore.getState().setContextMenu({ at, entries });
 }

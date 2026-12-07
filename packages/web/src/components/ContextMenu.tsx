@@ -16,6 +16,9 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keyFor, renderKeys } from "@isocan/core";
+import type { MenuAnchor } from "../lib/contextmenu.ts";
+/** Re-exported so `uiStore` can type menu anchors without an extra import line. */
+export type { MenuAnchor };
 import { menuAim } from "../lib/menuaim.ts";
 import "./context-menu.css";
 
@@ -90,12 +93,34 @@ export interface MenuAction {
 
 export type MenuEntry = MenuAction | { separator: string };
 
+/**
+ * Pure screen-space placement for a root context menu. Honours optional
+ * `above` (bottom edge at `at.y`) and `alignRight` (right edge at `at.x`) so
+ * menus anchored to bottom-right chrome clear the control instead of covering
+ * it, then clamps into the viewport with `margin` padding.
+ */
+export function placeMenu(
+  at: MenuAnchor,
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  margin = 8,
+): { left: number; top: number } {
+  const maxLeft = Math.max(margin, viewport.width - size.width - margin);
+  const maxTop = Math.max(margin, viewport.height - size.height - margin);
+  const rawLeft = at.alignRight ? at.x - size.width : at.x;
+  const rawTop = at.above ? at.y - size.height : at.y;
+  return {
+    left: Math.max(margin, Math.min(rawLeft, maxLeft)),
+    top: Math.max(margin, Math.min(rawTop, maxTop)),
+  };
+}
+
 export function ContextMenu({
   at,
   entries,
   onClose,
 }: {
-  at: { x: number; y: number };
+  at: MenuAnchor;
   entries: MenuEntry[];
   onClose: () => void;
 }): ReactNode {
@@ -163,20 +188,28 @@ export function ContextMenu({
   }, [onClose]);
 
   /**
-   * Kept on screen: a right-click near the bottom or the right edge would
-   * otherwise open a menu half of which cannot be reached. Measured after
-   * mount rather than guessed from a row count, because the entry list is not
-   * fixed.
+   * Kept on screen before first paint: a right-click near the bottom or the
+   * right edge would otherwise open a menu half of which cannot be reached,
+   * and an `above` / `alignRight` anchor needs the menu's measured box to sit
+   * cleanly above the control it belongs to. Temporarily resets left/top to
+   * the viewport margin before measuring when anchored from the far edge so a
+   * `position: fixed` element near the right edge does not wrap prematurely.
    */
-  useEffect(() => {
+  const { x: atX, y: atY, above: atAbove = false, alignRight: atAlignRight = false } = at;
+  useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    if (atAlignRight) el.style.left = "8px";
+    if (atAbove) el.style.top = "8px";
     const r = el.getBoundingClientRect();
-    const overRight = r.right - (window.innerWidth - 8);
-    const overBottom = r.bottom - (window.innerHeight - 8);
-    if (overRight > 0) el.style.left = `${Math.max(8, at.x - overRight)}px`;
-    if (overBottom > 0) el.style.top = `${Math.max(8, at.y - overBottom)}px`;
-  }, [at.x, at.y, entries.length]);
+    const { left, top } = placeMenu(
+      { x: atX, y: atY, above: atAbove, alignRight: atAlignRight },
+      { width: r.width, height: r.height },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }, [atX, atY, atAbove, atAlignRight, entries.length]);
 
   return (
     <div
