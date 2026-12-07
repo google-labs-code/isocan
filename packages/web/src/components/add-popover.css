@@ -49,7 +49,7 @@
    traps `position: fixed`, lowers it below `--z-bar`, nor clips it when the
    expanded narrow rail scrolls. */
 body > .add-popover {
-  position: fixed; top: 50%; right: calc(var(--edge) + 40px + 20px);
+  position: fixed; top: 50%; left: calc(var(--edge) + 40px + 20px);
   transform: translateY(-50%);
   max-height: calc(100vh - 2 * var(--edge)); overflow: auto;
 }

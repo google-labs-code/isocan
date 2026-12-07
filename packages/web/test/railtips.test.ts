@@ -88,8 +88,8 @@ describe("the tool rail's tooltips", () => {
   it("pop out to the side and point back at the button", () => {
     const tip = css.slice(css.indexOf(".tool-btn[data-tip]::after {"));
     const bubble = tip.slice(0, tip.indexOf("}"));
-    // Left of the button, into open canvas, the way the ink well already goes.
-    expect(bubble).toMatch(/right:\s*calc\(100% \+ 12px\)/);
+    // Right of the button (left-default OS1 rail), into open canvas.
+    expect(bubble).toMatch(/left:\s*calc\(100% \+ 12px\)/);
     // Vertically on the button it names, not on the pointer.
     expect(bubble).toMatch(/top:\s*50%/);
     // The chevron is what says WHICH button — a pill beside a column cannot.
