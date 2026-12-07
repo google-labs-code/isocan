@@ -477,7 +477,7 @@ export const LIVE_VISION_TRANSPORT: Readonly<Record<string, LiveVisionTransport>
   "gemini-3.8-live": "function_response",
 };
 
-/** Resolve the Live vision transport for a model id (strips `models/` prefix; defaults to `"function_response"`). */
+/** Resolve the Live vision transport for a model id (strips `models/` prefix; defaults to `"none"` for non-`3.8-live` models). */
 export function liveVisionTransportFor(modelId: string = MODELS.live.id): LiveVisionTransport {
   const bare = bareModelId(resolveRetiredModelAlias(modelId)).replace(/^models\//, "").toLowerCase();
   return LIVE_VISION_TRANSPORT[bare] ?? (bare.includes("3.8-live") ? "function_response" : "none");

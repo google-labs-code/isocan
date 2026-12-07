@@ -566,12 +566,47 @@ const ALLOWED_PRIVATE_CREATE_FLAGS = new Set([
   "--pageless",
 ]);
 
+function tokenizeStrictShellLine(input: string): string[] | null {
+  const tokens: string[] = [];
+  let current = "";
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        tokens.push(current);
+        current = "";
+        inToken = false;
+      }
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (quote !== null) return null; // unmatched quote
+  if (inToken) tokens.push(current);
+  return tokens;
+}
+
 /**
  * Strict positive allowlist for single-player private Google Workspace creates
  * under Careful Mode (OS1 ADR 0355 `d85c3260` / `db67b480`):
  * - Always returns `false` on shared canvases (fail closed).
- * - Permits only `gdocs|gslides|gsheets create` with safe title/content flags
- *   (or one `gsheets create <title>` positional), with zero shell chaining,
+ * - Permits only bare `gdocs|gslides|gsheets create` (never path-prefixed
+ *   binaries like `/tmp/evil/gdocs`) with balanced quotes and safe title/content
+ *   flags (or one `gsheets create <title>` positional), with zero shell chaining,
  *   pipes, redirects, `@` mentions/emails, or sharing/folder/file/impersonation flags.
  */
 export function isPrivateCreateEligible(
@@ -584,10 +619,12 @@ export function isPrivateCreateEligible(
   if (SHELL_METACHAR_RE.test(trimmed)) return false;
   if (FORBIDDEN_PRIVATE_CREATE_FLAG_RE.test(trimmed)) return false;
 
-  const tokens = trimmed.match(/(?:"[^"]*"|'[^']*'|\S+)/g);
+  const tokens = tokenizeStrictShellLine(trimmed);
   if (!tokens || tokens.length < 2) return false;
 
-  const bin = tokens[0]!.replace(/^.*\//, "").toLowerCase();
+  const rawBin = tokens[0]!;
+  if (rawBin.includes("/")) return false;
+  const bin = rawBin.toLowerCase();
   if (!PRIVATE_CREATE_CLIS.has(bin)) return false;
   if (tokens[1]!.toLowerCase() !== "create") return false;
 
