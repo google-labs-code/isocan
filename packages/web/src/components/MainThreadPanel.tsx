@@ -306,11 +306,12 @@ export function MainThreadPanel({ canvasId, actor }: { canvasId: string; actor: 
     // No pan: the viewport being restored was saved WITH this rail open, so
     // it is already correct. Panning here would slide the canvas sideways on
     // every load.
-    // Never chosen here (undefined): open with the Chat, not remembered, so
-    // the first real choice is still the person's (`openPanel` folds `"main"`
-    // to `null` when `?embed=1` / `chatHiddenNow()` is active).
-    // (Kept at the bottom, `openPanel` leaves the dock empty and the bar shut.)
-    openPanel(canvasId, stored === undefined ? "main" : stored, false, false);
+    // Never chosen here (undefined): stay collapsed on empty canvases so the
+    // canvas breathes; open when a main thread already has messages.
+    const snap = useCanvasStore.getState().canvas;
+    const existing = snap ? mainThread(snap) : null;
+    const fallback = existing && existing.comments.length > 0 ? "main" : null;
+    openPanel(canvasId, stored === undefined ? fallback : stored, false, false);
   }, [canvasId]);
 
   // Closed, the panel has no surface of its own — its toggle (wearing the

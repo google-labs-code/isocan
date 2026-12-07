@@ -106,6 +106,7 @@ export const prototypeWeb: WebModule<never, never, ComponentType<InspectorFacts>
   inspectors: [
     {
       kinds: ["screen"],
+      matches: (item) => Boolean(item.properties[PROTOTYPE_PROPS.tier] || isMultiFilePrototypeItem(item)),
       label: "Prototype",
       component: PrototypeInspector,
     },

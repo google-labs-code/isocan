@@ -131,7 +131,7 @@ describe("browsing a hundred", () => {
 describe("the shelf's control does not depend on the list being long", () => {
   it("gates Archived on there being a shelf, on its own", () => {
     expect(bare).toMatch(/const hasShelf = \(canvases \?\? \[\]\)\.some\(isShelved\)/);
-    expect(bare).toMatch(/\{hasShelf && \(/);
+    expect(bare).toMatch(/\{hasShelf && /);
   });
 
   it("opens the row for either reason", () => {

@@ -38,7 +38,6 @@ export function canvasGroupEntries(items: Item[], ctx: { canvasId: string; actor
       { label: "Enter group", run: () => enterCanvasGroup(group.id) },
       { label: "Select contents", run: () => selectGroupContents(group.id) },
       { label: "Group details", run: () => useUiStore.getState().setGroupDialog({ kind: "inspect", groupId: group.id, itemIds: [] }) },
-      { label: "Inspect context", run: () => useUiStore.getState().setGroupDialog({ kind: "inspect", groupId: group.id, itemIds: [] }) },
       { label: "Open brief", run: () => ctx.navigate(itemPath(ctx.canvasId, group.id)) },
       { label: "Add items…", writes: true, run: () => useUiStore.getState().setGroupDialog({ kind: "add", groupId: group.id, itemIds: [] }) },
       { label: "Fit frame to contents", writes: true, run: () => task({ kind: "frame", itemId: group.id, fit: true }) },

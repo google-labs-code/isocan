@@ -80,7 +80,8 @@ const CHECKOUT = `<!doctype html>
 <html><head><title>Acme checkout</title></head>
 <body><h1 class="title">Review your order</h1><button class="pay">Pay now</button></body></html>`;
 
-const labels = (entries: MenuEntry[]) => entries.filter((e): e is MenuAction => !("separator" in e)).map((a) => a.label);
+const labels = (entries: MenuEntry[]): string[] =>
+  entries.flatMap((e) => ("separator" in e ? [] : [e.label, ...(e.submenu ? labels(e.submenu) : [])]));
 
 /** An op as both surfaces must agree on it: everything but the minted ids. */
 const shape = (op: Operation) => {

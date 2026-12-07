@@ -198,7 +198,7 @@ export const ACTIONS: readonly Action[] = [
     hint: "tweak control sizes, frosted glass opacity, z-index layers, radii, and colors live",
     keys: "⌥D",
     group: "View",
-    available: onCanvas,
+    available: (ctx) => onCanvas(ctx) && useUiStore.getState().experiments.includes("ui.devtools"),
     run: () => openUiDevtools(),
   },
   {
@@ -206,8 +206,39 @@ export const ACTIONS: readonly Action[] = [
     name: "Pick UI piece to tweak…",
     hint: "point at any bar, rail, dock, or card on screen to open its Devtools",
     group: "View",
-    available: onCanvas,
+    available: (ctx) => onCanvas(ctx) && useUiStore.getState().experiments.includes("ui.devtools"),
     run: () => startUiPiecePicker(),
+  },
+  {
+    id: "toggle-ui",
+    name: "Hide or show interface",
+    hint: "tuck away bars and panels while keeping the canvas live",
+    keys: keyFor("Hide or show the interface") ?? "⌘\\",
+    group: "View",
+    available: onCanvas,
+    run: () => useUiStore.getState().toggleUiHidden(),
+  },
+  {
+    id: "toggle-cursor-glow",
+    name: "Toggle cursor glow",
+    hint: "soft spotlight under live cursors · yours only",
+    group: "View",
+    available: onCanvas,
+    run: () => {
+      const ui = useUiStore.getState();
+      ui.setCursorGlow(!ui.cursorGlow);
+    },
+  },
+  {
+    id: "toggle-sticky-header",
+    name: "Toggle sticky header",
+    hint: "pin top pills into a single full-width bar",
+    group: "View",
+    available: onCanvas,
+    run: () => {
+      const ui = useUiStore.getState();
+      ui.setStickyHeader(!ui.stickyHeader);
+    },
   },
   {
     id: "theme",
@@ -225,15 +256,15 @@ export const ACTIONS: readonly Action[] = [
     },
   },
   // ---- Tools ----
-  ...(["select", "hand", "pen", "text", "comment"] as const).map(
+  ...(["select", "hand", "zoom", "pen", "text", "comment"] as const).map(
     (tool): Action => ({
       id: `tool-${tool}`,
       name: `${tool.charAt(0).toUpperCase()}${tool.slice(1)} tool`,
-      keys: { select: "V", hand: "H", pen: "P", text: "T", comment: "C" }[tool],
+      keys: { select: "V", hand: "H", zoom: "Z", pen: "P", text: "T", comment: "C" }[tool],
       group: "Tools",
       available: onCanvas,
-      // Select and Hand read; the other three put something on the canvas.
-      ...(tool === "select" || tool === "hand" ? {} : { writes: true }),
+      // Select, Hand, and Zoom read; the other three put something on the canvas.
+      ...(tool === "select" || tool === "hand" || tool === "zoom" ? {} : { writes: true }),
       run: () => useUiStore.getState().setActiveTool(tool),
     }),
   ),
@@ -264,6 +295,93 @@ export const ACTIONS: readonly Action[] = [
     group: "Open",
     available: onCanvas,
     run: () => useUiStore.getState().setHistoryOpen(true),
+  },
+  {
+    id: "open-reactions",
+    name: "Open Reactions",
+    hint: "the canvas grouped by its marks",
+    group: "Open",
+    available: onCanvas,
+    run: async (ctx) => {
+      const { openReactionBar } = await import("./reactionbar.ts");
+      openReactionBar(ctx.canvasId!, !useUiStore.getState().marksOpen);
+    },
+  },
+  {
+    id: "open-design-systems",
+    name: "Design systems",
+    hint: "design system tokens and references for this canvas or selection",
+    group: "Open",
+    available: onCanvas,
+    run: () => {
+      const s = useUiStore.getState();
+      s.setDesignSystemsTarget(
+        s.selectedItemIds.length === 1
+          ? { kind: "item", itemId: s.selectedItemIds[0]! }
+          : s.activeGroupId
+            ? { kind: "group", groupId: s.activeGroupId }
+            : { kind: "canvas" },
+      );
+    },
+  },
+  {
+    id: "open-trash",
+    name: "Open Trash",
+    hint: "recover deleted items on this canvas",
+    group: "Open",
+    writes: true,
+    available: onCanvas,
+    run: () => useUiStore.getState().setTrashOpen(!useUiStore.getState().trashOpen),
+  },
+  {
+    id: "share-canvas",
+    name: "Share canvas…",
+    hint: "who may open or edit this canvas",
+    group: "Open",
+    available: onCanvas,
+    run: () => useUiStore.getState().setShareOpen(true),
+  },
+  {
+    id: "open-settings",
+    name: "Open Settings",
+    hint: "controls, theme, ground motion, prompt dock, keys and experiments",
+    keys: keyFor("Open Settings") ?? "⌘,",
+    group: "Open",
+    run: () => useUiStore.getState().setSettingsOpen(true),
+  },
+  {
+    id: "open-news",
+    name: "What's new",
+    hint: "recent changes and release notes",
+    group: "Open",
+    available: onCanvas,
+    run: () => useUiStore.getState().setNewsOpen(true),
+  },
+  {
+    id: "undo",
+    name: "Undo",
+    hint: "take back your last act on this canvas",
+    keys: "⌘Z",
+    group: "Canvas",
+    writes: true,
+    available: onCanvas,
+    run: async (ctx) => {
+      const { undo } = await import("./api.ts");
+      await undo(ctx.canvasId!, ctx.actor);
+    },
+  },
+  {
+    id: "redo",
+    name: "Redo",
+    hint: "put back the act you just undid",
+    keys: "⌘⇧Z",
+    group: "Canvas",
+    writes: true,
+    available: onCanvas,
+    run: async (ctx) => {
+      const { redo } = await import("./api.ts");
+      await redo(ctx.canvasId!, ctx.actor);
+    },
   },
   {
     id: "open-lens",
@@ -590,13 +708,20 @@ async function runFormat(ctx: ActionContext, mode: FormatMode): Promise<void> {
   await tidyItems(ctx.canvasId, ctx.actor, ctx.selection, mode);
 }
 
-/** What can be run right now, in the order the groups are declared. On the
+const GROUP_ORDER: readonly string[] = ["View", "Tools", "Open", "Canvas"];
+
+function groupRank(group: string): number {
+  const idx = GROUP_ORDER.indexOf(group);
+  return idx === -1 ? GROUP_ORDER.length : idx;
+}
+
+/** What can be run right now, stably grouped so palette headers never duplicate. On the
  * read-only canvas the actions that write are not in the list at all. */
 export function availableActions(ctx: ActionContext): Action[] {
   if (!ctx.canvasId) {
     return ACTIONS.filter(
       (action) =>
-        ["open-lens", "switch-canvas", "open-canvases", "open-public"].includes(action.id) &&
+        ["open-lens", "switch-canvas", "open-canvases", "open-public", "open-settings", "theme", "open-help"].includes(action.id) &&
         (action.available?.(ctx) ?? true),
     );
   }
@@ -615,8 +740,12 @@ export function availableActions(ctx: ActionContext): Action[] {
       }))
     : [];
   const known = new Set(ACTIONS.map((a) => a.id));
-  return [...ACTIONS, ...panelActions, ...live.filter((a) => !known.has(a.id))].filter((action) => {
+  const filtered = [...ACTIONS, ...panelActions, ...live.filter((a) => !known.has(a.id))].filter((action) => {
     if (!canEditNow() && action.writes) return false;
     return action.available?.(ctx) ?? true;
   });
+  return filtered
+    .map((action, index) => ({ action, index }))
+    .sort((a, b) => groupRank(a.action.group) - groupRank(b.action.group) || a.index - b.index)
+    .map((entry) => entry.action);
 }

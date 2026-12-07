@@ -213,7 +213,12 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
   const tools = useCanvasTools(canvasId);
   const historyOpen = useUiStore((s) => s.historyOpen);
   const onHistory = useUiStore((s) => s.setHistoryOpen);
+  const zoomToolHidden = useChromeHidden("rail.zoom");
+  const designHidden = useChromeHidden("rail.design");
+  const reactionsHidden = useChromeHidden("rail.reactions");
   const historyHidden = useChromeHidden("rail.history");
+  const visibleTools = zoomToolHidden ? TOOLS.filter((t) => t.tool !== "zoom") : TOOLS;
+  const hasSecondaryControls = !designHidden || !reactionsHidden || !historyHidden || projectViews.length > 0;
   const hasMarks = useCanvasStore((s) => {
     const items = s.canvas?.items;
     return items
@@ -360,7 +365,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
         onPointerDown={onGripPointerDown}
         onDoubleClick={resetRailPos}
       />
-      {TOOLS.map((t) => (
+      {visibleTools.map((t) => (
         <div key={t.tool} className="tool-slot" data-tool={t.tool}>
           <button
             className={`tool-btn${activeTool === t.tool ? " active" : ""}`}
@@ -376,21 +381,18 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
             aria-label={t.label}
             aria-pressed={activeTool === t.tool}
             onClick={() => setActiveTool(t.tool)}
-            /* Right-click a tool for its own settings. Only Text has any: the
-               pen's one choice is the ink-well below, and the rest have none,
-               so the event falls through to the rail's own menu rather than
-               growing an empty one. */
+            /* Right-click a tool for its own settings or hide menu. */
             onContextMenu={
               t.tool === "text"
                 ? (e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    // The rows arrive with the right-click, as the canvas
-                    // menus do: a deliberate gesture with a frame to spare.
                     const at = { x: e.clientX, y: e.clientY };
                     void import("../lib/textmenu.ts").then((m) => openContextMenu(at, m.textToolMenu()));
                   }
-                : undefined
+                : t.tool === "zoom"
+                  ? (e) => hideMenu(e, "rail.zoom")
+                  : undefined
             }
           >
             {t.icon}
@@ -424,21 +426,26 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       ))}
       <button className="tool-btn tool-more" data-tip="More tools" aria-label="More tools" aria-expanded={more} onClick={() => setMore(!more)}>⋯</button>
       <div className="tool-sep" />
-      <DesignSystemsButton canvasId={canvasId} actor={actor} compact />
-      <button
-        className={`tool-btn${marksOpen ? " active" : ""}`}
-        data-tip={hasMarks ? "Reactions — the canvas by its marks" : "Reactions — nothing marked yet"}
-        aria-label="Reactions"
-        aria-pressed={marksOpen}
-        onClick={() => openReactionBar(canvasId, !marksOpen)}
-      >
-        {marksGlyph(hasMarks)}
-      </button>
-      {/* Beside Reactions, because both are ways of LOOKING at the canvas
-          rather than adding to it — one asks what people marked, the other
-          asks what it was. */}
-      {/* Hideable (chrome you can turn off): right-click says how to get it
-          back — ⌘K "Open History" — before it goes. */}
+      {!designHidden && (
+        <DesignSystemsButton
+          canvasId={canvasId}
+          actor={actor}
+          compact
+          onContextMenu={(e) => hideMenu(e, "rail.design")}
+        />
+      )}
+      {!reactionsHidden && (
+        <button
+          className={`tool-btn${marksOpen ? " active" : ""}`}
+          data-tip={hasMarks ? "Reactions — the canvas by its marks" : "Reactions — nothing marked yet"}
+          aria-label="Reactions"
+          aria-pressed={marksOpen}
+          onClick={() => openReactionBar(canvasId, !marksOpen)}
+          onContextMenu={(e) => hideMenu(e, "rail.reactions")}
+        >
+          {marksGlyph(hasMarks)}
+        </button>
+      )}
       {!historyHidden && (
         <button
           className={`tool-btn${historyOpen ? " active" : ""}`}
@@ -462,6 +469,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
           <span aria-hidden>{view.glyph}</span>
         </button>
       ))}
+      {hasSecondaryControls && <div className="tool-sep" />}
       {/* The canvas's OWN tools, below everything the app ships, because that
           is the boundary: above the line is isocan, below it is what this
           canvas brought. A tool wears its own label and never the app's — the

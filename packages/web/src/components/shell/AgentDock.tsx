@@ -105,10 +105,12 @@ export function AgentDock(props: AgentDockProps) {
     [gcertStatus],
   );
   const hasAuthWarning = Boolean(authHealth && authHealth.level !== "ok");
-  const hasOtherSessions = useCanvasStore((s) =>
-    rowsOverride ? false : s.sessions.some((x) => x.actor.id !== actor.id),
+  const hasWorkingSessions = useCanvasStore((s) =>
+    rowsOverride
+      ? false
+      : s.sessions.some((x) => x.actor.id !== actor.id && x.activity?.kind === "working"),
   );
-  const hasRows = rowsOverride ? rowsOverride.length > 0 : hasOtherSessions;
+  const hasRows = rowsOverride ? rowsOverride.length > 0 : hasWorkingSessions;
 
   if (
     hideWhenIdle &&

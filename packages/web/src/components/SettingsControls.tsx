@@ -73,6 +73,8 @@ export function ChromeControls({
   const setCursorGlow = useUiStore((s) => s.setCursorGlow);
   const minimapOpen = useUiStore((s) => s.minimapOpen);
   const setMinimapOpen = useUiStore((s) => s.setMinimapOpen);
+  const edgeRadar = useUiStore((s) => s.edgeRadar);
+  const setEdgeRadar = useUiStore((s) => s.setEdgeRadar);
 
   /**
    * Each switch's current answer and how to change it, by the id the registry
@@ -82,6 +84,7 @@ export function ChromeControls({
   const display: Record<string, { on: boolean; set: (on: boolean) => void }> = {
     "cursor.glow": { on: cursorGlow, set: setCursorGlow },
     "canvas.minimap": { on: minimapOpen, set: setMinimapOpen },
+    "canvas.radar": { on: edgeRadar, set: setEdgeRadar },
   };
 
   const renderRow = (key: string, name: string, note: string, checked: boolean, onToggle: (checked: boolean) => void) =>
@@ -148,7 +151,7 @@ export function ChromeControls({
 }
 
 /** Experiment switches shared by IdentityMenu (`menu`) and SettingsShell (`shell`). */
-export function ExperimentsList({ variant }: { variant: "menu" | "shell" }) {
+export function ExperimentsList({ variant, filterQuery = "" }: { variant: "menu" | "shell"; filterQuery?: string }) {
   const experiments = useUiStore((s) => s.experiments);
   const setExperiment = useUiStore((s) => s.setExperiment);
   const askPictures = EXPERIMENTS.some((entry) => entry.needsPictures && (!entry.under || experiments.includes(entry.under)));
@@ -168,7 +171,11 @@ export function ExperimentsList({ variant }: { variant: "menu" | "shell" }) {
 
   if (EXPERIMENTS.length === 0) return null;
 
-  const visible = EXPERIMENTS.filter((entry) => !entry.under || experiments.includes(entry.under));
+  const needle = filterQuery.trim().toLowerCase();
+  const base = EXPERIMENTS.filter((entry) => !entry.under || experiments.includes(entry.under));
+  const visible = needle
+    ? base.filter((entry) => `${entry.name} ${entry.what} ${entry.id}`.toLowerCase().includes(needle))
+    : base;
   const toggle = (id: string, checked: boolean) => {
     setExperiment(id, checked);
     if (checked) {
@@ -180,26 +187,43 @@ export function ExperimentsList({ variant }: { variant: "menu" | "shell" }) {
   };
 
   if (variant === "shell") {
+    const packs = visible.filter((entry) => entry.group === "pack");
+    const labs = visible.filter((entry) => entry.group !== "pack");
+    const renderShellRow = (entry: (typeof visible)[number]) => {
+      const refused = entry.needsPictures && !pictures?.pictures;
+      const note = `${entry.what ?? ""}${refused && pictures?.why ? ` ${pictures.why}` : ""}`.trim();
+      return (
+        <label key={entry.id} className="shell-settings-row">
+          <span>
+            <strong>{entry.name}</strong>
+            {note && <span className="shell-settings-hint"> — {note}</span>}
+          </span>
+          <input
+            type="checkbox"
+            checked={!refused && experiments.includes(entry.id)}
+            disabled={refused}
+            onChange={(e) => toggle(entry.id, e.target.checked)}
+          />
+        </label>
+      );
+    };
     return (
       <>
-        {visible.map((entry) => {
-          const refused = entry.needsPictures && !pictures?.pictures;
-          const note = `${entry.what ?? ""}${refused && pictures?.why ? ` ${pictures.why}` : ""}`.trim();
-          return (
-            <label key={entry.id} className="shell-settings-row">
-              <span>
-                <strong>{entry.name}</strong>
-                {note && <span className="shell-settings-hint"> — {note}</span>}
-              </span>
-              <input
-                type="checkbox"
-                checked={!refused && experiments.includes(entry.id)}
-                disabled={refused}
-                onChange={(e) => toggle(entry.id, e.target.checked)}
-              />
-            </label>
-          );
-        })}
+        {packs.length > 0 && (
+          <>
+            <div className="shell-settings-group-label">Capability packs</div>
+            {packs.map(renderShellRow)}
+          </>
+        )}
+        {labs.length > 0 && (
+          <>
+            <div className="shell-settings-group-label">Labs &amp; optional views</div>
+            {labs.map(renderShellRow)}
+          </>
+        )}
+        {visible.length === 0 && (
+          <p className="shell-settings-hint">No matching capabilities or experiments.</p>
+        )}
       </>
     );
   }

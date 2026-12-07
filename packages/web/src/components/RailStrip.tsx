@@ -55,12 +55,15 @@ export function RailStrip({ canvasId, actor }: { canvasId: string; actor: Actor 
   const marks = useActorMarks();
   const mainOpen = useUiStore((s) => s.mainPanelOpen);
   const filesOpen = useUiStore((s) => s.filesPanelOpen);
+  const agentsOpen = useUiStore((s) => s.agentsPanelOpen);
+  const contextOpen = useUiStore((s) => s.contextPanelOpen);
+  const personasOpen = useUiStore((s) => s.personasPanelOpen);
   const extensionOpen = useUiStore((s) => s.extensionPanelOpen);
   const panels = useCanvasPanels(canvasId);
 
-  // The strip IS the shut rail, so it is not drawn beside an open one.
-  if (!canvas || mainOpen || filesOpen) return null;
-  if (extensionOpen) return null;
+  // The strip IS the shut rail, so it is not drawn beside any open left dock panel.
+  const anyOpen = [mainOpen, filesOpen, agentsOpen, contextOpen, personasOpen, extensionOpen].some(Boolean);
+  if (!canvas || anyOpen) return null;
 
   /**
    * **The Chat's unread, not the canvas's.**

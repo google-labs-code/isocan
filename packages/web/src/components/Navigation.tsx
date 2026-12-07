@@ -103,6 +103,8 @@ export function Navigation({ actor }: { actor: Actor }) {
         e.preventDefault(); ui.setPaletteOpen(ui.paletteOpen === "canvases" ? null : "canvases");
       } else if (e.key === "\\") {
         e.preventDefault(); ui.toggleUiHidden();
+      } else if (e.key === ",") {
+        e.preventDefault(); ui.setSettingsOpen(!ui.settingsOpen);
       }
     }
     window.addEventListener("keydown", onKeyDown, true);

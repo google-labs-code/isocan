@@ -42,7 +42,8 @@ import type { MenuAction, MenuEntry } from "../src/components/ContextMenu.tsx";
 
 const acme = { id: "usr_acme", name: "Acme" };
 const REQUEST = "a delivery app for Acme couriers — sign in, see today's parcels, open one";
-const labels = (entries: MenuEntry[]) => entries.filter((e): e is MenuAction => !("separator" in e)).map((a) => a.label);
+const labels = (entries: MenuEntry[]): string[] =>
+  entries.flatMap((e) => ("separator" in e ? [] : [e.label, ...(e.submenu ? labels(e.submenu) : [])]));
 
 // The shell holds the wireframe module's activation record until its web half is fetched; a canvas with wires
 // fetches it before anyone can right-click, so the test hands the record the half it would have fetched.

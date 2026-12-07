@@ -137,8 +137,9 @@ export function hideMenu(e: React.MouseEvent, id: string): void {
   if (!entry) return;
   e.preventDefault();
   e.stopPropagation();
+  const devtoolsOn = useUiStore.getState().experiments.includes("ui.devtools");
   const target = e.target instanceof Element ? e.target : null;
-  const piece = CHROME_PIECES.find((p) => target?.closest(p.selector));
+  const piece = devtoolsOn ? CHROME_PIECES.find((p) => target?.closest(p.selector)) : undefined;
   const at = id === "zoom.undo"
     ? anchorAbove(target?.closest(".zoom-controls") ?? null, { x: e.clientX, y: e.clientY })
     : { x: e.clientX, y: e.clientY };
@@ -158,6 +159,7 @@ export function hideMenu(e: React.MouseEvent, id: string): void {
 
 /** Context-menu handler for chrome regions that offer `"Tweak <Piece>…"` in UI Devtools. */
 export function chromeTweakMenu(e: React.MouseEvent): void {
+  if (!useUiStore.getState().experiments.includes("ui.devtools")) return;
   const target = e.target instanceof Element ? e.target : null;
   if (!target || target.closest("input, textarea, select, [contenteditable='true']")) return;
   const piece = CHROME_PIECES.find((p) => target.closest(p.selector));

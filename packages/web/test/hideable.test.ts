@@ -99,7 +99,7 @@ describe("the two controls asked for hide by right-click and come back from Sett
     });
 
     it("shows them in the same Settings section, reading the same store", () => {
-      expect(DISPLAY_SWITCHES.map((entry) => entry.id)).toEqual(["cursor.glow", "canvas.minimap"]);
+      expect(DISPLAY_SWITCHES.map((entry) => entry.id)).toEqual(["cursor.glow", "canvas.minimap", "canvas.radar"]);
       expect(identity).toContain("DISPLAY_SWITCHES.map((entry) =>");
       expect(store).toContain('const GLOW_KEY = "isocan.cursorGlow";');
     });

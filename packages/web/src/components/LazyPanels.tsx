@@ -108,7 +108,11 @@ export const OfflineBar = lazyWhen(
 
 export const EdgeRadar = lazyWhen(
   () => import("./EdgeRadar.tsx").then((m) => ({ default: m.EdgeRadar })),
-  () => useCanvasStore((s) => Boolean(s.canvas && Object.keys(s.canvas.items).length > 0)),
+  () => {
+    const enabled = useUiStore((s) => s.edgeRadar && !s.minimapOpen);
+    const hasItems = useCanvasStore((s) => Boolean(s.canvas && Object.keys(s.canvas.items).length > 0));
+    return enabled && hasItems;
+  },
 );
 
 export const SprintChip = lazyWhen(

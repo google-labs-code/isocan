@@ -42,6 +42,7 @@ export const clipperWeb: WebModule<never, never, ComponentType<InspectorFacts>> 
   inspectors: [
     {
       kinds: ["document", "screen", "image", "file"],
+      property: CLIPPER_PROPS.sourceUrl,
       label: "Clipper",
       component: ClipperInspector,
     },

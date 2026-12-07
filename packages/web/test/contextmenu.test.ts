@@ -67,7 +67,7 @@ const item = (id: string, versions = 1): Item =>
   }) as unknown as Item;
 
 const actions = (entries: MenuEntry[]): MenuAction[] =>
-  entries.filter((e): e is MenuAction => !("separator" in e));
+  entries.flatMap((e) => ("separator" in e ? [] : [e, ...(e.submenu ? actions(e.submenu) : [])]));
 const labels = (entries: MenuEntry[]) => actions(entries).map((a) => a.label);
 const find = (entries: MenuEntry[], label: string) =>
   actions(entries).find((a) => a.label.startsWith(label));
@@ -126,15 +126,11 @@ describe("the item menu", () => {
     expect(actions(single).filter((a) => a.disabled).map((a) => a.label)).toEqual([]);
   });
 
-  it("is the same skeleton for one item and for four, most used first", () => {
+  it("keeps the single-item menu compact and promotes grouping/arrange on multi-select", () => {
     expect(shape(itemMenu([item("itm_a", 2)], ctx))).toEqual([
-      "— Groups", "Preview group conversion…", "Group selection", "Add to group…",
-      "—", "Copy", "Cut", "Duplicate",
-      "—", "View", "Edit", "Enter", "Fit",
-      "—", "Rename", "Version history", "Compare versions", "Explain",
-      "—", "Copy link", "Download",
-      "— For agents", "Agents always read this", "Agents skip this",
-      "—", "🎬 Make this a slide",
+      "Edit", "Open", "Rename",
+      "—", "Copy", "Cut", "Duplicate", "Copy link", "Download",
+      "—", "Ask agent", "More",
       "—", "Delete",
     ]);
     const four = ["itm_a", "itm_b", "itm_c", "itm_d"].map((id) => item(id));
@@ -175,12 +171,14 @@ describe("the item menu", () => {
     const single = itemMenu([item("itm_a", 2)], ctx);
     expect(actions(single).some((a) => a.writes)).toBe(false);
     expect(shape(single)).toEqual([
-      "— Groups", "Preview group conversion…",
-      "—", "Copy",
-      "—", "View", "Enter", "Fit",
-      "—", "Version history", "Compare versions", "Explain",
-      "—", "Copy link", "Download",
+      "Open",
+      "—", "Copy", "Copy link", "Download",
+      "—", "Ask agent", "More",
     ]);
+    expect(labels(single)).toContain("View");
+    expect(labels(single)).toContain("Version history");
+    expect(labels(single)).toContain("Explain");
+    expect(labels(single)).not.toContain("Agents always read this");
     const four = ["itm_a", "itm_b", "itm_c", "itm_d"].map((id) => item(id));
     expect(shape(itemMenu(four, ctx))).toEqual(["— Groups", "Preview group conversion…", "—", "Copy 4 items", "—", "Fit"]);
   });

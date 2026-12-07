@@ -130,29 +130,25 @@ describe("PromptPill (OS1 ADR 0214)", () => {
     expect(pill().dataset.folded).toBe("false");
     expect(pill().dataset.size).toBe("compact");
 
-    // Toggle to 640px wide mode.
-    const wideBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Wide width"]')!;
+    // Auto-widens to 640px once draft exceeds 72 chars (manual 480px/640px and dock buttons moved out).
+    expect(host.querySelector('button[aria-label="Wide width"]')).toBeNull();
+    expect(host.querySelector('button[title="Dock prompt on right"]')).toBeNull();
+    const input = host.querySelector<HTMLTextAreaElement>(".shell-prompt-input")!;
+    const form = host.querySelector<HTMLFormElement>(".shell-prompt-form")!;
     await act(async () => {
-      wideBtn.click();
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(input, "a".repeat(80));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(pill().dataset.size).toBe("wide");
 
-    // Switch dock preference to "right" and verify localStorage persistence.
-    const rightDock = host.querySelector<HTMLButtonElement>('button[title="Dock prompt on right"]')!;
-    await act(async () => {
-      rightDock.click();
-    });
-    expect(localStorage.getItem(PROMPT_DOCK_STORAGE_KEY)).toBe("right");
-    expect(pill().dataset.dock).toBe("right");
-
-    // Type a message and submit -> calls onSubmit with attached chip id, then folds after 3s.
-    const input = host.querySelector<HTMLTextAreaElement>(".shell-prompt-input")!;
-    const form = host.querySelector<HTMLFormElement>(".shell-prompt-form")!;
+    // Type a short message and submit -> calls onSubmit with attached chip id, then folds after blur/idle.
     await act(async () => {
       const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
       setter.call(input, "Tidy the Acme Hero card");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    expect(pill().dataset.size).toBe("compact");
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
@@ -310,12 +306,13 @@ describe("SettingsShell", () => {
         "Acme Module",
       ]);
 
-      // Switch to Appearance and check Stitch presets are present.
+      // Switch to Appearance: dead Stitch preset buttons stay hidden when no handler is wired; ground motion lives here.
       await act(async () => {
         navButtons[1]!.click();
       });
       expect(host.querySelector('[data-settings-section="appearance"]')).toBeTruthy();
-      expect(host.textContent).toContain("Frosted");
+      expect(host.textContent).toContain("Living ground motion");
+      expect(host.textContent).not.toContain("Frosted");
 
       // Switch to module-registered section.
       await act(async () => {

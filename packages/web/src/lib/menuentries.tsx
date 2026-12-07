@@ -36,7 +36,6 @@ import {
 } from "../components/Glyphs.tsx";
 import { cutItems, deleteItems, downloadItem, explainItem, itemAddress, pasteInto, walkItem } from "./itemactions.ts";
 import { PAINTED } from "../components/themes/PaintedGround.tsx";
-import { MOTIONS, MOTION_LABELS, currentMotion, writeMotion } from "./groundmotion.ts";
 import { captureClipboard } from "./clipboard.ts";
 import { alignItems, distributeGroupItems, tidyItems } from "./actions.ts";
 import { browserClipboard, copyToClipboard, type CopyState } from "./copy.ts";
@@ -53,6 +52,20 @@ import { modules as shellModules } from "../modules.ts";
 import { canvasGroupEntries, groupDeleteLabel } from "./canvasgroupmenus.ts";
 import { openGroupCreation, groupTask, groupsEnabled } from "./canvasgroups.ts";
 import { openUiDevtools } from "./uitweaks.ts";
+import { openDesignSystems } from "../components/DesignSystemsButton.tsx";
+import { openReactionBar } from "./reactionbar.ts";
+
+const FEATURED_THEMES: readonly CanvasTheme[] = ["stitch", "meadow", "night", "galaxy", "zen"];
+
+function isLocalHost(): boolean {
+  if (typeof window === "undefined" || !window.location?.hostname) return true;
+  const h = window.location.hostname;
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1";
+}
+
+function devtoolsEnabled(): boolean {
+  return useUiStore.getState().experiments.includes("ui.devtools");
+}
 
 /**
  * **What the right-click menu offers, and why each thing is on it.**
@@ -85,7 +98,24 @@ interface MenuContext {
  * teaches people to stop reading it.
  */
 function offered(entries: MenuEntry[]): MenuEntry[] {
-  return settled(canEditNow() ? entries : entries.filter((entry) => "separator" in entry || !entry.writes));
+  const editable = canEditNow();
+  const filtered: MenuEntry[] = [];
+  for (const entry of entries) {
+    if ("separator" in entry) {
+      filtered.push(entry);
+      continue;
+    }
+    if (!editable && entry.writes) continue;
+    if (entry.submenu) {
+      const sub = offered(entry.submenu);
+      if (sub.some((child) => !("separator" in child))) {
+        filtered.push({ ...entry, submenu: sub });
+      }
+      continue;
+    }
+    filtered.push(entry);
+  }
+  return settled(filtered);
 }
 
 /**
@@ -133,36 +163,90 @@ export function itemMenu(items: Item[], ctx: MenuContext): MenuEntry[] {
   const caps = one && version ? nodeCapabilitiesFor(one, version) : null;
   const entered = one ? useUiStore.getState().enteredItemId === one.id : false;
 
-  return offered([
-    ...canvasGroupEntries(items, ctx),
-    /**
-     * **Tidy, on the ones you picked** (#196).
-     *
-     * Offered only with two or more selected, because tidying one item is
-     * arranging it with respect to itself. It runs the same fold `isocan tidy
-     * <items...>` runs, and lands them in the box they already occupy rather
-     * than at the canvas's own origin — a menu must not shove somebody's work
-     * across the room, or through whatever was standing there.
-     *
-     * **Tidy keeps the arrangement** (14 Oct 2026). It used to run `grid`,
-     * which re-deals the selection onto a new lattice; Dion pressed it on four
-     * loosely-arranged items wanting the alignment cleaned up, and got a
-     * different arrangement with a title on top of a neighbour's name. The row
-     * is `in-place` now — lines snapped, gaps evened, nothing re-dealt,
-     * nothing overlapping.
-     */
-    ...(many
+  const fitEntry: MenuEntry = {
+    label: "Fit",
+    shortcutFor: "Fit the selection",
+    run: () =>
+      glideToBox({
+        minX: Math.min(...items.map((i) => i.x)),
+        minY: Math.min(...items.map((i) => i.y)),
+        maxX: Math.max(...items.map((i) => i.x + i.width)),
+        maxY: Math.max(...items.map((i) => i.y + i.height)),
+      }),
+  };
+
+  const slideEntry: MenuEntry = {
+    label: slideLabel(items),
+    writes: true,
+    run: () => {
+      const { on, changing } = slideIntent(items);
+      if (changing.length === 0) return;
+      const group = newGroupId();
+      for (const item of changing) {
+        void sendEchoed(
+          ctx.canvasId,
+          ctx.actor,
+          { type: "item.update", itemId: item.id, patch: slidePatch(on) },
+          group,
+        );
+      }
+      const what = changing.length === 1 ? `"${changing[0]!.title}"` : `${changing.length} items`;
+      const of = changing.length === items.length ? "" : ` of ${items.length}`;
+      flashNotice(
+        on
+          ? `${what}${of} — arrows in full screen stop here`
+          : `${what}${of} out of the deck`,
+      );
+    },
+  };
+
+  const speakerNoteEntry: MenuEntry[] =
+    one && isSlide(one) && !isNote(one)
       ? [
-          { separator: "" },
-          {
-            label: `Tidy ${items.length} items`,
-            writes: true,
-            run: () => groupTask(() => tidyItems(ctx.canvasId, ctx.actor, ids, "in-place")),
-          },
-          arrangeEntry(items, ctx),
+          (() => {
+            const existing = noteFor(useCanvasStore.getState().canvas ?? ({ items: {}, threads: {} } as never), one.id);
+            return existing
+              ? {
+                  label: "Go to speaker notes",
+                  run: () => {
+                    useUiStore.getState().select(existing.id);
+                    revealItem(existing.id);
+                  },
+                }
+              : {
+                  label: "Add speaker notes",
+                  writes: true,
+                  run: async () => {
+                    const id = await addSpeakerNote(ctx.canvasId, ctx.actor, one, noteStarter(one));
+                    if (!selectCreatedItems(ctx.canvasId, [id])) return;
+                    revealItem(id);
+                    flashNotice(`Notes for "${one.title}" — under the slide; N shows them in full screen`);
+                  },
+                };
+          })(),
         ]
-      : []),
-    { separator: "" },
+      : [];
+
+  const markEntries: MenuEntry[] = moduleMarks()
+    .filter((mark) => items.every((item) => markOffered(mark, item)))
+    .map((mark): MenuEntry => {
+      const { on, changing } = moduleMarkIntent(items, mark.property);
+      const n = changing.length > 1 ? ` (${changing.length})` : "";
+      return {
+        label: `${mark.emoji} ${on ? mark.on : mark.off}${n}`,
+        writes: true,
+        run: () => void toggleModuleMark(mark, items, ctx.canvasId, ctx.actor),
+      };
+    });
+
+  const liveCanvas = useCanvasStore.getState().canvas;
+  const modMenuEntries: MenuEntry[] = liveCanvas
+    ? shellModules().flatMap(
+        (m) => m.menu?.({ canvas: liveCanvas, items, open: useUiStore.getState().openModuleDialog }) ?? [],
+      )
+    : [];
+
+  const clipboardEntries: MenuEntry[] = [
     {
       label: many ? `Copy ${items.length} items` : "Copy",
       shortcutFor: "Copy the selection",
@@ -181,153 +265,132 @@ export function itemMenu(items: Item[], ctx: MenuContext): MenuEntry[] {
       label: "Duplicate",
       writes: true,
       run: () => {
-        // The clipboard is not disturbed: duplicating something should not
-        // cost you what you had copied a minute ago.
         void pasteInto(captureClipboard(ctx.canvasId, ids), ctx.canvasId, ctx.actor).then((made) => {
           if (made.length) selectCreatedItems(ctx.canvasId, made);
         });
       },
     },
-    { separator: "" },
-    ...(one && !isGroupItem(one) && caps?.view ? [{
-      label: "View",
-      shortcutFor: "View the selection",
-      run: () => ctx.navigate(itemPath(ctx.canvasId, one.id)),
-    }] : []),
-    ...(one && !isGroupItem(one) && caps?.edit ? [{
-      label: "Edit",
-      shortcutFor: "Edit the selection",
-      writes: true,
-      run: () => ctx.navigate(workbenchItemPath(ctx.canvasId, one.id)),
-    }] : []),
-    ...(one && !isGroupItem(one) && caps?.enter ? [{
-      label: entered ? "Leave" : "Enter",
-      ...(entered ? {} : { shortcutFor: "Step inside it: scroll it, click its links" }),
-      run: () => useUiStore.getState().setEntered(entered ? null : one.id),
-    }] : []),
-    {
-      label: "Fit",
-      shortcutFor: "Fit the selection",
-      run: () =>
-        glideToBox({
-          minX: Math.min(...items.map((i) => i.x)),
-          minY: Math.min(...items.map((i) => i.y)),
-          maxX: Math.max(...items.map((i) => i.x + i.width)),
-          maxY: Math.max(...items.map((i) => i.y + i.height)),
-        }),
-    },
-    ...(one ? oneItemEntries(one, version, ctx) : []),
-    ...(one ? contextEntries(one, ctx) : []),
-    /**
-     * **The deck** (#87): mark an item as a slide and full screen's bare
-     * arrows flip through just the marked ones, in reading order. The same
-     * op underneath as the context marks above — `item.update` with a
-     * property, so the CLI's `isocan slides add` and
-     * this entry cannot disagree. Its own block rather than under "For
-     * agents": a deck is for the people in the room.
-     */
-    { separator: "" },
-    {
-      /**
-       * **A whole selection at once**, which is how a deck actually gets
-       * made: ten screens are marked in one gesture, not ten. This entry was
-       * `disabled: many`, so the app could not do what `isocan slides add
-       * <items...>` had done since the day it shipped — a rule the CLI
-       * enforced and the app did not know about.
-       *
-       * `slideIntent` decides, in core, so the two surfaces cannot drift:
-       * already-all-slides turns off, anything else turns ON and skips the
-       * ones that are already right. A mixed selection reading as "turn
-       * everything off" would throw away marks somebody meant.
-       */
-      label: slideLabel(items),
-      writes: true,
-      run: () => {
-        const { on, changing } = slideIntent(items);
-        if (changing.length === 0) return;
-        // One gesture, one ⌘Z — however many items it turns out to be.
-        const group = newGroupId();
-        for (const item of changing) {
-          void sendEchoed(
-            ctx.canvasId,
-            ctx.actor,
-            { type: "item.update", itemId: item.id, patch: slidePatch(on) },
-            group,
-          );
-        }
-        const what =
-          changing.length === 1 ? `"${changing[0]!.title}"` : `${changing.length} items`;
-        // Says what MOVED, not what was selected: "3 of 10" is the honest
-        // sentence when seven were already slides, and it is the one that
-        // tells somebody the gesture did what they meant.
-        const of = changing.length === items.length ? "" : ` of ${items.length}`;
-        flashNotice(
-          on
-            ? `${what}${of} — arrows in full screen stop here`
-            : `${what}${of} out of the deck`,
-        );
-      },
-    },
-    /**
-     * **Speaker notes** (`core/slides.ts`): a text item under the slide that
-     * points at it. One slide selected: make its note, or go to the one it
-     * has. The same item `isocan slides note` makes, so nothing here is a
-     * second kind of thing.
-     */
-    ...(items.length === 1 && isSlide(items[0]!) && !isNote(items[0]!)
+  ];
+
+  const deleteEntry: MenuEntry = {
+    label: groupDeleteLabel(items) ?? (many ? `Delete ${items.length} items` : "Delete"),
+    shortcutFor: "Move the selection to the trash",
+    danger: true,
+    writes: true,
+    run: () => void deleteItems(ctx.canvasId, ctx.actor, ids),
+  };
+
+  // Multi-select: lead with grouping, tidy, and arrange (what people right-click multiple items for).
+  if (many || !one) {
+    return offered([
+      ...canvasGroupEntries(items, ctx),
+      ...(many
+        ? [
+            { separator: "" },
+            {
+              label: `Tidy ${items.length} items`,
+              writes: true,
+              run: () => groupTask(() => tidyItems(ctx.canvasId, ctx.actor, ids, "in-place")),
+            },
+            arrangeEntry(items, ctx),
+          ]
+        : []),
+      { separator: "" },
+      ...clipboardEntries,
+      { separator: "" },
+      fitEntry,
+      { separator: "" },
+      slideEntry,
+      ...sprintHandIn(items, ctx),
+      ...markEntries,
+      ...modMenuEntries,
+      { separator: "" },
+      deleteEntry,
+    ]);
+  }
+
+  // Single item: keep the top level compact (~10 rows, 0 uppercase headings, 3 dividers).
+  const isGroup = isGroupItem(one);
+  const rawGroupRows = canvasGroupEntries(items, ctx).filter((entry) => !("separator" in entry));
+  const groupTopLabels = new Set(["Enter group", "Stack", "Spread", "Ungroup"]);
+  const groupPrimary = isGroup
+    ? rawGroupRows.filter((entry) => !("separator" in entry) && groupTopLabels.has(entry.label))
+    : [];
+  const groupSecondary = isGroup
+    ? rawGroupRows.filter((entry) => !("separator" in entry) && !groupTopLabels.has(entry.label))
+    : rawGroupRows;
+
+  const openSubmenu: MenuEntry[] = [
+    ...(!isGroup && caps?.view
+      ? [{
+          label: "View",
+          shortcutFor: "View the selection",
+          run: () => ctx.navigate(itemPath(ctx.canvasId, one.id)),
+        }]
+      : []),
+    ...(!isGroup && caps?.enter
+      ? [{
+          label: entered ? "Leave" : "Enter",
+          run: () => useUiStore.getState().setEntered(entered ? null : one.id),
+        }]
+      : []),
+    fitEntry,
+  ];
+
+  const { versionEntries, askEntries, shareEntries } = oneItemParts(one, version, ctx);
+  const agentContextRows = contextEntries(one, ctx).filter((entry) => !("separator" in entry));
+  const moreSubmenu: MenuEntry[] = [
+    ...versionEntries,
+    ...(versionEntries.length > 0 ? [{ separator: "" }] : []),
+    ...groupSecondary,
+    ...(groupSecondary.length > 0 ? [{ separator: "" }] : []),
+    slideEntry,
+    ...speakerNoteEntry,
+    ...sprintHandIn(items, ctx),
+    ...markEntries,
+    ...modMenuEntries,
+    ...(agentContextRows.length > 0
       ? [
-          (() => {
-            const slide = items[0]!;
-            const existing = noteFor(useCanvasStore.getState().canvas ?? { items: {}, threads: {} } as never, slide.id);
-            return existing
-              ? {
-                  label: "Go to speaker notes",
-                  run: () => {
-                    useUiStore.getState().select(existing.id);
-                    revealItem(existing.id);
-                  },
-                }
-              : {
-                  label: "Add speaker notes",
-                  writes: true,
-                  run: async () => {
-                    const id = await addSpeakerNote(ctx.canvasId, ctx.actor, slide, noteStarter(slide));
-                    if (!selectCreatedItems(ctx.canvasId, [id])) return;
-                    revealItem(id);
-                    flashNotice(`Notes for "${slide.title}" — under the slide; N shows them in full screen`);
-                  },
-                };
-          })(),
+          { separator: "" },
+          { label: "Agent context", run: () => {}, submenu: agentContextRows },
         ]
       : []),
-    // Handing in to a sprint (core/sprint.ts): one property, the same op
-    // `isocan sprint handin` sends. Offered only while a phase is running —
-    // there is nothing to hand in to otherwise — and only for items not
-    // already in, so the label is the count that will move.
-    ...sprintHandIn(items, ctx),
-    // A module's marks (the wireframe's 📐 keep): the deck entry's shape for
-    // any mark a loaded module declares, and the same `item.update` its CLI sends.
-    ...moduleMarks().filter((mark) => items.every((item) => markOffered(mark, item))).map((mark): MenuEntry => {
-      const { on, changing } = moduleMarkIntent(items, mark.property);
-      const n = changing.length > 1 ? ` (${changing.length})` : "";
-      return {
-        label: `${mark.emoji} ${on ? mark.on : mark.off}${n}`,
-        writes: true,
-        run: () => void toggleModuleMark(mark, items, ctx.canvasId, ctx.actor),
-      };
-    }),
-    // A loaded module's own rows (the wireframes' Style ▸): built by its lazy half; a pick opens its dialog.
-    ...shellModules().flatMap((m) => m.menu?.({ canvas: useCanvasStore.getState().canvas!, items, open: useUiStore.getState().openModuleDialog }) ?? []),
-    ...(one ? designSystemEntry(one, ctx) : []),
-    ...(one ? chooseEntry(one, ctx) : []),
-    { separator: "" },
+  ];
+
+  return offered([
+    ...chooseEntry(one, ctx),
+    ...designSystemEntry(one, ctx),
+    ...(isGroup
+      ? groupPrimary
+      : [
+          ...(caps?.edit
+            ? [{
+                label: "Edit",
+                shortcutFor: "Edit the selection",
+                writes: true,
+                run: () => ctx.navigate(workbenchItemPath(ctx.canvasId, one.id)),
+              }]
+            : []),
+          ...(openSubmenu.length === 1
+            ? openSubmenu
+            : openSubmenu.length > 1
+              ? [{ label: "Open", run: () => {}, submenu: openSubmenu }]
+              : []),
+        ]),
     {
-      label: groupDeleteLabel(items) ?? (many ? `Delete ${items.length} items` : "Delete"),
-      shortcutFor: "Move the selection to the trash",
-      danger: true,
+      label: "Rename",
+      shortcutFor: "Rename",
       writes: true,
-      run: () => void deleteItems(ctx.canvasId, ctx.actor, ids),
+      run: () => useUiStore.getState().setRenaming(one.id),
     },
+    { separator: "" },
+    ...clipboardEntries,
+    ...shareEntries,
+    { separator: "" },
+    ...(askEntries.length > 0 ? [{ label: "Ask agent", run: () => {}, submenu: askEntries }] : []),
+    ...(moreSubmenu.length > 0 ? [{ label: isGroup ? "Group & more" : "More", run: () => {}, submenu: moreSubmenu }] : []),
+    { separator: "" },
+    deleteEntry,
   ]);
 }
 
@@ -384,61 +447,67 @@ function arrangeEntry(items: readonly Item[], ctx: MenuContext): MenuEntry {
   };
 }
 
-/** The acts only one item has: its name, its versions, its words, its address and its bytes. */
-function oneItemEntries(one: Item, version: Item["versions"][number] | null, ctx: MenuContext): MenuEntry[] {
+/** The acts only one item has, split by submenu slot so the top-level menu stays compact. */
+function oneItemParts(
+  one: Item,
+  version: Item["versions"][number] | null,
+  ctx: MenuContext,
+): { versionEntries: MenuEntry[]; askEntries: MenuEntry[]; shareEntries: MenuEntry[] } {
   const history = one.versions.length > 1;
-  return [
-    { separator: "" },
-    {
-      label: "Rename",
-      shortcutFor: "Rename",
-      writes: true,
-      run: () => useUiStore.getState().setRenaming(one.id),
-    },
-    // The stack is only a thing when there is more than one wording of it.
-    ...(history ? [{
-      label: "Version history",
-      shortcutFor: "Show the version stack",
-      run: () => useUiStore.getState().setFanned(one.id),
-    }] : []),
-    // What changed (docs/projects/version-diff/design.md): the last edit, or
-    // a variation against its source. The inspector loads on the click.
-    ...(history || parentOf(one) ? [{
-      label: "Compare versions",
-      run: () => void import("../components/VersionCompare.tsx").then((m) => m.openCompare({ canvasId: ctx.canvasId, actor: ctx.actor, itemId: one.id })),
-    }] : []),
-    // How it got here (proactive-agent phase 4) — `isocan explain`; a panel beside the canvas, loaded on the click.
-    { label: "Explain", run: () => explainItem(ctx.canvasId, ctx.actor, one.id) },
-    // Walk it as someone else (proactive-agent phase 9) — `isocan walk`; a group of screens, a prototype or a screen, loaded on the click.
-    ...(version?.mimeType === "text/html" || one.properties.kind === "group" ? [{ label: "Walk it as someone else…", run: () => walkItem(ctx.canvasId, ctx.actor, one.id) }] : []),
-    // N voices for a screen's words, each a variation (copy-edit phase 2) — `isocan words vary` — and, once
-    // it has voices (on the screen or on one of them), all of them side by side to mix (phase 3) — `isocan
-    // words mix`. Both load on the click, through the one lazy file. "Compare the copy…" stays dimmed until
-    // there are voices: that is "not yet", and seeing it beside "Vary the copy…" says what comes next.
-    ...(version?.mimeType === "text/html"
-      ? ["Vary the copy…", "Compare the copy…"].map((label, i) => ({
-          label,
-          writes: !i,
-          disabled: i > 0 && !Object.values(useCanvasStore.getState().canvas!.items).some((o) => o.properties.copyStance !== undefined && (o.id === one.id || o.properties.parent === one.id)),
-          run: () => void import("../components/VaryCopy.tsx").then((m) => (i ? m.openCopyCompare : m.openVaryCopy)({ canvasId: ctx.canvasId, actor: ctx.actor, itemId: one.id })),
-        }))
+  const liveCanvas = useCanvasStore.getState().canvas;
+  const hasCopyVoices = Boolean(
+    liveCanvas &&
+      Object.values(liveCanvas.items).some(
+        (o) => o.properties.copyStance !== undefined && (o.id === one.id || o.properties.parent === one.id),
+      ),
+  );
+  const versionEntries: MenuEntry[] = [
+    ...(history
+      ? [{
+          label: "Version history",
+          shortcutFor: "Show the version stack",
+          run: () => useUiStore.getState().setFanned(one.id),
+        }]
       : []),
-    // A voice for a whole wire flow (copy-edit phase 5) — `isocan wire voice` — on any screen of a fleshed flow or
-    // its prototype, as the module that draws flows says (`WebCopyWriter.flow.offers`). Loads on the click.
-    ...(shellModules().some((m) => m.copy?.flow?.offers(useCanvasStore.getState().canvas!, one))
+    ...(history || parentOf(one)
+      ? [{
+          label: "Compare versions",
+          run: () => void import("../components/VersionCompare.tsx").then((m) => m.openCompare({ canvasId: ctx.canvasId, actor: ctx.actor, itemId: one.id })),
+        }]
+      : []),
+  ];
+  const askEntries: MenuEntry[] = [
+    { label: "Explain", run: () => explainItem(ctx.canvasId, ctx.actor, one.id) },
+    ...(version?.mimeType === "text/html" || one.properties.kind === "group"
+      ? [{ label: "Walk it as someone else…", run: () => walkItem(ctx.canvasId, ctx.actor, one.id) }]
+      : []),
+    ...(version?.mimeType === "text/html"
+      ? [
+          {
+            label: "Vary the copy…",
+            writes: true,
+            run: () => void import("../components/VaryCopy.tsx").then((m) => m.openVaryCopy({ canvasId: ctx.canvasId, actor: ctx.actor, itemId: one.id })),
+          },
+          ...(hasCopyVoices
+            ? [{
+                label: "Compare the copy…",
+                run: () => void import("../components/VaryCopy.tsx").then((m) => m.openCopyCompare({ canvasId: ctx.canvasId, actor: ctx.actor, itemId: one.id })),
+              }]
+            : []),
+        ]
+      : []),
+    ...(liveCanvas && shellModules().some((m) => m.copy?.flow?.offers(liveCanvas, one))
       ? [{
           label: "Choose a voice…",
           writes: true,
           run: () => void import("../components/VaryCopy.tsx").then((m) => m.openChooseVoice({ canvasId: ctx.canvasId, actor: ctx.actor, itemId: one.id })),
         }]
       : []),
-    { separator: "" },
+  ];
+  const shareEntries: MenuEntry[] = [
     {
       label: "Copy link",
       run: () => {
-        // `browserClipboard()` rather than `navigator.clipboard`: the module
-        // exists because a refusal and an absent clipboard look identical at
-        // the call site, and both end in "take it by hand".
         void copyToClipboard(itemAddress(ctx.canvasId, one.id), browserClipboard()).then(
           (state: CopyState) =>
             state === "copied"
@@ -447,18 +516,19 @@ function oneItemEntries(one: Item, version: Item["versions"][number] | null, ctx
         );
       },
     },
-    ...(version ? [{
-      label: "Download",
-      /* The accelerator is looked up from `SHORTCUTS`, never spelled here —
-         a rebound key cannot leave the menu telling somebody the old one. */
-      shortcutFor: "Download",
-      run: () => {
-        void downloadItem(ctx.canvasId, version.blobHash, version.filename).catch((err: Error) =>
-          setNotice(err.message),
-        );
-      },
-    }] : []),
+    ...(version
+      ? [{
+          label: "Download",
+          shortcutFor: "Download",
+          run: () => {
+            void downloadItem(ctx.canvasId, version.blobHash, version.filename).catch((err: Error) =>
+              setNotice(err.message),
+            );
+          },
+        }]
+      : []),
   ];
+  return { versionEntries, askEntries, shareEntries };
 }
 
 /**
@@ -680,12 +750,16 @@ export function canvasMenu(ctx: MenuContext): MenuEntry[] {
         });
       },
     },
-    { separator: "" },
-    {
-      label: "Customize UI…",
-      shortcutFor: "Customize UI",
-      run: () => openUiDevtools("layers"),
-    },
+    ...(devtoolsEnabled()
+      ? [
+          { separator: "" },
+          {
+            label: "Customize UI…",
+            shortcutFor: "Customize UI",
+            run: () => openUiDevtools("layers"),
+          },
+        ]
+      : []),
   ]);
 }
 
@@ -811,12 +885,14 @@ export function chromeMenu(ctx: {
     { label: "Files", open: ctx.filesOpen, panel: "files", icon: <FilesGlyph size={14} /> },
     { label: "Agents", open: ctx.agentsOpen, panel: "agents", icon: <AgentsGlyph size={14} /> },
     { label: "Context", open: ctx.contextOpen, panel: "context", icon: <ContextGlyph size={14} /> },
-    {
-      label: "Personas",
-      open: ctx.personasOpen,
-      panel: "personas",
-      icon: <PersonaGlyph size={14} />,
-    },
+    ...(isLocalHost()
+      ? [{
+          label: "Personas",
+          open: ctx.personasOpen,
+          panel: "personas" as Panel,
+          icon: <PersonaGlyph size={14} />,
+        }]
+      : []),
   ];
   const liveCanvas = useCanvasStore.getState().canvas;
   const extPanels = liveCanvas ? panelExtensionItems(liveCanvas) : [];
@@ -893,17 +969,6 @@ export function chromeMenu(ctx: {
     },
     { separator: "" },
     {
-      /**
-       * **History was reachable and not findable**, which are different
-       * things. It had a clock in the tool rail and a ⌘K entry, and a person
-       * who has not gone looking for either has no reason to know the canvas
-       * remembers anything at all.
-       *
-       * Here rather than beside Workbench because this and Trash ask the same
-       * question — what was here before — and they read as a pair. The label
-       * says "History timeline" rather than "History" so the row promises the
-       * thing you get: a track you scrub, not a list you read.
-       */
       label: ctx.historyOpen ? "Hide history timeline" : "History timeline",
       icon: <HistoryGlyph size={14} />,
       run: () => ui().setHistoryOpen(!ctx.historyOpen),
@@ -917,6 +982,14 @@ export function chromeMenu(ctx: {
             run: () => ui().setTrashOpen(!ctx.trashOpen),
           },
         ]),
+    {
+      label: ui().marksOpen ? "Hide reactions" : "Reactions",
+      run: () => openReactionBar(ctx.canvasId, !ui().marksOpen),
+    },
+    {
+      label: "Design systems…",
+      run: () => openDesignSystems(),
+    },
     /* **Groups moved down here on 14 Sep.** It had been sitting between
        Workbench and the module rooms, which read as a place you GO — it is
        not. It is something about this canvas: what is on it, how it is
@@ -964,27 +1037,26 @@ export function chromeMenu(ctx: {
       writes: true,
       run: () => {},
       submenu: [
-        ...THEMES.map((theme) => ({
+        ...FEATURED_THEMES.filter((t) => THEMES.includes(t)).map((theme) => ({
           label: themeLabel(theme),
           checked: !ctx.ownGround && ctx.theme === theme,
           writes: true,
-          // Each ground shows itself: its tile, or a living ground's still.
           ...(PAINTED[theme] ? { preview: `/grounds/${theme}.jpg` } : {}),
           run: () => void ctx.setTheme(theme),
         })),
         {
-          /**
-           * **A ground of your own** (#204 phase 2). The ellipsis is the
-           * promise: this one opens a file picker rather than changing the
-           * canvas the moment it is clicked, which is the one row here that
-           * does not.
-           *
-           * It sits with the seeded grounds and not under a separate heading
-           * because it is the same choice — what is this canvas standing on —
-           * and its tick reads the same way theirs do. What it does NOT get is
-           * a size warning beside it: the refusal names the number if the file
-           * is too big, and a menu row is not where somebody reads a budget.
-           */
+          label: "More grounds",
+          writes: true,
+          run: () => {},
+          submenu: THEMES.filter((t) => !FEATURED_THEMES.includes(t)).map((theme) => ({
+            label: themeLabel(theme),
+            checked: !ctx.ownGround && ctx.theme === theme,
+            writes: true,
+            ...(PAINTED[theme] ? { preview: `/grounds/${theme}.jpg` } : {}),
+            run: () => void ctx.setTheme(theme),
+          })),
+        },
+        {
           label: "A picture of yours…",
           checked: ctx.ownGround,
           writes: true,
@@ -998,20 +1070,6 @@ export function chromeMenu(ctx: {
         },
         { separator: "" },
         {
-          /**
-           * **The cursor half of "a tile and cursor"** (#204 phase 3).
-           *
-           * Only for a picture of your own, and that is #195's rule rather
-           * than a limitation: a seeded ground NAMES its cursor, because
-           * "galaxy" is the fact — a canvas cannot be a galaxy with a fish.
-           * A picture names nothing, so there is nothing to contradict and
-           * this is the missing name rather than a second one competing.
-           *
-           * Chosen, never uploaded: every shape is filled with the viewer's
-           * own colour, and an uploaded image cannot be tinted — six people
-           * would share one pointer, which deletes the only signal saying who
-           * is who.
-           */
           label: "Cursor",
           value: ctx.cursor ? cursorLabel(ctx.cursor) : "Arrow",
           writes: true,
@@ -1024,61 +1082,22 @@ export function chromeMenu(ctx: {
             run: () => void ctx.setCursor(cursor === "arrow" ? null : cursor),
           })),
         },
-        { separator: "" },
         {
-          /**
-           * **Sticky: the ground stays behind the glass** (#195's two modes,
-           * named the way Dion names them).
-           *
-           * Unticked, the ground belongs to the canvas — a field stays under
-           * whatever is standing in it, and a pen is somewhere you can come
-           * back to. Ticked, the ground never moves and the items travel
-           * across it — which IS what says where you are, together with the
-           * minimap. The dot grid does not come back; every ground covers it,
-           * pinned or not, and putting it back over a starfield or a
-           * photograph was measured and is worse. See `THEME_ANCHOR_PROP` in
-           * core.
-           *
-           * A tick rather than the sentence it replaced: inside a set, a row
-           * whose label changes under the pointer is harder to read than one
-           * whose MARK does.
-           */
           label: "Sticky",
           checked: ctx.anchor === "window",
           writes: true,
-          /**
-           * Off for a picture of your own, and that is the feature rather than
-           * a gap: a ground that travels with the canvas REPEATS, and a
-           * photograph that is not seamless repeats as a grid of its own edges
-           * — the one failure a person cannot debug and did not cause. So a
-           * custom ground is pinned and stays pinned. Un-pinning it is #204
-           * phase 4, for somebody who has actually made a tile, with the seam
-           * risk stated where they choose it.
-           */
           disabled: ctx.ownGround || ctx.theme === null,
           run: () => void ctx.toggleAnchor(),
         },
-        /**
-         * **Motion: this viewer's, not the canvas's** (living grounds phase 4,
-         * journey.md scene 5). Everything above changes what everybody on the
-         * canvas stands on; these three change only how much it moves on THIS
-         * screen — a localStorage key like the Chat's placement, no op, so no
-         * `writes` and no undo. Under reduced motion every choice draws the
-         * still, and the system setting wins.
-         */
-        { separator: "Motion" },
-        ...MOTIONS.map((motion) => ({
-          label: MOTION_LABELS[motion],
-          checked: currentMotion() === motion,
-          run: () => writeMotion(motion),
-        })),
       ],
     },
-    {
-      label: "Customize UI…",
-      shortcutFor: "Customize UI",
-      run: () => openUiDevtools("glass"),
-    },
+    ...(devtoolsEnabled()
+      ? [{
+          label: "Customize UI…",
+          shortcutFor: "Customize UI",
+          run: () => openUiDevtools("glass"),
+        }]
+      : []),
     {
       label: ui().uiHidden ? "Show UI" : "Hide UI",
       shortcutFor: "Hide or show the interface",

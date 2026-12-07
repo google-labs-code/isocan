@@ -87,6 +87,7 @@ export const workspaceWeb: WebModule<never, never, ComponentType<InspectorFacts>
   inspectors: [
     {
       kinds: ["document", "screen", "file"],
+      property: WORKSPACE_PROPS.url,
       label: "Workspace",
       component: WorkspaceInspector,
     },

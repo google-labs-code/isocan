@@ -249,6 +249,17 @@ interface UiStore {
   minimapFold: MinimapFold;
   /** Whether the dot grid lights up under the pointer. */
   cursorGlow: boolean;
+  /** Whether off-screen edge radar bars draw while the minimap is shut. */
+  edgeRadar: boolean;
+  setEdgeRadar: (on: boolean) => void;
+  /** Open the Design Systems & references modal for a given scope. */
+  designSystemsTarget:
+    | { kind: "canvas" }
+    | { kind: "group"; groupId: string }
+    | { kind: "item"; itemId: string }
+    | { kind: "point"; x: number; y: number }
+    | null;
+  setDesignSystemsTarget: (target: UiStore["designSystemsTarget"]) => void;
   /** Pin the top floating clusters into a single full-width OS1-style sticky header. */
   stickyHeader: boolean;
   setStickyHeader: (on: boolean) => void;
@@ -327,7 +338,7 @@ interface UiStore {
   uiHidden: boolean;
   setUiHidden: (hidden: boolean) => void;
   toggleUiHidden: () => void;
-  /** Controls this browser has hidden — ids from `lib/chrome.ts`. Local, per
+  /** Controls this browser has hidden — ids from `lib/hideable.ts`. Local, per
    *  browser, like the theme: taste, not a canvas fact. */
   hiddenChrome: string[];
   setChromeHidden: (id: string, hidden: boolean) => void;
@@ -569,10 +580,20 @@ function readWbAgentsWidth(): number {
 
 const HIDDEN_CHROME_KEY = "isocan.hiddenChrome";
 const EXPERIMENTS_KEY = "isocan.experiments";
-/** The cursor glow, which some people find delightful and some find busy. */
+/** The cursor glow, off by default so the canvas stays calm. */
 const GLOW_KEY = "isocan.cursorGlow";
+const RADAR_KEY = "isocan.edgeRadar";
 const STICKY_HEADER_KEY = "isocan.stickyHeader";
 const LIVE_DOCS_KEY = "isocan.liveDocs";
+
+/** Controls hidden on a fresh browser (every one stays reachable via shortcut, ⌘K, ···, or Settings). */
+export const DEFAULT_HIDDEN_CHROME: readonly string[] = [
+  "zoom.undo",
+  "rail.zoom",
+  "rail.design",
+  "rail.reactions",
+  "rail.history",
+];
 
 /** A list of ids in local storage; anything unreadable is the empty list,
  *  which is the default a fresh browser has. */
@@ -594,9 +615,17 @@ function writeIdList(key: string, ids: string[]): void {
   }
 }
 
-/** The hidden controls (chrome you can turn off). */
+/** The hidden controls (chrome you can turn off). Fresh browsers start with
+ *  `DEFAULT_HIDDEN_CHROME`; an unreadable store falls back to nothing hidden. */
 function readHiddenChrome(): string[] {
-  return readIdList(HIDDEN_CHROME_KEY);
+  try {
+    const raw = localStorage.getItem(HIDDEN_CHROME_KEY);
+    if (raw === null) return [...DEFAULT_HIDDEN_CHROME];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((one): one is string => typeof one === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 function writeHiddenChrome(ids: string[]): void {
@@ -740,7 +769,7 @@ export const useUiStore = create<UiStore>((set, get) => {
   // folded rather than open for a frame and then folding; the Minimap keeps
   // it current from then on.
   const minimapFold: MinimapFold = {
-    kept: readFlag(MINIMAP_KEY, true),
+    kept: readFlag(MINIMAP_KEY, false),
     narrow: narrowNow(),
     narrowOpen: false,
   };
@@ -805,7 +834,10 @@ export const useUiStore = create<UiStore>((set, get) => {
     chatBarOpen: false,
     minimapOpen: minimapShown(minimapFold),
     minimapFold,
-    cursorGlow: readFlag(GLOW_KEY, true),
+    cursorGlow: readFlag(GLOW_KEY, false),
+    edgeRadar: readFlag(RADAR_KEY, true),
+    designSystemsTarget: null,
+    setDesignSystemsTarget: (designSystemsTarget) => set({ designSystemsTarget }),
     stickyHeader: readFlag(STICKY_HEADER_KEY, false),
     chatFullScreen: false,
     setChatFullScreen: (chatFullScreen) => set({ chatFullScreen }),
@@ -1061,6 +1093,10 @@ export const useUiStore = create<UiStore>((set, get) => {
     setCursorGlow: (cursorGlow) => {
       writeFlag(GLOW_KEY, cursorGlow);
       set({ cursorGlow });
+    },
+    setEdgeRadar: (edgeRadar) => {
+      writeFlag(RADAR_KEY, edgeRadar);
+      set({ edgeRadar });
     },
     setStickyHeader: (stickyHeader) => {
       writeFlag(STICKY_HEADER_KEY, stickyHeader);

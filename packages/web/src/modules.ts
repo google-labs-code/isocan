@@ -59,7 +59,33 @@ import { useUiStore } from "./stores/uiStore.ts";
  * lazy Settings chunk instead of every first visit (Semantic Zoom phase 1
  * paid for its row that way).
  */
-const experimentOn = (id: string): boolean => useUiStore.getState().experiments.includes(id);
+/** Coarse capability pack owning each legacy module experiment id. */
+const PACK_FOR: Readonly<Record<string, string>> = {
+  moodboard: "pack.media",
+  motion: "pack.media",
+  "modules.image": "pack.media",
+  "modules.video": "pack.media",
+  "modules.audio": "pack.media",
+  "modules.model3d": "pack.media",
+  "modules.media-edit": "pack.media",
+  critique: "pack.design",
+  "modules.research": "pack.design",
+  "modules.design-system": "pack.design",
+  "modules.prototype": "pack.design",
+  "modules.describe": "pack.design",
+  "modules.memory": "pack.design",
+  "modules.workspace": "pack.design",
+  "modules.clipper": "pack.design",
+  "modules.anatomy": "pack.code",
+  "modules.workbench": "pack.code",
+};
+
+const experimentOn = (id: string): boolean => {
+  const active = useUiStore.getState().experiments;
+  if (active.includes(id)) return true;
+  const pack = PACK_FOR[id];
+  return pack !== undefined && active.includes(pack);
+};
 
 /**
  * **The modules this app carries** (`docs/projects/modules/design.md`).
@@ -337,9 +363,16 @@ export function moduleRendererFor(mimeType: string, item?: { properties: Record<
   return null;
 }
 
-/** The inspectors that read items of this kind, in module order. */
-export function moduleInspectorsFor(kind: string): ModuleInspector<ComponentType<InspectorFacts>>[] {
-  return live().flatMap((m) => (m.inspectors ?? []).filter((i) => i.kinds.includes(kind)));
+/** The inspectors that read this item (filtered by kind and optional property/matches predicate). */
+export function moduleInspectorsFor(kind: string, item?: Item | null): ModuleInspector<ComponentType<InspectorFacts>>[] {
+  return live().flatMap((m) =>
+    (m.inspectors ?? []).filter((i) => {
+      if (!i.kinds.includes(kind)) return false;
+      if (item && i.property && !item.properties[i.property]) return false;
+      if (item && i.matches && !i.matches(item)) return false;
+      return true;
+    }),
+  );
 }
 
 /**
