@@ -48,6 +48,8 @@ import {
   PARK_ADOPTED_CODE,
   SYSTEM_ACTOR,
   answerPolicy,
+  instructionsItem,
+  instructionsSummary,
   canvasUrl,
   dispatchReason,
   gateSetAside,
@@ -130,6 +132,8 @@ export interface RoomRoutes {
    * parameters (client id, home, group…) it never passes. */
   sendOp(canvasId: string | null, actor: Actor, op: Operation): Promise<PostOpResponse>;
   snapshot(canvasId: string, signal?: AbortSignal): Promise<CanvasSnapshotResponse>;
+  /** Optional raw blob fetch used to inline `INSTRUCTIONS.md` into summons. */
+  downloadBlob?(canvasId: string, blobHash: string, signal?: AbortSignal): Promise<Uint8Array>;
   updateSession(
     canvasId: string,
     sessionId: string,
@@ -1117,6 +1121,29 @@ async function room(
             policyState.nameOf(guestSpeakerId) ??
             from)
         : undefined;
+    let summonsInstructions: SummonsContext["instructions"];
+    if (snapshot && routes.downloadBlob) {
+      const inst = instructionsItem(snapshot.canvas);
+      const ver = inst?.versions.find((v) => v.id === inst.currentVersionId);
+      if (inst && ver) {
+        const bytes = await routes
+          .downloadBlob(p.id, ver.blobHash, AbortSignal.timeout(5_000))
+          .catch(() => null);
+        if (bytes) {
+          const text = new TextDecoder().decode(bytes);
+          const summary = instructionsSummary(text);
+          if (summary.excerpt) {
+            summonsInstructions = {
+              itemId: inst.id,
+              headings: summary.headings,
+              excerpt: summary.excerpt,
+              truncated: summary.truncated,
+              ...(inst.updatedBy?.name ? { updatedBy: inst.updatedBy.name } : {}),
+            };
+          }
+        }
+      }
+    }
     const summonsContext: SummonsContext = {
       ...(thread
         ? {
@@ -1140,6 +1167,7 @@ async function room(
           }
         : {}),
       ...(guestAsker ? { wokenBy: { asker: guestAsker, owner: owner.name } } : {}),
+      ...(summonsInstructions ? { instructions: summonsInstructions } : {}),
       ...(firstComment ? await stuckContext(flagged, tip, snapshot) : {}),
     };
     const beat = (patch: UpdateSessionRequest): void => {

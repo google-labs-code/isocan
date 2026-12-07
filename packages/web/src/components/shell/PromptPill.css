@@ -183,7 +183,6 @@
   gap: 4px;
 }
 
-.shell-prompt-dock-btn,
 .shell-prompt-size-btn {
   height: 26px;
   padding: 0 8px;
@@ -195,8 +194,6 @@
   cursor: pointer;
 }
 
-.shell-prompt-dock-btn:hover,
-.shell-prompt-dock-btn[aria-pressed="true"],
 .shell-prompt-size-btn:hover {
   background: var(--glass-chip);
   color: var(--ink);

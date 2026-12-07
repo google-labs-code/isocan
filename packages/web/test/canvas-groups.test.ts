@@ -50,7 +50,8 @@ function add(id: string, x: number, kind?: string) {
   apply({ type: "item.add", itemId: id, title: id, width: 180, height: 120, placement: { x, y: 160, chosen: true }, properties: kind ? { kind } : {}, version: { id: `ver_${id}`, blobHash: `hash_${id}`, filename: `${id}.md`, mimeType: "text/markdown", size: 1 } });
 }
 function land() { useCanvasStore.setState({ canvasId: state.project.id, record: state.project, canvas: state.canvas, confirmed: state, queue: [], refused: [], lastSeq: seq, capability: "edit" }); }
-const actions = (entries: MenuEntry[]) => entries.filter((entry): entry is MenuAction => !("separator" in entry));
+const actions = (entries: MenuEntry[]): MenuAction[] =>
+  entries.flatMap((entry) => ("separator" in entry ? [] : [entry, ...(entry.submenu ? actions(entry.submenu) : [])]));
 const action = (entries: MenuEntry[], label: string) => actions(entries).find((entry) => entry.label === label)!;
 beforeEach(() => {
   posted = []; seq = 0; reject = false; offline = false;

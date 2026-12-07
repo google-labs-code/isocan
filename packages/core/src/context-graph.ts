@@ -24,6 +24,7 @@ import { declaredEdgesOf } from "./edges.ts";
 import { cleanDisplayLine, describeFailure, formatFailureForGraph } from "./failures.ts";
 import { describeStation, isAgentStation, isAgentTrace, readStationMeta } from "./agent-station.ts";
 import { summarizeOp } from "./work-visible.ts";
+import { instructionsItem, instructionsSummary } from "./instructions.ts";
 
 /**
  * **Context Graph serializer** (Open Stitch Phase 2A, OS1 `src/graph.ts` &
@@ -57,6 +58,8 @@ interface ContextGraphOptions {
   viewport?: PresenceViewport | null | undefined;
   /** Explicit selected item ids (merged with live presence selections). */
   selection?: readonly string[] | undefined;
+  /** Optional decoded Markdown content of the canvas's `INSTRUCTIONS.md` item. */
+  instructionsText?: string | undefined;
 }
 
 /** One typed item node inside a {@link ContextGraph}. */
@@ -143,6 +146,15 @@ export interface ContextGraph {
   leases: Array<{ itemId: string; handle: string; expiresAt: string }>;
   recentActivity: Array<{ seq: number; actor: string; summary: string; ts: string }>;
   suggestedFreeRegions: FreeRegion[];
+  /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
+  instructions?: {
+    itemId: string;
+    title: string;
+    versionId: string;
+    headings: string[];
+    excerpt?: string | undefined;
+    truncated?: boolean | undefined;
+  } | undefined;
 }
 
 /** Sort items in reading order: rows top-to-bottom (40px band), then left-to-right. */
@@ -449,6 +461,20 @@ export function buildContextGraph(
   }));
 
   const suggestedFreeRegions = computeSuggestedFreeRegions(allItems);
+  const inst = instructionsItem(snapshot.canvas);
+  const instSummary =
+    inst && opts.instructionsText !== undefined ? instructionsSummary(opts.instructionsText) : null;
+  const instructions = inst
+    ? {
+        itemId: inst.id,
+        title: inst.title,
+        versionId: inst.currentVersionId,
+        headings: instSummary?.headings ?? [],
+        ...(instSummary
+          ? { excerpt: instSummary.excerpt, truncated: instSummary.truncated }
+          : {}),
+      }
+    : undefined;
 
   return {
     mode,
@@ -469,6 +495,7 @@ export function buildContextGraph(
     leases,
     recentActivity,
     suggestedFreeRegions,
+    ...(instructions ? { instructions } : {}),
   };
 }
 
@@ -485,6 +512,20 @@ export function renderContextGraph(graph: ContextGraph): string {
 
   if (graph.selection.length > 0) {
     lines.push(`Selection: ${graph.selection.join(", ")}`);
+  }
+
+  if (graph.instructions) {
+    const heads = graph.instructions.headings.length
+      ? ` — sections: ${graph.instructions.headings.join(", ")}`
+      : "";
+    lines.push(
+      "",
+      "## Canvas Instructions",
+      `- ${graph.instructions.itemId} "${graph.instructions.title}" v=${graph.instructions.versionId}${heads}`,
+    );
+    if (graph.mode === "full" && graph.instructions.excerpt) {
+      lines.push(graph.instructions.excerpt);
+    }
   }
 
   if (graph.view) {

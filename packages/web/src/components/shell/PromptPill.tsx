@@ -27,14 +27,17 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import type { Actor } from "@isocan/core";
+import { type Actor } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
+import { useCommands } from "../../lib/commands.ts";
+import { LOCAL_SLASH_HINTS, runLocalCommand } from "../../lib/localcommands.ts";
 import { postToMain } from "../../lib/mainthread.ts";
 import { chatHiddenNow, openPanel } from "../../lib/panels.ts";
 import { loadExperiments, modules } from "../../modules.ts";
 import { useShallow } from "zustand/react/shallow";
 import { useCanvasStore } from "../../stores/canvasStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
+import { ChatGlyph } from "../Glyphs.tsx";
 import {
   usePromptDockPreference,
   type PromptDock,
@@ -66,8 +69,11 @@ export interface PromptSlashCommand {
   readonly localOnly?: boolean;
 }
 
-const BUILTIN_SLASH_COMMANDS: readonly PromptSlashCommand[] = [
-  { command: "/learn", label: "/learn", description: "Teach the canvas memory a preference or rule" },
+/** Local-only slash commands gated on shared canvases (OS1 `b6581fd9`). */
+const LOCAL_ONLY_COMMANDS = new Set(["/review-agent"]);
+
+const SHELL_EXTRA_COMMANDS: readonly PromptSlashCommand[] = [
+  { command: "/learn", label: "/learn", description: "Teach the canvas instructions a preference or rule" },
   { command: "/plan", label: "/plan", description: "Draft a structured plan before editing" },
   { command: "/goal", label: "/goal", description: "Run a multi-step goal on this canvas" },
   { command: "/review-agent", label: "/review-agent", description: "Review local workstation changes", localOnly: true },
@@ -104,38 +110,28 @@ export interface PromptPillProps {
   placeholder?: string;
 }
 
-const DOCK_OPTIONS: readonly { value: PromptDock; label: string; title: string }[] = [
-  { value: "left", label: "Left", title: "Dock prompt on left" },
-  { value: "bottom", label: "Bottom", title: "Dock prompt on bottom" },
-  { value: "right", label: "Right", title: "Dock prompt on right" },
-];
-
 /**
  * Stitch-styled floating prompt composer (OS1 ADR 0214):
- * - folds to a compact `270×42` pill 3 seconds after idle or submit
- * - expands to `480px` (or `640px` wide) on click or focus
- * - displays active canvas selection chips above the input row
- * - persists `bottom | left | right` dock preference in localStorage
- * - submits directly into the canvas main thread (`postToMain`)
+ * - folds cleanly to a compact pill on blur/Esc/submit when empty
+ * - auto-widens between 480px and 640px based on draft length and selection chips
+ * - dock side (`bottom | left | right`) lives in Settings → Preferences
+ * - reads the canonical slash command catalogue + module commands and runs local commands
  */
 export function PromptPill({
   canvasId,
   actor,
   initialFolded = false,
-  foldDelayMs = PROMPT_FOLD_DELAY_MS,
   initialDock,
   selectedItems,
   sharedCanvas = false,
   onSubmit,
-  onDockChange,
   gcertStatus,
   onCheckConnection,
   placeholder = "Ask the canvas…",
 }: PromptPillProps) {
   const formId = useId();
-  const [dock, setDock] = usePromptDockPreference(initialDock);
+  const [dock] = usePromptDockPreference(initialDock);
   const [folded, setFolded] = useState(initialFolded);
-  const [wide, setWide] = useState(false);
   const [body, setBody] = useState("");
   const [activeSlash, setActiveSlash] = useState<string | null>(null);
   const [slashNotice, setSlashNotice] = useState<string | null>(null);
@@ -202,10 +198,34 @@ export function PromptPill({
     setSlashNotice(null);
   }, [canvasId, sharedCanvas]);
 
-  const availableSlashCommands = useMemo(
-    () => BUILTIN_SLASH_COMMANDS.filter((c) => !(sharedCanvas && c.localOnly)),
-    [sharedCanvas],
-  );
+  const canonicalCommands = useCommands();
+
+  const availableSlashCommands = useMemo<PromptSlashCommand[]>(() => {
+    const seen = new Set<string>();
+    const merged: PromptSlashCommand[] = [];
+    for (const cmd of canonicalCommands) {
+      const token = `/${cmd.name}`;
+      if (seen.has(token)) continue;
+      seen.add(token);
+      merged.push({
+        command: token,
+        label: token,
+        description: cmd.description,
+        ...(LOCAL_ONLY_COMMANDS.has(token) ? { localOnly: true } : {}),
+      });
+    }
+    for (const extra of SHELL_EXTRA_COMMANDS) {
+      if (seen.has(extra.command)) continue;
+      seen.add(extra.command);
+      merged.push(extra);
+    }
+    for (const local of LOCAL_SLASH_HINTS) {
+      if (seen.has(local.command)) continue;
+      seen.add(local.command);
+      merged.push(local);
+    }
+    return merged.filter((c) => !(sharedCanvas && c.localOnly));
+  }, [canonicalCommands, sharedCanvas]);
 
   const slashSuggestions = useMemo(() => {
     if (activeSlash || !body.startsWith("/") || /\s/.test(body)) return [];
@@ -225,23 +245,23 @@ export function PromptPill({
     foldTimer.current = setTimeout(() => {
       foldTimer.current = null;
       setFolded(true);
-    }, foldDelayMs);
-  }, [clearFoldTimer, foldDelayMs]);
+    }, 150);
+  }, [clearFoldTimer]);
 
   useEffect(() => () => clearFoldTimer(), [clearFoldTimer]);
 
-  // Fold 3 seconds after becoming idle (expanded, unfocused, empty draft, and no live voice).
+  // Fold only once unfocused and empty (never while focused mid-thought).
   useEffect(() => {
     if (folded || voiceActive || enablingVoice) {
       clearFoldTimer();
       return;
     }
-    if (!focused && body.trim() === "" && !sending) {
+    if (!focused && body.trim() === "" && !activeSlash && !sending) {
       scheduleFold();
       return;
     }
     clearFoldTimer();
-  }, [folded, voiceActive, enablingVoice, focused, body, sending, scheduleFold, clearFoldTimer]);
+  }, [folded, voiceActive, enablingVoice, focused, body, activeSlash, sending, scheduleFold, clearFoldTimer]);
 
   const takeComposer = useCallback(
     (moduleName: string, active: boolean) => {
@@ -294,15 +314,7 @@ export function PromptPill({
   }, [clearFoldTimer]);
 
   const effectiveSize: "compact" | "wide" =
-    wide || body.includes("\n") || body.length > 72 || chips.length >= 3 ? "wide" : "compact";
-
-  const handleDock = useCallback(
-    (next: PromptDock) => {
-      setDock(next);
-      onDockChange?.(next);
-    },
-    [setDock, onDockChange],
-  );
+    body.includes("\n") || body.length > 72 || chips.length >= 3 ? "wide" : "compact";
 
   const submitDraft = useCallback(async () => {
     const trimmed = body.trim();
@@ -314,18 +326,24 @@ export function PromptPill({
     if (sending) return;
 
     // Fail closed on shared canvases for local-only commands, including pasted un-tokenized commands (OS1 `b6581fd9`, `a43bfc1a`).
-    if (sharedCanvas && effectiveCommand) {
-      const def = BUILTIN_SLASH_COMMANDS.find((c) => c.command === effectiveCommand);
-      if (def?.localOnly) {
-        setSlashNotice(`${effectiveCommand} is unavailable on shared canvases.`);
-        return;
-      }
+    if (sharedCanvas && effectiveCommand && LOCAL_ONLY_COMMANDS.has(effectiveCommand)) {
+      setSlashNotice(`${effectiveCommand} is unavailable on shared canvases.`);
+      return;
     }
 
     const fullBody = activeSlash
       ? `${activeSlash}${trimmed ? ` ${trimmed}` : ""}`
       : trimmed;
     const attachedIds = chips.map((c) => c.id);
+    if (!onSubmit && runLocalCommand(fullBody, canonicalCommands, { canvasId, actor })) {
+      setBody("");
+      setActiveSlash(null);
+      setSlashNotice(null);
+      setFocused(false);
+      inputRef.current?.blur();
+      scheduleFold();
+      return;
+    }
     setSending(true);
     setSlashNotice(null);
     clearFoldTimer();
@@ -352,7 +370,7 @@ export function PromptPill({
     } finally {
       setSending(false);
     }
-  }, [body, activeSlash, sending, sharedCanvas, chips, clearFoldTimer, onSubmit, canvasId, actor, scheduleFold]);
+  }, [body, activeSlash, sending, sharedCanvas, chips, clearFoldTimer, onSubmit, canonicalCommands, canvasId, actor, scheduleFold]);
 
   function handleFormSubmit(e: FormEvent): void {
     e.preventDefault();
@@ -549,51 +567,17 @@ export function PromptPill({
             </button>
           )}
 
-          {!isFolded && !voiceActive && (
-            <div className="shell-prompt-controls" role="group" aria-label="Prompt dock position">
-              {DOCK_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className="shell-prompt-dock-btn"
-                  title={opt.title}
-                  aria-pressed={dock === opt.value}
-                  onClick={() => handleDock(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
+          {!isFolded && !voiceActive && !chatHiddenNow() && (
+            <div className="shell-prompt-controls">
               <button
                 type="button"
                 className="shell-prompt-size-btn"
-                title={effectiveSize === "wide" ? "Use compact 480px width" : "Expand to 640px width"}
-                aria-label={effectiveSize === "wide" ? "Compact width" : "Wide width"}
-                onClick={() => setWide((prev) => !prev)}
+                title="Open Chat thread (⌘J)"
+                aria-label="Open Chat thread"
+                onClick={() => openPanel(canvasId, "main")}
               >
-                {effectiveSize === "wide" ? "480px" : "640px"}
+                <ChatGlyph size={14} />
               </button>
-              {!chatHiddenNow() && (
-                <>
-                  <button
-                    type="button"
-                    className="shell-prompt-size-btn"
-                    title="Open Chat panel"
-                    aria-label="Open Chat panel"
-                    onClick={() => openPanel(canvasId, "main")}
-                  >
-                    Chat
-                  </button>
-                  <button
-                    type="button"
-                    className="shell-prompt-size-btn"
-                    title="Full-screen chat"
-                    aria-label="Full-screen chat"
-                    onClick={() => useUiStore.getState().setChatFullScreen(true)}
-                  >
-                    ⤢
-                  </button>
-                </>
-              )}
             </div>
           )}
 

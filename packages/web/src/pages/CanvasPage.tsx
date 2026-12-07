@@ -138,6 +138,7 @@ import { revealItem, zoomBy, zoomTo100, zoomToFit, zoomToSelection } from "../li
 import { findNextItem, nearestToPoint, type Direction } from "../lib/spatialnav.ts";
 import { screenToWorld } from "../lib/viewport.ts";
 import { DesignComparisonHost } from "../components/DesignComparisonButton.tsx";
+import { DesignSystemsHost } from "../components/DesignSystemsButton.tsx";
 import { MainThreadPanel } from "../components/LazyMainThreadPanel.tsx";
 import { RailStrip } from "../components/RailStrip.tsx";
 import { chatHiddenNow, embeddedNow, openPanel } from "../lib/panels.ts";
@@ -1345,6 +1346,7 @@ function CanvasSurface({
       {/* Native collaboration and files remain reachable from the launcher
           while a module owns the canvas chrome. */}
       <DesignComparisonHost canvasId={canvasId} actor={actor} />
+      <DesignSystemsHost canvasId={canvasId} actor={actor} />
       {!phone && <MainThreadPanel canvasId={canvasId} actor={actor} />}
       {!phone && <Suspense fallback={null}><ChatPlace canvasId={canvasId} actor={actor} /></Suspense>}
       <FilesPanel canvasId={canvasId} actor={actor} />

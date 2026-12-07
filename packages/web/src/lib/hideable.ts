@@ -59,6 +59,27 @@ export const HIDEABLE: readonly HideableEntry[] = [
     stillReachable: `${shortcut("Z")} still undoes; Settings brings the buttons back`,
   },
   {
+    id: "rail.zoom",
+    name: "Zoom tool",
+    where: "the rail",
+    shortcut: "Zoom — click an item to fit it, or drag a region",
+    stillReachable: `Z still zooms; Settings brings the button back`,
+  },
+  {
+    id: "rail.design",
+    name: "Design systems",
+    where: "the rail",
+    command: "open-design-systems",
+    stillReachable: `${shortcut("K")} “Design systems” still opens it; Settings brings the button back`,
+  },
+  {
+    id: "rail.reactions",
+    name: "Reactions",
+    where: "the rail",
+    command: "open-reactions",
+    stillReachable: `${shortcut("K")} “Open Reactions” still opens it; Settings brings the button back`,
+  },
+  {
     id: "rail.history",
     name: "History",
     where: "the rail",
@@ -125,7 +146,12 @@ export const DISPLAY_SWITCHES: readonly DisplaySwitch[] = [
      */
     id: "canvas.minimap",
     name: "Minimap",
-    what: `the small map of the canvas, bottom right · yours only, and ${shortcut("K")} still toggles it`,
+    what: `the small map of the canvas, bottom left · yours only, and ${shortcut("K")} still toggles it`,
+  },
+  {
+    id: "canvas.radar",
+    name: "Edge radar",
+    what: "thin rim bars pointing to off-screen items while the minimap is shut · yours only, nobody else's view changes",
   },
 ];
 

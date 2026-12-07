@@ -120,6 +120,15 @@
 .card-more {
   display: flex; gap: 4px; padding: 6px 10px;
   border-top: 1px solid var(--line-soft);
+  opacity: 0; pointer-events: none;
+  transition: opacity 140ms ease;
+}
+.canvas-card:hover .card-more,
+.canvas-card:focus-within .card-more {
+  opacity: 1; pointer-events: auto;
+}
+@media (hover: none) {
+  .card-more { opacity: 1; pointer-events: auto; }
 }
 .card-act {
   background: none; border-color: transparent; padding: 4px 8px;

@@ -233,6 +233,7 @@ export const researchWeb: WebModule<
   inspectors: [
     {
       kinds: ["document"],
+      matches: (item) => jobOf(item)?.kind === RESEARCH_JOB_KIND,
       label: "Research",
       component: ResearchInspector,
     },

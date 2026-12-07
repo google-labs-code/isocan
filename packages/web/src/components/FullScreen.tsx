@@ -26,7 +26,7 @@ import { readBlobText } from "../lib/api.ts";
 import { Markdown } from "../lib/markdown.tsx";
 import { VersionContent } from "./ItemView.tsx";
 import { ArtifactStage } from "./ArtifactStage.tsx";
-import { MorphStage } from "./MorphStage.tsx";
+import { LazyMorphStage } from "./LazyMorphStage.tsx";
 import { FocusHeader } from "./FocusHeader.tsx";
 import { useCanEdit } from "../lib/capability.ts";
 import { findNextItem, type Direction } from "../lib/spatialnav.ts";
@@ -477,7 +477,7 @@ export function FullScreen({
       {/* The morph's twins, when the deck is set to morph (MorphStage) —
           BEFORE the stage, so they paint beneath the live slide until a
           morph raises them. */}
-      {!phone && <MorphStage canvasId={canvasId} itemId={itemId} />}
+      {!phone && <LazyMorphStage canvasId={canvasId} itemId={itemId} />}
       <div className={`fullscreen-stage${presenterNotes ? " with-notes" : ""}`} {...gestures}>
         <FrameAnchor.Provider value={anchor}>
         {phone && item ? (() => {

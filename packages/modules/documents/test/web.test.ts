@@ -41,7 +41,7 @@ describe("documents fill the inspector and page slots", () => {
   it("the workbench mounts an inspector beside the stage for the open item's kind", () => {
     expect(workbench).toContain("moduleInspectorsFor(");
     expect(workbench).toContain('className="wb-inspector"');
-    expect(modules).toContain("export function moduleInspectorsFor(kind: string)");
+    expect(modules).toContain("export function moduleInspectorsFor(kind: string, item?: Item | null)");
   });
 
   it("a page is a cover route mounted in the canvas page, with the shell's own bar", () => {

@@ -38,6 +38,7 @@ export function PublicCatalogue({ page = false }: { page?: boolean }) {
     }).finally(() => { clearTimeout(timeout); if (live) setLoading(false); });
     return () => { live = false; clearTimeout(timeout); controller.abort(); };
   }, [revision]);
+  if (!page && !loading && !error && rows?.length === 0) return null;
   const Heading = page ? "h1" : "h2";
   return <section className="public-catalogue" aria-label="Public canvases">
     <div className="public-catalogue-head"><Heading>Public canvases</Heading><button className="btn quiet" disabled={loading} onClick={() => setRevision((was) => was + 1)}>Refresh</button></div>

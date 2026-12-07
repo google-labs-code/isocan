@@ -122,10 +122,10 @@ describe("the real composer request and frozen disclosure", () => {
     expect(opened).not.toMatch(/<iframe|<img|item-thumb|md-view/);
     expect(manifest.entries).toHaveLength(1001);
   });
-  it("keeps Inspect context reachable without marking it as a mutation", () => {
+  it("keeps Group details (context inspector) reachable without marking it as a mutation", () => {
     const entries = canvasGroupEntries([state.canvas.items.itm_outer!], { canvasId: state.project.id, actor, navigate: () => {} });
-    expect(entries.find((entry) => "label" in entry && entry.label === "Inspect context")).toMatchObject({ label: "Inspect context" });
-    expect(entries.find((entry) => "label" in entry && entry.label === "Inspect context")).not.toHaveProperty("writes");
+    expect(entries.find((entry) => "label" in entry && entry.label === "Group details")).toMatchObject({ label: "Group details" });
+    expect(entries.find((entry) => "label" in entry && entry.label === "Group details")).not.toHaveProperty("writes");
   });
 });
 

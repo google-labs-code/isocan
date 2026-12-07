@@ -298,8 +298,18 @@ function Submenu({
   aim: ReturnType<typeof menuAim>;
 }): ReactNode {
   const [focusChildren, setFocusChildren] = useState(false);
+  const [childSub, setChildSub] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const [childAim] = useState(() =>
+    menuAim(setChildSub, () =>
+      panel.current?.querySelector<HTMLElement>(".context-submenu")?.getBoundingClientRect(),
+    ),
+  );
+  useEffect(() => {
+    if (!open) childAim.set(null);
+    return () => childAim.stop();
+  }, [open, childAim]);
   const children = entry.submenu ?? [];
 
   /**
@@ -345,7 +355,7 @@ function Submenu({
   return (
     <div
       className="context-sub"
-      onPointerEnter={() => aim.want(entry.label)}
+      onPointerEnter={() => !entry.disabled && aim.want(entry.label)}
     >
       <button
         role="menuitem"
@@ -372,20 +382,37 @@ function Submenu({
           ›
         </span>
       </button>
-      {open && (
-        <div className="context-menu context-submenu" role="menu" ref={panel}>
+      {open && !entry.disabled && (
+        <div
+          className="context-menu context-submenu"
+          role="menu"
+          ref={panel}
+          onPointerMove={(e) => panel.current?.toggleAttribute("data-aim", childAim.move({ x: e.clientX, y: e.clientY }))}
+          onPointerLeave={(e) => e.pointerType === "mouse" && childAim.want(null)}
+        >
           {children.map((child, i) =>
             "separator" in child ? (
               <div className="context-sep" key={`sep-${i}`}>
                 {child.separator}
               </div>
+            ) : child.submenu ? (
+              <Submenu
+                key={child.label}
+                entry={child}
+                marks={false}
+                onClose={onClose}
+                open={childSub === child.label}
+                aim={childAim}
+              />
             ) : (
               <button
                 key={child.label}
                 role={child.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                 aria-checked={child.checked === undefined ? undefined : child.checked}
-                className={`context-item${child.checked === true ? " checked" : ""}`}
+                className={`context-item${child.danger ? " danger" : ""}${child.checked === true ? " checked" : ""}`}
                 disabled={child.disabled === true}
+                title={child.value}
+                onPointerEnter={() => childAim.want(null)}
                 onClick={() => {
                   onClose();
                   child.run();
@@ -395,11 +422,13 @@ function Submenu({
                   <span className="menu-preview" aria-hidden style={{ backgroundImage: `url(${child.preview})` }} />
                 )}
                 <span>{child.label}</span>
+                {child.value && <span className="menu-value">{child.value}</span>}
                 {child.checked !== undefined && (
                   <span className="menu-check" aria-hidden>
                     {child.checked ? "✓" : ""}
                   </span>
                 )}
+                {child.shortcutFor && <kbd>{renderKeys(keyFor(child.shortcutFor) ?? "")}</kbd>}
               </button>
             ),
           )}

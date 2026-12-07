@@ -199,3 +199,4 @@ export * from "./voice-choreography.ts";
 export * from "./session-title.ts";
 export * from "./home-activity.ts";
 export * from "./careful.ts";
+export * from "./instructions.ts";

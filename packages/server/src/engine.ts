@@ -64,6 +64,7 @@ import {
   mergeJoins,
   actorMarks,
   actorKinds,
+  PERSON_HARNESSES,
   AGENT_OWNER,
   agentOwnerMessage,
   personIntoAgent,
@@ -83,6 +84,9 @@ import {
   isSystemActor,
   ceilingRefusal,
   BEYOND_CEILING,
+  instructionsStateChanged,
+  instructionsStateMutationRefusal,
+  INSTRUCTIONS_PEOPLE_ONLY,
   newOpId,
   notBothActors,
   notYourActor,
@@ -3127,6 +3131,39 @@ export class Engine {
     }
     const inverse = invertOperation(runtime.state, normalizedOp);
     const nextState = applyOperation(runtime.state, envelope);
+    if (nextState && instructionsStateChanged(runtime.state.canvas, nextState.canvas)) {
+      const { registry } = await this.actors(true);
+      const canonical = resolveActor(registry.joined, request.actor.id);
+      const kind = actorKinds(registry)[canonical];
+      // Respect `actorKinds`'s "people win a fold" invariant without exempting plain `cli`-claimed agents.
+      const foldedPerson = [...actorAliases(registry.joined, request.actor.id)].some((id) => {
+        const h = registry.harnesses?.[id];
+        if (typeof h !== "string") return false;
+        const lower = h.toLowerCase();
+        return id === request.actor.id
+          ? lower === "web" || lower === "home" || lower === "person"
+          : PERSON_HARNESSES.has(lower);
+      });
+      const exactEnrolled = Boolean(
+        runtime.state.canvas.agents?.[request.actor.id] ??
+          nextState.canvas.agents?.[request.actor.id],
+      );
+      const isAgent =
+        kind === "agent" ||
+        request.actor.id.startsWith("ext_") ||
+        (exactEnrolled && !foldedPerson);
+      const stateRefused = instructionsStateMutationRefusal(
+        runtime.state.canvas,
+        nextState.canvas,
+        request.actor.id,
+        {
+          isAgent,
+          actorName: actorNames(registry)[canonical] ?? request.actor.name,
+          opType: normalizedOp.type,
+        },
+      );
+      if (stateRefused) throw new OpValidationError(INSTRUCTIONS_PEOPLE_ONLY, stateRefused);
+    }
     const seq = runtime.lastSeq + 1;
     const entry: LogEntry = {
       seq,
