@@ -242,7 +242,7 @@
      keeps `--radius`, which is correct — it is the only thing really there.
      The rest of that ladder (pill, chip) arrives with the surfaces that need
      it, not before. */
-  --r-float: 18px;
+  --r-float: 20px;
   /* **One inset for everything that floats.**
 
      There were four. The header clusters sat 7px from the top, the rail 20
@@ -261,13 +261,25 @@
   /* How far a control sits inside the pill that holds it. One number, all four
      sides — see `.bar-cluster`. */
   --pill-inset: 4px;
+  /* Horizontal breathing room inside floating pill buttons, tabs, and chips. */
+  --pill-pad-x: 14px;
   /* The pill's own height. Spelled here because the control inside has to
-     subtract from it, and two places holding "34" is how the inset drifts. */
-  --pill-h: 34px;
+     subtract from it, and two places holding one number is how the inset drifts. */
+  --pill-h: 40px;
+  /* Comfortable spacing & label scale for chrome and Home rhythm (aligned with
+     DoodleBox's airy 40px glass capsules and 12/16/24px layout steps). */
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xxl: 24px;
+  --chrome-text: 13px;
+  --home-pad-x: 48px;
+  --home-pad-bottom: 80px;
+  --home-section-gap: 32px;
+  --home-title-size: 34px;
   /* What the header occupies: its inset plus a cluster. `TOPBAR_HEIGHT` in
      stage.ts is the same number, and floats.test.ts holds them together —
      framing reserves this, so a drift means items parked under the chrome. */
-  --topbar: 54px;
+  --topbar: 60px;
   /* The left dock's width (`PANEL_WIDTH` in stage.ts). */
   --panel-w: 340px;
   /* Snapping feedback: blue says "aligned to this line", purple says "these
@@ -632,8 +644,10 @@ img { height: auto; }
    that is different is that these are CONTENT rather than chrome, so they sit
    in a grid instead of over something. */
 .canvases-page {
-  max-width: 1000px; margin: 0 auto; padding: var(--edge) 24px 64px;
+  max-width: 1280px; margin: 0 auto;
+  padding: var(--edge) clamp(var(--space-lg), 4vw, var(--home-pad-x)) var(--home-pad-bottom);
   min-height: 100%;
+  box-sizing: border-box;
 }
 /**
  * **It wraps** (#182 stage 0). Measured 7 Sep at 375x812: this row's content
@@ -1113,17 +1127,17 @@ img { height: auto; }
    Untouchable except where something is drawn: the strip between the clusters
    is canvas, and a person should be able to drag it. */
 .toolbar {
-  /* Positioned AT the inset rather than centred inside a 48px band, which is
-     what put the clusters 7px from the top while everything else kept 20. */
-  position: absolute; top: var(--edge); left: 0; right: 0; height: 34px;
+  /* Positioned AT the inset rather than centred inside a band, so the header
+     clusters share `--edge` with every other floating surface. */
+  position: absolute; top: var(--edge); left: 0; right: 0; height: 40px;
   z-index: var(--z-bar);
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: var(--space-md);
   padding: 0 var(--edge);
   pointer-events: none;
 }
 .toolbar > * { pointer-events: auto; }
 .bar-cluster {
-  display: flex; align-items: center; gap: 4px; min-width: 0;
+  display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
   /* **The same inset on all four sides**, so what sits inside is a smaller
      copy of the pill rather than a shape floating in it. It was `0 6px`:
      6px of air at the ends and 4 above and below, which is why a lit button
@@ -1132,7 +1146,7 @@ img { height: auto; }
 }
 /* Optional OS1-style single full-width sticky header (Settings → Preferences → Sticky header). */
 .toolbar[data-sticky="true"] {
-  position: fixed; top: 0; left: 0; right: 0; height: 44px;
+  position: fixed; top: 0; left: 0; right: 0; height: 52px;
   padding: 0 12px;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -1190,8 +1204,9 @@ img { height: auto; }
    exactly the kind of one-pixel asymmetry that reads as "not quite right"
    long before anybody can name it. */
 .bar-cluster .btn {
-  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2); padding: 0 10px;
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2); padding: 0 var(--pill-pad-x);
   border-radius: 999px;
+  font-size: var(--chrome-text);
 }
 /* **PAINT for the quiet ones only.** A primary or a lit button keeps its
    fill — that is the whole job of the variant, and washing it out here is
@@ -1246,6 +1261,9 @@ img { height: auto; }
   background: var(--accent-glow);
   color: var(--accent-text);
   border-color: var(--accent);
+}
+.btn.share-pill.active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
 }
 /* Hover is the same story: a flat button gets a chip behind it, and one that
    already carries a fill keeps its own — otherwise `--accent-ink` ends up on
@@ -2383,9 +2401,9 @@ img { height: auto; }
 .face:hover { z-index: 3; transform: translateY(-1px); }
 .face-mark {
   display: flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; border-radius: 999px;
+  width: 30px; height: 30px; border-radius: 999px;
   border: 2px solid var(--card);
-  color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 1;
+  color: var(--accent-ink); font-size: 12px; font-weight: 700; line-height: 1;
   /* The actor's colour arrives as --face, set inline by lib/face.ts and
      defaulting to the neutral chip; what it paints depends on what the disc
      holds — see .ringed below. */
