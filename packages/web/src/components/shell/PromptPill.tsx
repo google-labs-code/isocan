@@ -54,8 +54,8 @@ const ModuleComposerControls = lazy(() =>
 /** Fold delay constant kept for shell timing compatibility (OS1 ADR 0214). */
 export const PROMPT_FOLD_DELAY_MS = 3_000;
 
-/** Compact pill dimensions when folded (OS1 ADR 0214 + `1ac79e35` 302px floor). */
-export const PROMPT_FOLDED_SIZE = { width: 302, height: 42 } as const;
+/** Compact pill dimensions when folded (width kept at 302 for legacy contract; height tracks `--pill-h`). */
+export const PROMPT_FOLDED_SIZE = { width: 302, height: 40 } as const;
 
 /** Expanded card width tiers in pixels (OS1 ADR 0214). */
 export const PROMPT_EXPANDED_WIDTHS = { compact: 480, wide: 640 } as const;
@@ -235,9 +235,10 @@ export function PromptPill({
 
   useEffect(() => {
     if (composerHolder !== null && !composerOffered.includes(composerHolder)) {
+      capturePillBox();
       setComposerHolder(null);
     }
-  }, [composerHolder, composerOffered]);
+  }, [capturePillBox, composerHolder, composerOffered]);
 
   const chips = useMemo<PromptSelectionChip[]>(() => {
     const base =
@@ -929,7 +930,7 @@ export function PromptPill({
                 type={isFolded ? "button" : "submit"}
                 form={isFolded ? undefined : formId}
                 className={`shell-prompt-send${hasDraft && !sending ? "" : " is-idle"}`}
-                aria-label={sending ? "Sending…" : "Send"}
+                aria-label={sending ? "Sending…" : isFolded ? "Expand prompt composer" : "Send"}
                 title={isFolded ? "Expand prompt composer" : "Send"}
                 disabled={!isFolded && (!hasDraft || sending)}
                 onClick={isFolded ? () => expand(true) : undefined}
