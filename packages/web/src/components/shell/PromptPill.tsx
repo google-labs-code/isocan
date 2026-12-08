@@ -365,7 +365,7 @@ export function PromptPill({
     void loadExperiments().finally(() => {
       setEnablingVoice(false);
     });
-  }, [clearTimers, composerOffered.length]);
+  }, [clearTimers, composerOffered.length, updateFolded]);
 
   useEffect(() => {
     if (!autoStartVoiceRef.current || composerOffered.length === 0) return;
