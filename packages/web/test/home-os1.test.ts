@@ -367,7 +367,7 @@ describe("OS1 Home view", () => {
     localStorage.setItem(
       `isocan.home.cache.v1:${acme.id}`,
       JSON.stringify({
-        canvases: [makeCanvas("cnv_secret", "Cached Private", "2026-12-07T19:00:00.000Z")],
+        canvases: [makeCanvas("cnv_cached_auth", "Cached Board", "2026-12-07T19:00:00.000Z")],
         spaces: [],
       }),
     );
@@ -380,6 +380,6 @@ describe("OS1 Home view", () => {
     await flush();
 
     expect(localStorage.getItem(`isocan.home.cache.v1:${acme.id}`)).toBeNull();
-    expect(host.textContent).not.toContain("Cached Private");
+    expect(host.textContent).not.toContain("Cached Board");
   });
 });

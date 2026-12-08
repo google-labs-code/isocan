@@ -370,7 +370,11 @@ export function CanvasListPage({
         }
         const fallback = recentCanvases();
         if (current()) {
-          setCanvases((prev) => (!authError && prev && prev.length > 0 ? prev : fallback));
+          if (authError) {
+            setCanvases(fallback);
+          } else {
+            setCanvases((prev) => (prev && prev.length > 0 ? prev : fallback));
+          }
           setListError(err instanceof Error ? err.message : "the canvases could not be read");
         }
         return fallback;
