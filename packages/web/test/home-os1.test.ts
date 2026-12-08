@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
+import { ApiError } from "../src/lib/api.ts";
 import type { Actor, Canvas, SpacesResponse } from "@isocan/core";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -360,5 +361,25 @@ describe("OS1 Home view", () => {
     expect(host.textContent).toContain("Acme roadmap");
     expect(host.textContent).toContain("Acme Workspace");
     expect(localStorage.getItem(`isocan.home.cache.v1:${acme.id}`)).toContain("Acme roadmap");
+  });
+
+  it("clears both stored and in-memory cached canvases on 401/403", async () => {
+    localStorage.setItem(
+      `isocan.home.cache.v1:${acme.id}`,
+      JSON.stringify({
+        canvases: [makeCanvas("cnv_secret", "Cached Private", "2026-12-07T19:00:00.000Z")],
+        spaces: [],
+      }),
+    );
+    mocks.listCanvases = () => Promise.reject(new ApiError(401, "unauthorized"));
+    mocks.listSpaces = () => Promise.reject(new ApiError(401, "unauthorized"));
+
+    await act(async () => {
+      root.render(h(MemoryRouter, null, h(CanvasListPage, { actor: acme, onIdentity: () => {} })));
+    });
+    await flush();
+
+    expect(localStorage.getItem(`isocan.home.cache.v1:${acme.id}`)).toBeNull();
+    expect(host.textContent).not.toContain("Cached Private");
   });
 });

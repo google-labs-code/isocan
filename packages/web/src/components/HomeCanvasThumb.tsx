@@ -58,6 +58,7 @@ interface MiniBlock extends StoredBlock {
 
 const thumbCache = new Map<string, readonly MiniBlock[]>();
 let hydratedRaw: string | null = null;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlight = 0;
 const waitQueue: Array<() => void> = [];
 
@@ -148,6 +149,14 @@ function persistToStorage(): void {
   }
 }
 
+function schedulePersistToStorage(): void {
+  if (persistTimer !== null) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    persistToStorage();
+  }, 250);
+}
+
 function readCachedThumb(cacheKey: string, canvasId: string): { exact: boolean; blocks: readonly MiniBlock[] } | null {
   syncFromStorage();
   const exact = thumbCache.get(cacheKey);
@@ -190,7 +199,7 @@ function rememberThumb(key: string, canvasId: string, blocks: readonly MiniBlock
     const oldest = thumbCache.keys().next().value;
     if (oldest !== undefined) thumbCache.delete(oldest);
   }
-  persistToStorage();
+  schedulePersistToStorage();
 }
 
 function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly MiniBlock[] {
@@ -301,11 +310,17 @@ export function HomeCanvasThumb({
     let alive = true;
     setPreviewUrl(null);
     setPreviewChecked(false);
-    void readCanvasPreview(canvasId, updatedAt, theme).then((url) => {
-      if (!alive) return;
-      setPreviewUrl(url);
-      setPreviewChecked(true);
-    });
+    void readCanvasPreview(canvasId, updatedAt, theme)
+      .then((url) => {
+        if (!alive) return;
+        setPreviewUrl(url);
+        setPreviewChecked(true);
+      })
+      .catch(() => {
+        if (!alive) return;
+        setPreviewUrl(null);
+        setPreviewChecked(true);
+      });
     return () => {
       alive = false;
     };

@@ -110,6 +110,11 @@ const FOLLOW_WHEEL_ICON = (
   </svg>
 );
 
+const PREVIEW_SETTLE_MS = 2500;
+const PREVIEW_MIN_INTERVAL_MS = 30_000;
+const lastPreviewCaptureAt = new Map<string, number>();
+const lastPreviewStamp = new Map<string, string>();
+
 /**
  * OS1-aligned vertical bottom-right rail: Zoom in (`+`), Zoom out (`−`),
  * Fit view (`[ ]`), and Follow the work toggle, plus optional undo/redo icons
@@ -122,22 +127,59 @@ export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Act
   const undoHidden = useChromeHidden("zoom.undo");
   const follow = useFollowWork(canvasId, actor);
 
-  // Lazily capture a composite Home card preview (including screen interiors)
-  // after this visited canvas settles, keeping homepreview.ts out of the entry chunk.
+  // Lazily capture a composite Home card preview during idle time (throttled
+  // to at most once every 30s per canvas, or on tab hide) so active local or
+  // remote edits and panning stay uninterrupted and homepreview.ts stays out
+  // of the entry chunk.
   useEffect(() => {
     if (!updatedAt) return;
+    const stampKey = () =>
+      `${updatedAt}:${document.documentElement.dataset.theme === "dark" ? "dark" : "light"}`;
+    if (lastPreviewStamp.get(canvasId) === stampKey()) return;
     let cancelled = false;
-    const timer = setTimeout(() => {
+    let idleId: number | null = null;
+    const ric = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number })
+      .requestIdleCallback;
+    const cic = (globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+
+    const runCapture = () => {
       if (cancelled) return;
+      const stamp = stampKey();
+      if (lastPreviewStamp.get(canvasId) === stamp) return;
       const snap = useCanvasStore.getState();
       if (snap.canvasId !== canvasId || !snap.canvas) return;
+      const canvasSnapshot = snap.canvas;
+      lastPreviewCaptureAt.set(canvasId, Date.now());
+      lastPreviewStamp.set(canvasId, stamp);
       void import("../lib/homepreview.ts")
-        .then((mod) => (cancelled ? false : mod.captureCanvasPreview(canvasId, updatedAt, snap.canvas!)))
+        .then((mod) => (cancelled ? false : mod.captureCanvasPreview(canvasId, updatedAt, canvasSnapshot)))
         .catch(() => {});
-    }, 1500);
+    };
+
+    const prevAt = lastPreviewCaptureAt.get(canvasId);
+    const delay =
+      prevAt === undefined
+        ? PREVIEW_SETTLE_MS
+        : Math.max(PREVIEW_SETTLE_MS, PREVIEW_MIN_INTERVAL_MS - (Date.now() - prevAt));
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      if (typeof ric === "function") {
+        idleId = ric(runCapture, { timeout: 4000 });
+      } else {
+        runCapture();
+      }
+    }, delay);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") runCapture();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      if (idleId !== null && typeof cic === "function") cic(idleId);
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [canvasId, updatedAt]);
   const barRef = useRef<HTMLDivElement | null>(null);

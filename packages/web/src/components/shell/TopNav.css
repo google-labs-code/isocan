@@ -508,6 +508,13 @@
   color: var(--ink);
 }
 
+@media (max-width: 639px) {
+  .shell-switcher-space {
+    flex: 0 1 auto;
+    max-width: 28vw;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shell-switcher-dot[data-activity="working"] {
     animation: none;

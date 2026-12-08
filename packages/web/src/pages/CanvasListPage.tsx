@@ -364,12 +364,13 @@ export function CanvasListPage({
         return found;
       },
       (err: unknown) => {
-        if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        const authError = err instanceof ApiError && (err.status === 401 || err.status === 403);
+        if (authError) {
           clearHomeCache(actorId);
         }
         const fallback = recentCanvases();
         if (current()) {
-          setCanvases((prev) => (prev && prev.length > 0 ? prev : fallback));
+          setCanvases((prev) => (!authError && prev && prev.length > 0 ? prev : fallback));
           setListError(err instanceof Error ? err.message : "the canvases could not be read");
         }
         return fallback;

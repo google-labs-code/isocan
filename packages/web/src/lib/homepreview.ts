@@ -25,10 +25,11 @@ import {
   type Item,
 } from "@isocan/core";
 import { blobUrl } from "./api.ts";
-import { peekHtmlSnapshot, warmHtmlSnapshot } from "./htmlsnapshot.ts";
+import { peekHtmlSnapshot, warmIdleHtmlSnapshot } from "./htmlsnapshot.ts";
 
 const DB_NAME = "isocan.home.previews.v1";
 const STORE_NAME = "previews";
+const CAPTURED_AT_INDEX = "by_capturedAt";
 const MAX_ENTRIES = 20;
 const MAX_MEMORY_ENTRIES = 60;
 const MAX_ITEMS = 60;
@@ -36,6 +37,7 @@ const MAX_HTML_WARM = 12;
 const CANVAS_W = 640;
 const CANVAS_H = 400;
 const IMAGE_LOAD_TIMEOUT_MS = 2500;
+const IDB_OPEN_TIMEOUT_MS = 1500;
 
 type PreviewTheme = "light" | "dark";
 
@@ -89,12 +91,33 @@ function openPreviewDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
   if (dbPromise) return dbPromise;
   dbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null) => {
+      if (settled) {
+        if (db) {
+          try {
+            db.close();
+          } catch {
+            // Ignore close errors after timeout.
+          }
+        }
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      if (!db) dbPromise = null;
+      resolve(db);
+    };
+    const timer = setTimeout(() => finish(null), IDB_OPEN_TIMEOUT_MS);
     try {
       const req = indexedDB.open(DB_NAME, 1);
       req.onupgradeneeded = () => {
         const db = req.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: "canvasId" });
+        const store = db.objectStoreNames.contains(STORE_NAME)
+          ? req.transaction?.objectStore(STORE_NAME)
+          : db.createObjectStore(STORE_NAME, { keyPath: "canvasId" });
+        if (store && !store.indexNames.contains(CAPTURED_AT_INDEX)) {
+          store.createIndex(CAPTURED_AT_INDEX, "capturedAt");
         }
       };
       req.onsuccess = () => {
@@ -103,15 +126,12 @@ function openPreviewDb(): Promise<IDBDatabase | null> {
           db.close();
           dbPromise = null;
         };
-        resolve(db);
+        finish(db);
       };
-      req.onerror = () => {
-        dbPromise = null;
-        resolve(null);
-      };
+      req.onerror = () => finish(null);
+      req.onblocked = () => finish(null);
     } catch {
-      dbPromise = null;
-      resolve(null);
+      finish(null);
     }
   });
   return dbPromise;
@@ -130,54 +150,82 @@ function idbGet(db: IDBDatabase, canvasId: string): Promise<StoredPreview | null
   });
 }
 
-function idbPutWithLru(db: IDBDatabase, record: StoredPreview): Promise<void> {
+function idbPutWithLru(db: IDBDatabase, record: StoredPreview): Promise<boolean> {
   return new Promise((resolve) => {
+    let wrote = false;
     try {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
-      store.put(record);
-      const allReq = store.getAll();
-      allReq.onsuccess = () => {
-        const rows = (allReq.result as StoredPreview[] | undefined) ?? [];
-        if (rows.length > MAX_ENTRIES) {
-          rows.sort((a, b) => a.capturedAt - b.capturedAt);
-          for (const victim of rows.slice(0, rows.length - MAX_ENTRIES)) {
-            store.delete(victim.canvasId);
-          }
+      const existingReq = store.get(record.canvasId);
+      existingReq.onsuccess = () => {
+        const existing = existingReq.result as StoredPreview | undefined;
+        // Guard against an older slow capture overwriting a newer revision.
+        if (existing && existing.updatedAt > record.updatedAt) return;
+        store.put(record);
+        wrote = true;
+        if (store.indexNames.contains(CAPTURED_AT_INDEX)) {
+          const countReq = store.count();
+          countReq.onsuccess = () => {
+            let excess = countReq.result - MAX_ENTRIES;
+            if (excess <= 0) return;
+            const cursorReq = store.index(CAPTURED_AT_INDEX).openKeyCursor();
+            cursorReq.onsuccess = () => {
+              const cursor = cursorReq.result;
+              if (!cursor || excess <= 0) return;
+              store.delete(cursor.primaryKey);
+              excess -= 1;
+              cursor.continue();
+            };
+          };
+          return;
         }
+        const allReq = store.getAll();
+        allReq.onsuccess = () => {
+          const rows = (allReq.result as StoredPreview[] | undefined) ?? [];
+          if (rows.length > MAX_ENTRIES) {
+            rows.sort((a, b) => a.capturedAt - b.capturedAt);
+            for (const victim of rows.slice(0, rows.length - MAX_ENTRIES)) {
+              store.delete(victim.canvasId);
+            }
+          }
+        };
       };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-      tx.onabort = () => resolve();
+      tx.oncomplete = () => resolve(wrote);
+      tx.onerror = () => resolve(false);
+      tx.onabort = () => resolve(false);
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
 
-function rememberMemory(key: string, url: string): void {
-  const prev = memoryPreviews.get(key);
-  if (prev && prev !== url) {
-    try {
-      URL.revokeObjectURL(prev);
-    } catch {
-      // Ignore revoke errors on non-object URLs.
+function revokeSafe(url: string): void {
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    // Ignore revoke errors on non-object URLs.
+  }
+}
+
+function rememberMemory(canvasId: string, updatedAt: string, key: string, url: string): void {
+  const canvasPrefix = `${canvasId}:`;
+  const stampPrefix = `${canvasId}:${updatedAt}:`;
+  for (const [existingKey, existingUrl] of [...memoryPreviews.entries()]) {
+    if (existingKey === key) {
+      if (existingUrl !== url) revokeSafe(existingUrl);
+      memoryPreviews.delete(existingKey);
+    } else if (existingKey.startsWith(canvasPrefix) && !existingKey.startsWith(stampPrefix)) {
+      memoryPreviews.delete(existingKey);
+      revokeSafe(existingUrl);
     }
   }
-  memoryPreviews.delete(key);
   memoryPreviews.set(key, url);
   while (memoryPreviews.size > MAX_MEMORY_ENTRIES) {
     const oldest = memoryPreviews.keys().next().value;
     if (oldest === undefined) break;
     const evicted = memoryPreviews.get(oldest);
     memoryPreviews.delete(oldest);
-    if (evicted) {
-      try {
-        URL.revokeObjectURL(evicted);
-      } catch {
-        // Ignore revoke errors.
-      }
-    }
+    if (evicted) revokeSafe(evicted);
   }
 }
 
@@ -213,7 +261,7 @@ export async function readCanvasPreview(
       const existing = memoryPreviews.get(key);
       if (existing) return existing;
       const url = URL.createObjectURL(row.blob);
-      rememberMemory(key, url);
+      rememberMemory(canvasId, updatedAt, key, url);
       return url;
     } finally {
       activeReads.delete(key);
@@ -319,10 +367,11 @@ export async function captureCanvasPreview(
       const stored = await idbGet(db, canvasId);
       if (stored && stored.updatedAt === updatedAt && stored.theme === theme && stored.blob instanceof Blob) {
         if (!memoryPreviews.has(dedupeKey)) {
-          rememberMemory(dedupeKey, URL.createObjectURL(stored.blob));
+          rememberMemory(canvasId, updatedAt, dedupeKey, URL.createObjectURL(stored.blob));
         }
         return true;
       }
+      if (stored && stored.updatedAt > updatedAt) return false;
 
       const el = document.createElement("canvas");
       el.width = CANVAS_W;
@@ -337,15 +386,23 @@ export async function captureCanvasPreview(
       const line = cssToken(styles, "--line", theme === "dark" ? "#2c313a" : "#e2e3dd");
       const lineSoft = cssToken(styles, "--line-soft", theme === "dark" ? "#23272e" : "#eff0ea");
       const chip = cssToken(styles, "--chip", theme === "dark" ? "#262a31" : "#f0f1ec");
-
-      ctx.fillStyle = ground;
-      ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-      ctx.fillStyle = dot;
-      for (let y = 14; y < CANVAS_H; y += 22) {
-        for (let x = 14; x < CANVAS_W; x += 22) {
-          ctx.fillRect(x, y, 1.5, 1.5);
-        }
+      const paperFills = new Map<string, string>();
+      const paperEdges = new Map<string, string>();
+      for (const name of VALID_PAPERS) {
+        paperFills.set(name, cssToken(styles, `--paper-${name}`, card));
+        paperEdges.set(name, cssToken(styles, `--paper-${name}-edge`, line));
       }
+
+      const drawBackdrop = (targetCtx: CanvasRenderingContext2D) => {
+        targetCtx.fillStyle = ground;
+        targetCtx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        targetCtx.fillStyle = dot;
+        for (let y = 14; y < CANVAS_H; y += 22) {
+          for (let x = 14; x < CANVAS_W; x += 22) {
+            targetCtx.fillRect(x, y, 1.5, 1.5);
+          }
+        }
+      };
 
       const minX = Math.min(...items.map((one) => one.x));
       const minY = Math.min(...items.map((one) => one.y));
@@ -377,13 +434,14 @@ export async function captureCanvasPreview(
           const isPlain = automaticCanvasTarget(one.properties.canvas ?? null, sourceOf(one)).kind === "none";
           if (!isPlain) return [one.id, null];
           if (kind === "image") {
+            if (w < 24 || h < 16) return [one.id, null];
             return [one.id, await loadImage(blobUrl(canvasId, hash))];
           }
           if (kind === "screen") {
             let snapUrl = peekHtmlSnapshot(hash);
             if (!snapUrl && warmed < MAX_HTML_WARM) {
               warmed += 1;
-              snapUrl = await warmHtmlSnapshot(canvasId, hash, one.width, one.height);
+              snapUrl = await warmIdleHtmlSnapshot(canvasId, hash, one.width, one.height);
             }
             return [one.id, snapUrl ? await loadImage(snapUrl) : null];
           }
@@ -392,94 +450,123 @@ export async function captureCanvasPreview(
       );
       const imageById = new Map<string, HTMLImageElement | null>(sourceEntries);
 
-      for (const one of ordered) {
-        const x = offX + (one.x - minX) * scale;
-        const y = offY + (one.y - minY) * scale;
-        const w = Math.max(6, one.width * scale);
-        const h = Math.max(5, one.height * scale);
-        const container = isArea(one) || isGroupItem(one);
-        const paper = itemPaperTint(one);
-        const fill = container
-          ? chip
-          : paper
-            ? cssToken(styles, `--paper-${paper}`, card)
-            : card;
-        const stroke = paper ? cssToken(styles, `--paper-${paper}-edge`, line) : line;
+      const drawScene = (targetCtx: CanvasRenderingContext2D, includeImages: boolean) => {
+        drawBackdrop(targetCtx);
+        for (const one of ordered) {
+          const x = offX + (one.x - minX) * scale;
+          const y = offY + (one.y - minY) * scale;
+          const w = Math.max(6, one.width * scale);
+          const h = Math.max(5, one.height * scale);
+          const container = isArea(one) || isGroupItem(one);
+          const paper = itemPaperTint(one);
+          const fill = container
+            ? chip
+            : paper
+              ? (paperFills.get(paper) ?? card)
+              : card;
+          const stroke = paper ? (paperEdges.get(paper) ?? line) : line;
 
-        ctx.save();
-        drawRoundedRect(ctx, x, y, w, h, Math.min(5, Math.max(2, Math.min(w, h) * 0.12)));
-        ctx.fillStyle = fill;
-        ctx.fill();
+          targetCtx.save();
+          drawRoundedRect(targetCtx, x, y, w, h, Math.min(5, Math.max(2, Math.min(w, h) * 0.12)));
+          targetCtx.fillStyle = fill;
+          targetCtx.fill();
 
-        const img = imageById.get(one.id) ?? null;
-        if (img) {
-          ctx.save();
-          ctx.clip();
-          const imgRatio = img.naturalWidth / img.naturalHeight;
-          const boxRatio = w / h;
-          let dw = w;
-          let dh = h;
-          let dx = x;
-          let dy = y;
-          if (imgRatio > boxRatio) {
-            dw = h * imgRatio;
-            dx = x + (w - dw) / 2;
-          } else {
-            dh = w / imgRatio;
-            dy = y;
+          const img = includeImages ? (imageById.get(one.id) ?? null) : null;
+          if (img) {
+            targetCtx.save();
+            targetCtx.clip();
+            const imgRatio = img.naturalWidth / img.naturalHeight;
+            const boxRatio = w / h;
+            let dw = w;
+            let dh = h;
+            let dx = x;
+            let dy = y;
+            if (imgRatio > boxRatio) {
+              dw = h * imgRatio;
+              dx = x + (w - dw) / 2;
+            } else {
+              dh = w / imgRatio;
+              dy = y;
+            }
+            targetCtx.drawImage(img, dx, dy, dw, dh);
+            targetCtx.restore();
+          } else if (!container && w >= 18 && h >= 14) {
+            const kind = itemKind(one);
+            targetCtx.save();
+            targetCtx.clip();
+            if (kind === "screen" || kind === "site") {
+              const barH = Math.max(4, Math.min(10, h * 0.16));
+              targetCtx.fillStyle = chip;
+              targetCtx.fillRect(x, y, w, barH);
+              targetCtx.fillStyle = lineSoft;
+              const bodyY = y + barH + Math.max(3, h * 0.1);
+              targetCtx.fillRect(x + w * 0.1, bodyY, w * 0.55, Math.max(2, h * 0.08));
+              if (h >= 24) {
+                targetCtx.fillRect(
+                  x + w * 0.1,
+                  bodyY + Math.max(5, h * 0.18),
+                  w * 0.8,
+                  Math.max(4, h * 0.28),
+                );
+              }
+            } else {
+              const pad = Math.max(3, w * 0.1);
+              const lh = Math.max(2, Math.min(4, h * 0.1));
+              targetCtx.fillStyle = paper ? stroke : lineSoft;
+              targetCtx.fillRect(x + pad, y + pad, Math.max(4, (w - pad * 2) * 0.65), lh);
+              if (h >= 20) {
+                targetCtx.fillRect(x + pad, y + pad + lh * 2.2, Math.max(4, (w - pad * 2) * 0.9), lh);
+              }
+              if (h >= 30) {
+                targetCtx.fillRect(x + pad, y + pad + lh * 4.4, Math.max(4, (w - pad * 2) * 0.5), lh);
+              }
+            }
+            targetCtx.restore();
           }
-          ctx.drawImage(img, dx, dy, dw, dh);
-          ctx.restore();
-        } else if (!container && w >= 18 && h >= 14) {
-          const kind = itemKind(one);
-          ctx.save();
-          ctx.clip();
-          if (kind === "screen" || kind === "site") {
-            const barH = Math.max(4, Math.min(10, h * 0.16));
-            ctx.fillStyle = chip;
-            ctx.fillRect(x, y, w, barH);
-            ctx.fillStyle = lineSoft;
-            const bodyY = y + barH + Math.max(3, h * 0.1);
-            ctx.fillRect(x + w * 0.1, bodyY, w * 0.55, Math.max(2, h * 0.08));
-            if (h >= 24) {
-              ctx.fillRect(x + w * 0.1, bodyY + Math.max(5, h * 0.18), w * 0.8, Math.max(4, h * 0.28));
-            }
-          } else {
-            const pad = Math.max(3, w * 0.1);
-            const lh = Math.max(2, Math.min(4, h * 0.1));
-            ctx.fillStyle = paper ? stroke : lineSoft;
-            ctx.fillRect(x + pad, y + pad, Math.max(4, (w - pad * 2) * 0.65), lh);
-            if (h >= 20) {
-              ctx.fillRect(x + pad, y + pad + lh * 2.2, Math.max(4, (w - pad * 2) * 0.9), lh);
-            }
-            if (h >= 30) {
-              ctx.fillRect(x + pad, y + pad + lh * 4.4, Math.max(4, (w - pad * 2) * 0.5), lh);
-            }
-          }
-          ctx.restore();
+
+          targetCtx.strokeStyle = stroke;
+          targetCtx.lineWidth = 1;
+          if (container) targetCtx.setLineDash([4, 3]);
+          targetCtx.stroke();
+          targetCtx.restore();
         }
+      };
 
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = 1;
-        if (container) ctx.setLineDash([4, 3]);
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      const encode = (mime: string, quality?: number): Promise<Blob | null> =>
+      const encodeCanvas = (
+        target: HTMLCanvasElement,
+        mime: string,
+        quality?: number,
+      ): Promise<Blob | null> =>
         new Promise((resolve) => {
           try {
-            el.toBlob((blob) => resolve(blob), mime, quality);
+            target.toBlob((blob) => resolve(blob), mime, quality);
           } catch {
             resolve(null);
           }
         });
-      const blob = (await encode("image/webp", 0.78)) ?? (await encode("image/png"));
+      const hasAnyImage = [...imageById.values()].some((img) => img !== null);
+      drawScene(ctx, true);
+      let blob =
+        (await encodeCanvas(el, "image/webp", 0.78)) ?? (await encodeCanvas(el, "image/png"));
+      if (!blob && hasAnyImage) {
+        // A tainted canvas never clears its origin-clean flag, so redraw on a fresh untainted canvas.
+        const clean = document.createElement("canvas");
+        clean.width = CANVAS_W;
+        clean.height = CANVAS_H;
+        const cleanCtx = clean.getContext("2d");
+        if (cleanCtx) {
+          drawScene(cleanCtx, false);
+          blob =
+            (await encodeCanvas(clean, "image/webp", 0.78)) ??
+            (await encodeCanvas(clean, "image/png"));
+        }
+      }
       if (!blob) return false;
       const capturedAt = Date.now();
-      await idbPutWithLru(db, { canvasId, updatedAt, theme, capturedAt, blob });
+      const wrote = await idbPutWithLru(db, { canvasId, updatedAt, theme, capturedAt, blob });
+      if (!wrote) return false;
       const url = URL.createObjectURL(blob);
-      rememberMemory(dedupeKey, url);
+      rememberMemory(canvasId, updatedAt, dedupeKey, url);
       return true;
     } catch {
       return false;
