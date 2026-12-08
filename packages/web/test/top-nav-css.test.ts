@@ -36,12 +36,19 @@ describe("TopNav OS1 switcher layout", () => {
     const navRules = rules(topNavCss);
     expect(bySelector(navRules, ".shell-topnav-inline")).toMatch(/max-width:\s*100%/);
     expect(bySelector(navRules, ".shell-switcher-trigger")).toMatch(/min-width:\s*0\b/);
+    expect(bySelector(navRules, ".shell-switcher-trigger")).toMatch(/max-width:\s*100%/);
+    expect(bySelector(navRules, ".shell-switcher-space")).toMatch(/flex:\s*0 0 auto\b/);
     expect(bySelector(navRules, ".shell-switcher-menu")).toMatch(/position:\s*absolute\b/);
     expect(bySelector(navRules, ".shell-topnav-btn")).toMatch(/flex:\s*none\b/);
     expect(bySelector(navRules, ".shell-topnav-right")).toMatch(/flex:\s*none\b/);
     expect(navRules.some((r) => r.selector === ".shell-tab")).toBe(false);
 
-    expect(bySelector(rules(), ".presence-cluster")).toMatch(/flex-shrink:\s*0\b/);
+    const baseRules = rules();
+    expect(bySelector(baseRules, ".presence-cluster")).toMatch(/flex-shrink:\s*0\b/);
+    expect(bySelector(baseRules, ".canvases-head")).toMatch(/position:\s*relative\b/);
+    expect(bySelector(baseRules, ".canvases-head")).toMatch(/z-index:\s*var\(--z-bar\)/);
+    expect(bySelector(baseRules, ".btn.share-pill")).toMatch(/background:\s*var\(--accent-wash\)/);
+    expect(bySelector(baseRules, ".btn.share-pill")).toMatch(/color:\s*var\(--accent-text\)/);
 
     const touchCss = readFileSync(
       fileURLToPath(new URL("../src/components/touch-controls.css", import.meta.url)),

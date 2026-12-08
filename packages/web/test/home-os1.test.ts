@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
+import { ApiError } from "../src/lib/api.ts";
 import type { Actor, Canvas, SpacesResponse } from "@isocan/core";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -27,6 +28,8 @@ import type { Actor, Canvas, SpacesResponse } from "@isocan/core";
 const mocks = vi.hoisted(() => ({
   canvases: [] as Canvas[],
   spaces: { spaces: [] } as SpacesResponse,
+  listCanvases: null as null | (() => Promise<Canvas[]>),
+  listSpaces: null as null | (() => Promise<SpacesResponse>),
   presence: { where: [] as Array<{ canvasId: string; actorId: string; kind?: string; status?: string }> },
   sendOp: vi.fn(),
   renameSpace: vi.fn(),
@@ -36,7 +39,7 @@ const never = <T,>() => new Promise<T>(() => {});
 
 vi.mock("../src/lib/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lib/api.ts")>()),
-  listCanvases: () => Promise.resolve(mocks.canvases),
+  listCanvases: () => (mocks.listCanvases ? mocks.listCanvases() : Promise.resolve(mocks.canvases)),
   fetchTakedowns: () => Promise.resolve([]),
   fetchPresenceWhere: () => Promise.resolve(mocks.presence),
   fetchHomes: () => never(),
@@ -45,7 +48,7 @@ vi.mock("../src/lib/api.ts", async (importOriginal) => ({
 
 vi.mock("../src/lib/api-access.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lib/api-access.ts")>()),
-  listSpaces: () => Promise.resolve(mocks.spaces),
+  listSpaces: () => (mocks.listSpaces ? mocks.listSpaces() : Promise.resolve(mocks.spaces)),
   renameSpace: (...args: unknown[]) => mocks.renameSpace(...args),
 }));
 
@@ -106,6 +109,8 @@ beforeEach(() => {
   mocks.presence = { where: [{ canvasId: "cnv_one", actorId: "cli_bot", kind: "cli", status: "editing" }] };
   mocks.sendOp.mockReset().mockResolvedValue(undefined);
   mocks.renameSpace.mockReset().mockResolvedValue(undefined);
+  mocks.listCanvases = null;
+  mocks.listSpaces = null;
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -316,5 +321,65 @@ describe("OS1 Home view", () => {
     const bar = host.querySelector('[aria-label="Selected canvases actions"]')!;
     expect(bar.textContent).toContain("1 selected");
     expect(bar.textContent).not.toContain("Really delete");
+  });
+
+  it("paints cached canvases and workspace headings immediately on reload and updates when refresh resolves", async () => {
+    let resolveCanvases!: (rows: Canvas[]) => void;
+    let resolveSpaces!: (res: SpacesResponse) => void;
+    mocks.listCanvases = () => new Promise<Canvas[]>((r) => { resolveCanvases = r; });
+    mocks.listSpaces = () => new Promise<SpacesResponse>((r) => { resolveSpaces = r; });
+
+    localStorage.setItem(
+      `isocan.home.cache.v1:${acme.id}`,
+      JSON.stringify({
+        canvases: [makeCanvas("cnv_cached", "Cached Roadmap", "2026-12-07T19:00:00.000Z")],
+        spaces: [
+          {
+            id: "spc_cached",
+            name: "Cached Space",
+            createdBy: acme.id,
+            canvasIds: ["cnv_cached"],
+            createdAt: "2026-12-07T17:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    await act(async () => {
+      root.render(h(MemoryRouter, null, h(CanvasListPage, { actor: acme, onIdentity: () => {} })));
+    });
+    // Painted immediately while network reads are still pending — zero Loading… wait.
+    expect(host.querySelector(".canvases-loading")).toBeNull();
+    expect(host.textContent).toContain("Cached Roadmap");
+    expect(host.textContent).toContain("Cached Space");
+
+    // Background revalidation swaps in the fresh server response and updates cache.
+    await act(async () => {
+      resolveCanvases(mocks.canvases);
+      resolveSpaces(mocks.spaces);
+    });
+    await flush();
+    expect(host.textContent).toContain("Acme roadmap");
+    expect(host.textContent).toContain("Acme Workspace");
+    expect(localStorage.getItem(`isocan.home.cache.v1:${acme.id}`)).toContain("Acme roadmap");
+  });
+
+  it("clears both stored and in-memory cached canvases on 401/403", async () => {
+    localStorage.setItem(
+      `isocan.home.cache.v1:${acme.id}`,
+      JSON.stringify({
+        canvases: [makeCanvas("cnv_cached_auth", "Cached Board", "2026-12-07T19:00:00.000Z")],
+        spaces: [],
+      }),
+    );
+    mocks.listCanvases = () => Promise.reject(new ApiError(401, "unauthorized"));
+    mocks.listSpaces = () => Promise.reject(new ApiError(401, "unauthorized"));
+
+    await act(async () => {
+      root.render(h(MemoryRouter, null, h(CanvasListPage, { actor: acme, onIdentity: () => {} })));
+    });
+    await flush();
+
+    expect(localStorage.getItem(`isocan.home.cache.v1:${acme.id}`)).toBeNull();
+    expect(host.textContent).not.toContain("Cached Board");
   });
 });

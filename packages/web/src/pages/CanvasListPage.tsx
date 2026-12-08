@@ -97,9 +97,60 @@ const IdentityMenu = lazy(() => import("../components/IdentityMenu.tsx").then((m
 
 const COLLAPSED_SPACES_KEY = "isocan.home.collapsedSpaces.v1";
 const VIEW_MODE_KEY = "isocan.home.view.v1";
+const HOME_CACHE_KEY_PREFIX = "isocan.home.cache.v1:";
+const MAX_CACHED_CANVASES = 200;
 const PERSONAL_LABEL = "Personal";
 const LIST_READ_DEADLINE_MS = 10_000;
 const SIDE_READ_DEADLINE_MS = 10_000;
+
+interface CachedHomeData {
+  canvases: Canvas[] | null;
+  spaces: Space[];
+}
+
+function readHomeCache(actorId: string): CachedHomeData | null {
+  try {
+    const raw = localStorage.getItem(`${HOME_CACHE_KEY_PREFIX}${actorId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { canvases?: unknown; spaces?: unknown };
+    const canvases =
+      Array.isArray(parsed?.canvases) &&
+      parsed.canvases.every((row) => row && typeof (row as { id?: unknown }).id === "string")
+        ? (parsed.canvases as Canvas[])
+        : null;
+    const spaces =
+      Array.isArray(parsed?.spaces) &&
+      parsed.spaces.every((row) => row && typeof (row as { id?: unknown }).id === "string")
+        ? (parsed.spaces as Space[])
+        : [];
+    if (canvases === null && spaces.length === 0) return null;
+    return { canvases, spaces };
+  } catch {
+    return null;
+  }
+}
+
+function writeHomeCache(actorId: string, patch: { canvases?: Canvas[]; spaces?: Space[] }): void {
+  try {
+    const key = `${HOME_CACHE_KEY_PREFIX}${actorId}`;
+    const prev = readHomeCache(actorId);
+    const next: CachedHomeData = {
+      canvases: patch.canvases !== undefined ? patch.canvases.slice(0, MAX_CACHED_CANVASES) : (prev?.canvases ?? null),
+      spaces: patch.spaces !== undefined ? patch.spaces : (prev?.spaces ?? []),
+    };
+    localStorage.setItem(key, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota or restriction errors.
+  }
+}
+
+function clearHomeCache(actorId: string): void {
+  try {
+    localStorage.removeItem(`${HOME_CACHE_KEY_PREFIX}${actorId}`);
+  } catch {
+    // Ignore storage restriction errors.
+  }
+}
 
 type HomeViewMode = "grid" | "list";
 
@@ -183,9 +234,17 @@ export function CanvasListPage({
   const lensOn = useUiStore((s) => s.experiments.includes("lens"));
   const setSettingsOpen = useUiStore((s) => s.setSettingsOpen);
 
-  const [canvases, setCanvases] = useState<Canvas[] | null>(null);
+  const [canvases, setCanvases] = useState<Canvas[] | null>(() => readHomeCache(actor.id)?.canvases ?? null);
   const [listError, setListError] = useState<string | null>(null);
-  const [spaces, setSpaces] = useState<Space[]>([]);
+  const [spaces, setSpaces] = useState<Space[]>(() => readHomeCache(actor.id)?.spaces ?? []);
+  const prevActorIdRef = useRef(actor.id);
+  useEffect(() => {
+    if (prevActorIdRef.current === actor.id) return;
+    prevActorIdRef.current = actor.id;
+    const cached = readHomeCache(actor.id);
+    setCanvases(cached?.canvases ?? null);
+    setSpaces(cached?.spaces ?? []);
+  }, [actor.id]);
   const [workingIds, setWorkingIds] = useState<Set<string>>(() => new Set());
   const [takenDown, setTakenDown] = useState<Map<string, TakedownNotice>>(new Map());
   const [birthHome, setBirthHome] = useState<string | null>(null);
@@ -254,9 +313,23 @@ export function CanvasListPage({
   const refresh = useCallback(() => {
     const turn = ++asked.current;
     const current = () => asked.current === turn;
+    const actorId = actor.id;
     void withDeadline(SIDE_READ_DEADLINE_MS, "the spaces did not answer", listSpaces).then(
-      (answer) => { if (current()) setSpaces(answer.spaces); },
-      () => { if (current()) setSpaces([]); },
+      (answer) => {
+        if (!current()) return;
+        setSpaces(answer.spaces);
+        writeHomeCache(actorId, { spaces: answer.spaces });
+      },
+      (err: unknown) => {
+        if (!current()) return;
+        const drop = err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404);
+        if (drop) {
+          setSpaces([]);
+          writeHomeCache(actorId, { spaces: [] });
+        } else {
+          setSpaces((prev) => (prev.length > 0 ? prev : []));
+        }
+      },
     );
     void withDeadline(SIDE_READ_DEADLINE_MS, "the takedowns did not answer", (signal) => fetchTakedowns(undefined, signal)).then(
       (down) => { if (current()) setTakenDown(new Map(down.map((row) => [row.canvasId, row]))); },
@@ -286,19 +359,28 @@ export function CanvasListPage({
         if (current()) {
           setCanvases(found);
           setListError(null);
+          writeHomeCache(actorId, { canvases: found });
         }
         return found;
       },
       (err: unknown) => {
+        const authError = err instanceof ApiError && (err.status === 401 || err.status === 403);
+        if (authError) {
+          clearHomeCache(actorId);
+        }
         const fallback = recentCanvases();
         if (current()) {
-          setCanvases((prev) => (prev && prev.length > 0 ? prev : fallback));
+          if (authError) {
+            setCanvases(fallback);
+          } else {
+            setCanvases((prev) => (prev && prev.length > 0 ? prev : fallback));
+          }
           setListError(err instanceof Error ? err.message : "the canvases could not be read");
         }
         return fallback;
       },
     );
-  }, []);
+  }, [actor.id]);
 
   useEffect(() => {
     void refresh();

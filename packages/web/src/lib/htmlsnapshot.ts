@@ -262,6 +262,11 @@ export function warmIdleHtmlSnapshot(
   return renderHtmlBlobSnapshot(canvasId, blobHash, width, height, false);
 }
 
+/** Return an already-decoded snapshot object URL for `blobHash` without starting new work. */
+export function peekHtmlSnapshot(blobHash: string): string | null {
+  return snapshotUrls.get(blobHash) ?? null;
+}
+
 /** The cached still picture of an HTML item's blob, as an object URL — null until it has rendered, or while `enabled` is false. */
 export function useHtmlSnapshot(
   canvasId: string,
