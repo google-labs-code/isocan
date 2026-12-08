@@ -99,5 +99,20 @@ describe("TopNav OS1 switcher layout", () => {
     expect(bySelector(listRules, ".home-search")).toMatch(/min-width:\s*0\b/);
     expect(bySelector(listRules, ".home-toolbar-right")).toMatch(/flex-wrap:\s*wrap\b/);
     expect(bySelector(listRules, ".home-space-badge")).toMatch(/text-overflow:\s*ellipsis\b/);
+
+    // PromptPill keeps one constant corner radius (`--r-float` = `--pill-h / 2`)
+    // across folded and expanded states so folding/unfolding never bulges.
+    const promptCss = readFileSync(
+      fileURLToPath(new URL("../src/components/shell/PromptPill.css", import.meta.url)),
+      "utf8",
+    );
+    const promptRules = rules(promptCss);
+    const promptBase = bySelector(promptRules, ".shell-prompt-pill");
+    const promptFolded = bySelector(promptRules, '.shell-prompt-pill[data-folded="true"]');
+    expect(promptBase).toMatch(/border-radius:\s*var\(--r-float\)/);
+    expect(promptBase).not.toMatch(/transition:[^;]*border-radius/);
+    expect(promptFolded).toMatch(/height:\s*var\(--pill-h\)/);
+    expect(promptFolded).not.toMatch(/border-radius:\s*999px/);
+    expect(promptFolded).not.toMatch(/min-width:\s*302px/);
   });
 });

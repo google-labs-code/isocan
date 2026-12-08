@@ -21,6 +21,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -187,12 +188,30 @@ export function PromptPill({
   const [dismissedIds, setDismissedIds] = useState<string[]>([]);
   const [composerHolder, setComposerHolder] = useState<string | null>(null);
   const [enablingVoice, setEnablingVoice] = useState(false);
+  const pillRef = useRef<HTMLElement>(null);
+  const lastBoxRef = useRef<{ w: number; h: number } | null>(null);
+  const prevFoldedRef = useRef(initialFolded);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const voiceHostRef = useRef<HTMLDivElement>(null);
   const autoStartVoiceRef = useRef(false);
   const foldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const modeRef = useDismissOnOutside<HTMLDivElement>(modeOpen, () => setModeOpen(false));
+
+  const capturePillBox = useCallback(() => {
+    const r = pillRef.current?.getBoundingClientRect();
+    if (r && r.width > 0 && r.height > 0) {
+      lastBoxRef.current = { w: r.width, h: r.height };
+    }
+  }, []);
+
+  const updateFolded = useCallback(
+    (next: boolean) => {
+      capturePillBox();
+      setFolded(next);
+    },
+    [capturePillBox],
+  );
 
   const selectedIds = useUiStore((s) => s.selectedItemIds);
   const selectedTitles = useCanvasStore(
@@ -293,9 +312,9 @@ export function PromptPill({
     if (foldTimer.current !== null) clearTimeout(foldTimer.current);
     foldTimer.current = setTimeout(() => {
       foldTimer.current = null;
-      setFolded(true);
+      updateFolded(true);
     }, 180);
-  }, []);
+  }, [updateFolded]);
 
   useEffect(() => () => clearTimers(), [clearTimers]);
 
@@ -320,18 +339,19 @@ export function PromptPill({
 
   const takeComposer = useCallback(
     (moduleName: string, active: boolean) => {
+      capturePillBox();
       setComposerHolder(active ? moduleName : null);
       if (active) {
         clearTimers();
         setFolded(false);
       }
     },
-    [clearTimers],
+    [capturePillBox, clearTimers],
   );
 
   const enableAndStartVoice = useCallback(() => {
     clearTimers();
-    setFolded(false);
+    updateFolded(false);
     if (composerOffered.length > 0) {
       const mic = voiceHostRef.current?.querySelector<HTMLButtonElement>(".talk-composer-mic, [data-testid='voice-btn']");
       if (mic) {
@@ -369,10 +389,10 @@ export function PromptPill({
   const expand = useCallback(
     (focusInput = true) => {
       clearTimers();
-      setFolded(false);
+      updateFolded(false);
       if (focusInput) queueMicrotask(() => inputRef.current?.focus());
     },
-    [clearTimers],
+    [clearTimers, updateFolded],
   );
 
   const onHoverEnter = useCallback(() => {
@@ -385,9 +405,9 @@ export function PromptPill({
     if (hoverTimer.current !== null) clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(() => {
       hoverTimer.current = null;
-      setFolded(false);
+      updateFolded(false);
     }, 60);
-  }, [folded]);
+  }, [folded, updateFolded]);
 
   const onHoverLeave = useCallback(() => {
     setHovered(false);
@@ -516,12 +536,98 @@ export function PromptPill({
       setHovered(false);
       setModeOpen(false);
       inputRef.current?.blur();
-      setFolded(true);
+      updateFolded(true);
     }
   }
 
   const isFolded = folded && !voiceActive;
-  const typing = !isFolded && !voiceActive && (body.trim() !== "" || activeSlash !== null);
+  const hasDraft = body.trim() !== "" || activeSlash !== null;
+  const typing = !isFolded && !voiceActive && hasDraft;
+
+  // Smoothly interpolate intrinsic (`width: max-content` / `height: auto`) size
+  // changes between folded and expanded with a constant `var(--r-float)` radius.
+  useLayoutEffect(() => {
+    const el = pillRef.current;
+    if (!el) return;
+    const prevFolded = prevFoldedRef.current;
+    prevFoldedRef.current = isFolded;
+
+    const clearInline = () => {
+      el.style.width = "";
+      el.style.height = "";
+      el.style.overflow = "";
+      el.style.transition = "";
+    };
+    const prev = lastBoxRef.current;
+    // Disable CSS transitions BEFORE clearing inline dimensions so reading the
+    // natural target rect does not sample frame 0 of an implicit height transition.
+    el.style.transition = "none";
+    el.style.width = "";
+    el.style.height = "";
+    el.style.overflow = "";
+    const next = el.getBoundingClientRect();
+    const recordNext = () => {
+      if (next.width > 0 && next.height > 0) {
+        lastBoxRef.current = { w: next.width, h: next.height };
+      }
+    };
+    const reduced =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (
+      prevFolded === isFolded ||
+      reduced ||
+      !prev ||
+      prev.w <= 0 ||
+      prev.h <= 0 ||
+      next.width <= 0 ||
+      next.height <= 0 ||
+      (Math.abs(prev.w - next.width) < 1 && Math.abs(prev.h - next.height) < 1)
+    ) {
+      el.style.transition = "";
+      recordNext();
+      return;
+    }
+
+    el.style.width = `${prev.w}px`;
+    el.style.height = `${prev.h}px`;
+    el.style.overflow = "hidden";
+    void el.offsetWidth;
+    el.style.transition = "";
+    el.style.width = `${next.width}px`;
+    el.style.height = `${next.height}px`;
+
+    const remaining = new Set<string>();
+    if (Math.abs(prev.w - next.width) >= 1) remaining.add("width");
+    if (Math.abs(prev.h - next.height) >= 1) remaining.add("height");
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(fallback);
+      el.removeEventListener("transitionend", onEnd);
+      clearInline();
+      const settledRect = el.getBoundingClientRect();
+      if (settledRect.width > 0 && settledRect.height > 0) {
+        lastBoxRef.current = { w: settledRect.width, h: settledRect.height };
+      } else {
+        recordNext();
+      }
+    };
+    const onEnd = (ev: TransitionEvent) => {
+      if (ev.target !== el) return;
+      remaining.delete(ev.propertyName);
+      if (remaining.size === 0) finish();
+    };
+    const fallback = setTimeout(finish, 280);
+    el.addEventListener("transitionend", onEnd);
+    return () => {
+      clearTimeout(fallback);
+      el.removeEventListener("transitionend", onEnd);
+      clearInline();
+    };
+  }, [isFolded]);
   const authHealth = useMemo(
     () => (gcertStatus ? describeGcertStatus(gcertStatus) : null),
     [gcertStatus],
@@ -544,6 +650,7 @@ export function PromptPill({
   return (
     <div className="shell-prompt-wrap" data-dock={dock}>
       <section
+        ref={pillRef}
         className="shell-prompt-pill"
         aria-label="Prompt composer"
         data-folded={isFolded ? "true" : "false"}
@@ -700,8 +807,6 @@ export function PromptPill({
             </button>
           )}
 
-          {!voiceActive && !isFolded && <span className="shell-prompt-spacer" />}
-
           {!voiceActive && (
             <div className="shell-prompt-controls">
               <div className="shell-prompt-mode-wrap" ref={modeRef}>
@@ -823,10 +928,10 @@ export function PromptPill({
               <button
                 type={isFolded ? "button" : "submit"}
                 form={isFolded ? undefined : formId}
-                className="shell-prompt-send"
+                className={`shell-prompt-send${hasDraft && !sending ? "" : " is-idle"}`}
                 aria-label={sending ? "Sending…" : "Send"}
                 title={isFolded ? "Expand prompt composer" : "Send"}
-                disabled={!isFolded && ((!body.trim() && !activeSlash) || sending)}
+                disabled={!isFolded && (!hasDraft || sending)}
                 onClick={isFolded ? () => expand(true) : undefined}
               >
                 {SEND_ARROW}
