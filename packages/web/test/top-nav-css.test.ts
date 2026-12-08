@@ -47,8 +47,8 @@ describe("TopNav OS1 switcher layout", () => {
     expect(bySelector(baseRules, ".presence-cluster")).toMatch(/flex-shrink:\s*0\b/);
     expect(bySelector(baseRules, ".canvases-head")).toMatch(/position:\s*relative\b/);
     expect(bySelector(baseRules, ".canvases-head")).toMatch(/z-index:\s*var\(--z-bar\)/);
-    expect(bySelector(baseRules, ".btn.share-pill")).toMatch(/background:\s*var\(--chip\)/);
-    expect(bySelector(baseRules, ".btn.share-pill")).toMatch(/color:\s*var\(--ink\)/);
+    expect(bySelector(baseRules, ".btn.share-pill")).toMatch(/background:\s*var\(--accent-wash\)/);
+    expect(bySelector(baseRules, ".btn.share-pill")).toMatch(/color:\s*var\(--accent-text\)/);
 
     const touchCss = readFileSync(
       fileURLToPath(new URL("../src/components/touch-controls.css", import.meta.url)),

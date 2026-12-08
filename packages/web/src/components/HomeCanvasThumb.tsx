@@ -14,10 +14,9 @@
  * limitations under the License.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   automaticCanvasTarget,
-  groupAncestors,
   isArea,
   isGroupItem,
   itemKind,
@@ -26,11 +25,19 @@ import {
   type Item,
 } from "@isocan/core";
 import { blobUrl, getSnapshot } from "../lib/api.ts";
+import {
+  currentPreviewTheme,
+  itemPaperTint,
+  normalizePaperTint,
+  orderPreviewItems,
+  peekCanvasPreview,
+  readCanvasPreview,
+  subscribePreviewTheme,
+} from "../lib/homepreview.ts";
 
 const MAX_CACHE = 60;
 const MAX_PERSISTED = 40;
 const MAX_IN_FLIGHT = 3;
-const MAX_ITEMS = 60;
 const THUMB_STORAGE_KEY = "isocan.home.thumbs.v1";
 
 interface StoredBlock {
@@ -42,6 +49,7 @@ interface StoredBlock {
   heightPct: number;
   title: string;
   blobHash: string | null;
+  paper: string | null;
 }
 
 interface MiniBlock extends StoredBlock {
@@ -59,6 +67,7 @@ function round1(value: number): number {
 
 function hydrateBlock(canvasId: string, raw: StoredBlock): MiniBlock {
   const hash = typeof raw.blobHash === "string" && raw.blobHash.length > 0 ? raw.blobHash : null;
+  const paper = normalizePaperTint(raw.paper);
   return {
     id: raw.id,
     kind: raw.kind,
@@ -68,6 +77,7 @@ function hydrateBlock(canvasId: string, raw: StoredBlock): MiniBlock {
     heightPct: raw.heightPct,
     title: raw.title,
     blobHash: hash,
+    paper,
     imageUrl: hash ? blobUrl(canvasId, hash) : null,
   };
 }
@@ -127,6 +137,7 @@ function persistToStorage(): void {
         heightPct: b.heightPct,
         title: b.title,
         blobHash: b.blobHash,
+        paper: b.paper,
       })),
     ]);
     const serialized = JSON.stringify(tail);
@@ -191,12 +202,12 @@ function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly Min
   const maxY = Math.max(...items.map((one) => one.y + one.height));
   const spanX = Math.max(1, maxX - minX);
   const spanY = Math.max(1, maxY - minY);
-  // Fit world bounds into a 16:9 normalized box with gentle padding.
+  // Fit world bounds into a 16:10 normalized box with gentle padding.
   const padX = 8;
   const padY = 10;
   const availW = 100 - padX * 2;
   const availH = 100 - padY * 2;
-  const aspect = 16 / 9;
+  const aspect = 16 / 10;
   const normSpanX = spanX;
   const normSpanY = spanY * aspect;
   const scale = Math.min(availW / normSpanX, availH / normSpanY);
@@ -205,19 +216,7 @@ function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly Min
   const offX = padX + (availW - drawW) / 2;
   const offY = padY + (availH - drawH) / 2;
 
-  const groupDepth = new Map<string, number>();
-  for (const one of items) {
-    if (isGroupItem(one)) groupDepth.set(one.id, groupAncestors(canvas, one.id).length);
-  }
-  const ordered = [...items]
-    .sort(
-      (a, b) =>
-        Number(isArea(b) || isGroupItem(b)) - Number(isArea(a) || isGroupItem(a)) ||
-        (groupDepth.has(a.id) && groupDepth.has(b.id)
-          ? groupDepth.get(a.id)! - groupDepth.get(b.id)!
-          : 0),
-    )
-    .slice(0, MAX_ITEMS);
+  const ordered = orderPreviewItems(canvas, items);
 
   return ordered.map((one) => {
     const kind = isArea(one) || isGroupItem(one) ? "area" : itemKind(one);
@@ -236,6 +235,7 @@ function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly Min
       heightPct: round1(Math.max(2.5, one.height * aspect * scale)),
       title: (one.title || "").slice(0, 40),
       blobHash,
+      paper: itemPaperTint(one),
       imageUrl: blobHash ? blobUrl(canvasId, blobHash) : null,
     };
   });
@@ -270,9 +270,46 @@ export function HomeCanvasThumb({
   const cacheKey = `${canvasId}:${updatedAt}`;
   const hostRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
+  const theme = useSyncExternalStore(subscribePreviewTheme, currentPreviewTheme, () => "light" as const);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(() =>
+    disabled || !updatedAt ? null : peekCanvasPreview(canvasId, updatedAt, theme),
+  );
+  const [previewChecked, setPreviewChecked] = useState<boolean>(
+    () => disabled || !updatedAt || previewUrl !== null || typeof indexedDB === "undefined",
+  );
   const [blocks, setBlocks] = useState<readonly MiniBlock[] | null>(
     () => readCachedThumb(cacheKey, canvasId)?.blocks ?? null,
   );
+
+  useEffect(() => {
+    if (disabled || !updatedAt) {
+      setPreviewUrl(null);
+      setPreviewChecked(true);
+      return;
+    }
+    const immediate = peekCanvasPreview(canvasId, updatedAt, theme);
+    if (immediate) {
+      setPreviewUrl(immediate);
+      setPreviewChecked(true);
+      return;
+    }
+    if (typeof indexedDB === "undefined") {
+      setPreviewUrl(null);
+      setPreviewChecked(true);
+      return;
+    }
+    let alive = true;
+    setPreviewUrl(null);
+    setPreviewChecked(false);
+    void readCanvasPreview(canvasId, updatedAt, theme).then((url) => {
+      if (!alive) return;
+      setPreviewUrl(url);
+      setPreviewChecked(true);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [canvasId, updatedAt, theme, disabled]);
 
   const prevCanvasIdRef = useRef(canvasId);
   useEffect(() => {
@@ -304,7 +341,7 @@ export function HomeCanvasThumb({
   }, [disabled, visible]);
 
   useEffect(() => {
-    if (disabled || !visible || !updatedAt) return;
+    if (disabled || !visible || !updatedAt || !previewChecked || previewUrl !== null) return;
     syncFromStorage();
     if (thumbCache.has(cacheKey)) return;
     let alive = true;
@@ -327,18 +364,25 @@ export function HomeCanvasThumb({
       alive = false;
       ac.abort();
     };
-  }, [disabled, visible, updatedAt, cacheKey, canvasId]);
+  }, [disabled, visible, updatedAt, cacheKey, canvasId, previewChecked, previewUrl]);
 
   const cleanLabel = (title || "Untitled").trim().toUpperCase().slice(0, 12);
 
   return (
     <div ref={hostRef} className={`home-thumb${compact ? " compact" : ""}`} aria-hidden="true">
-      {blocks && blocks.length > 0 ? (
+      {previewUrl ? (
+        <img
+          className="home-thumb-preview"
+          src={previewUrl}
+          alt=""
+          onError={() => setPreviewUrl(null)}
+        />
+      ) : blocks && blocks.length > 0 ? (
         <div className="home-thumb-stage">
           {blocks.map((b) => (
             <span
               key={b.id}
-              className={`home-thumb-block kind-${b.kind}`}
+              className={`home-thumb-block kind-${b.kind}${b.paper ? ` paper-${b.paper}` : ""}`}
               style={{
                 left: `${b.leftPct}%`,
                 top: `${b.topPct}%`,

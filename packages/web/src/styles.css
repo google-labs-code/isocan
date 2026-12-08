@@ -1234,16 +1234,16 @@ img { height: auto; }
    are meant to sit against. */
 .presence-cluster .conn { margin-left: 4px; margin-right: 0; }
 .btn.share-pill {
-  background: var(--chip);
-  color: var(--ink);
-  border-color: var(--chip-line);
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
   font-weight: 500;
 }
 .btn.share-pill:hover:not(:disabled) {
-  background: var(--chip-hover);
+  background: var(--accent-glow);
 }
 .btn.share-pill.active {
-  background: var(--accent-wash);
+  background: var(--accent-glow);
   color: var(--accent-text);
   border-color: var(--accent);
 }

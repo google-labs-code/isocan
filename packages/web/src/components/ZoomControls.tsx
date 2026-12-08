@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { shortcut, type Actor } from "@isocan/core";
 import { OfflineError, redo, undo } from "../lib/api.ts";
-import { setNotice } from "../stores/canvasStore.ts";
+import { setNotice, useCanvasStore } from "../stores/canvasStore.ts";
 import { useViewportStore } from "../stores/viewportStore.ts";
 import { zoomBy, zoomTo100, zoomToFit } from "../lib/zoomactions.ts";
 import { useCanEdit } from "../lib/capability.ts";
@@ -117,9 +117,29 @@ const FOLLOW_WHEEL_ICON = (
  */
 export function ZoomControls({ canvasId, actor }: { canvasId: string; actor: Actor }) {
   const scale = useViewportStore((s) => s.viewport.scale);
+  const updatedAt = useCanvasStore((s) => (s.canvasId === canvasId ? (s.record?.updatedAt ?? null) : null));
   const canEdit = useCanEdit();
   const undoHidden = useChromeHidden("zoom.undo");
   const follow = useFollowWork(canvasId, actor);
+
+  // Lazily capture a composite Home card preview (including screen interiors)
+  // after this visited canvas settles, keeping homepreview.ts out of the entry chunk.
+  useEffect(() => {
+    if (!updatedAt) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const snap = useCanvasStore.getState();
+      if (snap.canvasId !== canvasId || !snap.canvas) return;
+      void import("../lib/homepreview.ts")
+        .then((mod) => (cancelled ? false : mod.captureCanvasPreview(canvasId, updatedAt, snap.canvas!)))
+        .catch(() => {});
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [canvasId, updatedAt]);
   const barRef = useRef<HTMLDivElement | null>(null);
   const undoRef = useRef<HTMLButtonElement | null>(null);
   const redoRef = useRef<HTMLButtonElement | null>(null);

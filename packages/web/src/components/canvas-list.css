@@ -403,6 +403,12 @@
   border-radius: var(--radius);
   border: 1px solid var(--line-soft);
 }
+.home-thumb-preview {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
 .home-thumb-stage {
   position: relative;
   width: 100%;
@@ -421,6 +427,36 @@
   background: var(--chip);
   border-style: dashed;
 }
+.home-thumb-block.kind-screen,
+.home-thumb-block.kind-site {
+  background-image:
+    linear-gradient(180deg, var(--chip) 0 18%, var(--line-soft) 18% 21%, transparent 21%),
+    linear-gradient(180deg, transparent 34%, var(--line-soft) 34% 43%, transparent 43% 55%, var(--line-soft) 55% 80%, transparent 80%);
+  background-size: 100% 100%, 76% 100%;
+  background-position: 0 0, 12% 0;
+  background-repeat: no-repeat;
+}
+.home-thumb-block.kind-text,
+.home-thumb-block.kind-document {
+  background-image: linear-gradient(
+    180deg,
+    transparent 20%,
+    var(--line-soft) 20% 29%,
+    transparent 29% 42%,
+    var(--line-soft) 42% 51%,
+    transparent 51% 64%,
+    var(--line-soft) 64% 73%,
+    transparent 73%
+  );
+  background-size: 74% 100%;
+  background-position: 12% 0;
+  background-repeat: no-repeat;
+}
+.home-thumb-block.paper-yellow { background-color: var(--paper-yellow); border-color: var(--paper-yellow-edge); }
+.home-thumb-block.paper-pink { background-color: var(--paper-pink); border-color: var(--paper-pink-edge); }
+.home-thumb-block.paper-blue { background-color: var(--paper-blue); border-color: var(--paper-blue-edge); }
+.home-thumb-block.paper-green { background-color: var(--paper-green); border-color: var(--paper-green-edge); }
+.home-thumb-block.paper-grey { background-color: var(--paper-grey); border-color: var(--paper-grey-edge); }
 .home-thumb-block img {
   width: 100%;
   height: 100%;
