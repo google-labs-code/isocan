@@ -275,7 +275,34 @@ const COMMENT_TOOL: ToolDef = {
 export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Actor }) {
   const [more, setMore] = useState(false);
   const [blocksOpen, setBlocksOpen] = useState(false);
+  const [penFlyoutOpen, setPenFlyoutOpen] = useState(false);
+  const penTriggerRef = useRef<HTMLButtonElement>(null);
+  const penOpenedByKeyboardRef = useRef(false);
+  const penOpenTimerRef = useRef<number | null>(null);
+  const penCloseTimerRef = useRef<number | null>(null);
+  const clearPenTimers = useCallback(() => {
+    if (penOpenTimerRef.current !== null) {
+      window.clearTimeout(penOpenTimerRef.current);
+      penOpenTimerRef.current = null;
+    }
+    if (penCloseTimerRef.current !== null) {
+      window.clearTimeout(penCloseTimerRef.current);
+      penCloseTimerRef.current = null;
+    }
+  }, []);
+  const closePenFlyout = useCallback(
+    (restoreFocus = false) => {
+      clearPenTimers();
+      setPenFlyoutOpen(false);
+      const shouldFocus = restoreFocus && penOpenedByKeyboardRef.current;
+      penOpenedByKeyboardRef.current = false;
+      if (shouldFocus) penTriggerRef.current?.focus();
+    },
+    [clearPenTimers],
+  );
   const blocksRef = useDismissOnOutside<HTMLDivElement>(blocksOpen, () => setBlocksOpen(false));
+  // Outside click dismisses PenFlyout without stealing focus back to the trigger (OS1 `a0970f8d`).
+  const penSlotRef = useDismissOnOutside<HTMLDivElement>(penFlyoutOpen, () => closePenFlyout(false));
   const navigate = useNavigate();
   const project = useCanvasStore((s) => s.record);
   const contents = useCanvasStore((s) => s.canvas);
@@ -325,6 +352,27 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
     fileInput.current?.click();
     useUiStore.getState().setAdding(null);
   }, [adding]);
+  useEffect(() => {
+    if (activeTool !== "pen" && penFlyoutOpen) closePenFlyout(false);
+  }, [activeTool, penFlyoutOpen, closePenFlyout]);
+  useEffect(() => clearPenTimers, [clearPenTimers]);
+  // Capture-phase Escape dismisses PenFlyout in one keypress while keeping activeTool === "pen" (OS1 ADR 0359 D7).
+  useEffect(() => {
+    if (!penFlyoutOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      const inside = Boolean(penSlotRef.current?.contains(document.activeElement));
+      clearPenTimers();
+      setPenFlyoutOpen(false);
+      const shouldFocus = penOpenedByKeyboardRef.current || inside;
+      penOpenedByKeyboardRef.current = false;
+      if (shouldFocus) penTriggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [penFlyoutOpen, penSlotRef, clearPenTimers]);
   const mine = actorColorIn(colors, actor.id);
   const ink = inkColor ?? mine;
 
@@ -440,6 +488,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
           dragging = true;
           justDraggedRef.current = true;
+          closePenFlyout(false);
           try {
             rail.setPointerCapture?.(pointerId);
             captured = true;
@@ -495,7 +544,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointercancel", onCancel);
     },
-    [chatDock, chatDrawerSpan, orientation, storedPlacement],
+    [chatDock, chatDrawerSpan, closePenFlyout, orientation, storedPlacement],
   );
 
   const onRailDoubleClick = useCallback(
@@ -540,56 +589,126 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
         }
       : undefined;
 
-  const renderTool = (t: ToolDef) => (
-    <div key={t.tool} className="tool-slot" data-tool={t.tool}>
-      <button
-        className={`tool-btn${activeTool === t.tool ? " active" : ""}`}
-        data-tip={t.tool === "pen" && activeTool === "pen" ? undefined : tipText(t.hint, t.more)}
-        aria-label={t.label}
-        aria-pressed={activeTool === t.tool}
-        onClick={() => setActiveTool(t.tool)}
-        onContextMenu={
-          t.tool === "text"
-            ? (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                const at = { x: e.clientX, y: e.clientY };
-                void import("../lib/textmenu.ts").then((m) => openContextMenu(at, m.textToolMenu()));
+  const renderTool = (t: ToolDef) => {
+    const isPen = t.tool === "pen";
+    const penOpen = isPen && penFlyoutOpen;
+    return (
+      <div
+        key={t.tool}
+        ref={isPen ? penSlotRef : undefined}
+        className="tool-slot"
+        data-tool={t.tool}
+        onPointerEnter={
+          isPen
+            ? () => {
+                if (penCloseTimerRef.current !== null) {
+                  window.clearTimeout(penCloseTimerRef.current);
+                  penCloseTimerRef.current = null;
+                }
+                if (penFlyoutOpen || penOpenTimerRef.current !== null) return;
+                penOpenTimerRef.current = window.setTimeout(() => {
+                  penOpenTimerRef.current = null;
+                  penOpenedByKeyboardRef.current = false;
+                  setBlocksOpen(false);
+                  setPenFlyoutOpen(true);
+                }, 300);
               }
-            : t.tool === "zoom"
-              ? (e) => hideMenu(e, "rail.zoom")
-              : undefined
+            : undefined
+        }
+        onPointerLeave={
+          isPen
+            ? () => {
+                if (penOpenTimerRef.current !== null) {
+                  window.clearTimeout(penOpenTimerRef.current);
+                  penOpenTimerRef.current = null;
+                }
+                if (!penFlyoutOpen) return;
+                penCloseTimerRef.current = window.setTimeout(() => {
+                  penCloseTimerRef.current = null;
+                  closePenFlyout(false);
+                }, 180);
+              }
+            : undefined
         }
       >
-        {t.icon}
-        {t.tool === "pen" && <span className="ink-chip" style={{ background: ink }} />}
-      </button>
-      {t.tool === "pen" && activeTool === "pen" && (
-        <div className="ink-well" role="group" aria-label="Ink color">
-          <button
-            className={`ink-swatch mine${inkColor === null ? " active" : ""}`}
-            style={{ background: mine }}
-            title={`Your color — ${actor.name}`}
-            aria-label={`Your color, ${actor.name}`}
-            aria-pressed={inkColor === null}
-            onClick={() => useUiStore.getState().setInkColor(null)}
-          />
-          <div className="ink-sep" />
-          {IDENTITY_COLORS.filter((c) => c.value !== mine).map((c) => (
+        <button
+          ref={isPen ? penTriggerRef : undefined}
+          className={`tool-btn${activeTool === t.tool ? " active" : ""}`}
+          data-tip={penOpen ? undefined : tipText(t.hint, t.more)}
+          aria-label={t.label}
+          aria-pressed={activeTool === t.tool}
+          aria-haspopup={isPen ? "true" : undefined}
+          aria-expanded={isPen ? penOpen : undefined}
+          onClick={(e) => {
+            if (!isPen) {
+              setActiveTool(t.tool);
+              return;
+            }
+            clearPenTimers();
+            setBlocksOpen(false);
+            const keyboardOpen = e.detail === 0;
+            if (activeTool !== "pen") {
+              setActiveTool("pen");
+              penOpenedByKeyboardRef.current = keyboardOpen;
+              setPenFlyoutOpen(true);
+            } else if (penFlyoutOpen) {
+              closePenFlyout(keyboardOpen);
+            } else {
+              penOpenedByKeyboardRef.current = keyboardOpen;
+              setPenFlyoutOpen(true);
+            }
+          }}
+          onContextMenu={
+            t.tool === "text"
+              ? (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const at = { x: e.clientX, y: e.clientY };
+                  void import("../lib/textmenu.ts").then((m) => openContextMenu(at, m.textToolMenu()));
+                }
+              : t.tool === "zoom"
+                ? (e) => hideMenu(e, "rail.zoom")
+                : undefined
+          }
+        >
+          {t.icon}
+          {isPen && <span className="ink-chip" style={{ background: ink }} />}
+        </button>
+        {penOpen && (
+          <div className="ink-well" role="group" aria-label="Ink color">
             <button
-              key={c.value}
-              className={`ink-swatch${inkColor === c.value ? " active" : ""}`}
-              style={{ background: c.value }}
-              title={c.name}
-              aria-label={c.name}
-              aria-pressed={inkColor === c.value}
-              onClick={() => useUiStore.getState().setInkColor(c.value)}
+              className={`ink-swatch mine${inkColor === null ? " active" : ""}`}
+              style={{ background: mine }}
+              title={`Your color — ${actor.name}`}
+              aria-label={`Your color, ${actor.name}`}
+              aria-pressed={inkColor === null}
+              onClick={() => {
+                useUiStore.getState().setInkColor(null);
+                setActiveTool("pen");
+                closePenFlyout(true);
+              }}
             />
-          ))}
-        </div>
-      )}
-    </div>
-  );
+            <div className="ink-sep" />
+            {IDENTITY_COLORS.filter((c) => c.value !== mine).map((c) => (
+              <button
+                key={c.value}
+                className={`ink-swatch${inkColor === c.value ? " active" : ""}`}
+                style={{ background: c.value }}
+                title={c.name}
+                aria-label={c.name}
+                aria-pressed={inkColor === c.value}
+                onClick={() => {
+                  useUiStore.getState().setInkColor(c.value);
+                  setActiveTool("pen");
+                  closePenFlyout(true);
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
     <div
@@ -656,7 +775,10 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
           aria-label="More blocks"
           aria-haspopup="menu"
           aria-expanded={blocksOpen}
-          onClick={() => setBlocksOpen((prev) => !prev)}
+          onClick={() => {
+            closePenFlyout(false);
+            setBlocksOpen((prev) => !prev);
+          }}
         >
           {BLOCKS_ICON}
         </button>

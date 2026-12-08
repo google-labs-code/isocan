@@ -275,6 +275,28 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
     const dock = host.querySelector<HTMLElement>(".shell-agent-dock")!;
     expect(dock.dataset.side).toBe("left");
     expect(dock.dataset.openSection).toBe("none");
+    expect(dock.dataset.avatarState).toBe("parked");
+
+    // Live-coupled presence & urgent decision overrides (OS1 ADR 0350 B6 amendment).
+    expect(
+      isAgentDockIdle({
+        rowCount: 0,
+        notificationCount: 0,
+        hasAuthWarning: false,
+        openSection: null,
+        hasUrgentDecision: true,
+      }),
+    ).toBe(false);
+    expect(
+      isAgentDockIdle({
+        rowCount: 0,
+        notificationCount: 0,
+        hasAuthWarning: false,
+        openSection: null,
+        liveActive: true,
+        liveTuckedInPanel: true,
+      }),
+    ).toBe(false);
 
     // Open Notifications accordion.
     const triggers = host.querySelectorAll<HTMLButtonElement>(".shell-agent-dock-trigger");

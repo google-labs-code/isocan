@@ -82,7 +82,9 @@
     "./home-activity": "./src/home-activity.ts",
     "./careful": "./src/careful.ts",
     "./follow-up-questions": "./src/follow-up-questions.ts",
-    "./toolbar-placement": "./src/toolbar-placement.ts"
+    "./toolbar-placement": "./src/toolbar-placement.ts",
+    "./semantic-group": "./src/semantic-group.ts",
+    "./live-iframe": "./src/live-iframe.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

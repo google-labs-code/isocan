@@ -81,8 +81,14 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
  * turn-taking/delegation/perception, `careful` private-create/Allow bounds,
  * `models` `LIVE_VISION_TRANSPORT`, `sizing` `hiDpiScaleFor`, `safe-viewport`
  * `shouldPreserveZoomOnFrame`, and `canvas-groups` `isAutoLayoutPulledOut`).
+ *
+ * Raised 126 -> 144 on 7 Dec 2026 for the deliberate public `@isocan/core` &
+ * module rule helpers ported in the 7 Dec Open Stitch sync (Releases 0362–0367,
+ * ADRs 0350/0351/0359/0360/0361: `semantic-group`, `live-iframe`,
+ * `voice-choreography` walkie-talkie/dwell/presence/relay taxonomy, `prototype`
+ * Working Views & MagicTools contracts, and `workspace` fullscreen edit URLs).
  */
-const CEILING = 126;
+const CEILING = 144;
 
 describe("exports that promise something to nobody", () => {
   it("is no more than the last number somebody agreed to", () => {

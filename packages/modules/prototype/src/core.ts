@@ -28,7 +28,71 @@ export const PROTOTYPE_PROPS = {
   docKind: "prototype.docKind",
   /** Provenance of `docKind` (`"explicit"` only; passive keyword heuristics are forbidden). */
   docKindSource: "prototype.docKindSource",
+  /** Rendering lane (`"prototype" | "working_view" | "magic_tool" | "dashboard"` — OS1 ADR 0360). */
+  surfaceMode: "prototype.surfaceMode",
+  /** Serialized Lane 1 Working View spec JSON (OS1 ADR 0360 Wave 1). */
+  workingView: "prototype.workingView",
+  /** Reversible graduation backup holding prior Lane 1 Working View (<= 64 KB — OS1 ADR 0360 D8). */
+  priorWorkingView: "prototype.priorWorkingView",
+  /** Serialized Lane 2 `window.isocan` bounded artifactState JSON (<= 16 KB — OS1 ADR 0360 D6). */
+  artifactState: "prototype.artifactState",
 } as const;
+
+/** Rendering modes separating dormant app prototypes from always-live GenUI surfaces (OS1 ADR 0360). */
+export const PROTOTYPE_SURFACE_MODES = ["prototype", "working_view", "magic_tool", "dashboard"] as const;
+/** Union of {@link PROTOTYPE_SURFACE_MODES}. */
+export type PrototypeSurfaceMode = (typeof PROTOTYPE_SURFACE_MODES)[number];
+
+/** Lane 1 Working View archetypes (OS1 ADR 0360 D3). */
+export const WORKING_VIEW_ARCHETYPES = [
+  "gallery",
+  "comparison",
+  "analytics",
+  "board",
+  "checklist",
+  "briefing",
+  "composed",
+] as const;
+/** Union of {@link WORKING_VIEW_ARCHETYPES}. */
+export type WorkingViewArchetype = (typeof WORKING_VIEW_ARCHETYPES)[number];
+
+/** Shared Lane 1 Working View building blocks (OS1 ADR 0360 D3). */
+export const WORKING_VIEW_BLOCKS = [
+  "filter_bar",
+  "card_grid",
+  "comparison_table",
+  "analytics_section",
+  "lanes",
+  "checklist",
+  "briefing_player",
+  "action_row",
+] as const;
+
+/** Default reading-scale canvas sizes per Working View archetype (OS1 ADR 0360). */
+export const WORKING_VIEW_DEFAULT_SIZES: Readonly<
+  Record<WorkingViewArchetype, { readonly width: number; readonly height: number }>
+> = {
+  gallery: { width: 760, height: 600 },
+  comparison: { width: 820, height: 560 },
+  analytics: { width: 840, height: 620 },
+  board: { width: 840, height: 580 },
+  checklist: { width: 560, height: 540 },
+  briefing: { width: 580, height: 500 },
+  composed: { width: 820, height: 640 },
+};
+
+/** Byte cap for the reversible graduation `priorWorkingView` slot (OS1 ADR 0360 D8). */
+export const PRIOR_WORKING_VIEW_MAX_BYTES = 65_536;
+
+/** Target binding modes for MagicTools reusable canvas modifiers (OS1 ADR 0360 W2-D1). */
+export const CONTROL_TARGET_MODES = ["follow_selection", "pinned", "create_new"] as const;
+/** Union of {@link CONTROL_TARGET_MODES}. */
+export type ControlTargetMode = (typeof CONTROL_TARGET_MODES)[number];
+
+/** Output modes for MagicTools actions (OS1 ADR 0360 W2-D2/W2-D3). */
+export const ACTION_OUTPUT_MODES = ["apply_in_place", "branch_variant", "create_new"] as const;
+/** Union of {@link ACTION_OUTPUT_MODES}. */
+export type ActionOutputMode = (typeof ACTION_OUTPUT_MODES)[number];
 
 export const PROTOTYPE_TIERS = ["quick", "standard", "app"] as const;
 export type PrototypeTier = (typeof PROTOTYPE_TIERS)[number];
@@ -372,6 +436,169 @@ export function validateSelfContainedHtml(
   return { ok: true, html };
 }
 
+/**
+ * True when an interactive item mounts live on first click with zero `Interact`
+ * screenshot gate (OS1 ADR 0360 D4): Lane 1 Working Views, MagicTools, and
+ * Lane 2 bespoke dashboards are always live, while standalone product prototypes
+ * keep their dormant screenshot gate.
+ */
+export function isAlwaysLivePrototypeSurface(
+  item: Pick<Item, "properties"> | null | undefined,
+): boolean {
+  const mode = item?.properties?.[PROTOTYPE_PROPS.surfaceMode];
+  return mode === "working_view" || mode === "magic_tool" || mode === "dashboard";
+}
+
+/** Bounded backup of a graduated Lane 1 Working View so server-side graduation remains reversible. */
+export interface PriorWorkingViewRecord {
+  readonly workingView: Record<string, unknown>;
+  readonly workingViewState?: Record<string, unknown>;
+  readonly graduatedAt: number;
+}
+
+const FORBIDDEN_VIEW_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function hasForbiddenKeyRecursive(value: unknown, depth = 0): boolean {
+  if (depth > 16 || value === null || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some((v) => hasForbiddenKeyRecursive(v, depth + 1));
+  for (const key of Object.keys(value as Record<string, unknown>)) {
+    if (FORBIDDEN_VIEW_KEYS.has(key)) return true;
+    if (hasForbiddenKeyRecursive((value as Record<string, unknown>)[key], depth + 1)) return true;
+  }
+  return false;
+}
+
+/**
+ * Validate a serialized or parsed `priorWorkingView` graduation backup within
+ * {@link PRIOR_WORKING_VIEW_MAX_BYTES} (`65_536` UTF-8 bytes; OS1 ADR 0360 D8).
+ */
+export function normalizePriorWorkingView(raw: unknown): PriorWorkingViewRecord | null {
+  let value = raw;
+  if (typeof raw === "string") {
+    if (!raw.trim() || new TextEncoder().encode(raw).length > PRIOR_WORKING_VIEW_MAX_BYTES) return null;
+    try {
+      value = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (hasForbiddenKeyRecursive(value)) return null;
+  const rec = value as Record<string, unknown>;
+  const wv = rec.workingView;
+  if (!wv || typeof wv !== "object" || Array.isArray(wv)) return null;
+  const state = rec.workingViewState;
+  if (state !== undefined && (!state || typeof state !== "object" || Array.isArray(state))) return null;
+  const graduatedAt = typeof rec.graduatedAt === "number" && Number.isFinite(rec.graduatedAt) ? rec.graduatedAt : 0;
+  const normalized: PriorWorkingViewRecord = {
+    workingView: wv as Record<string, unknown>,
+    ...(state ? { workingViewState: state as Record<string, unknown> } : {}),
+    graduatedAt,
+  };
+  const encoded = new TextEncoder().encode(JSON.stringify(normalized)).length;
+  return encoded <= PRIOR_WORKING_VIEW_MAX_BYTES ? normalized : null;
+}
+
+/** Build a bounded JSON property backup when graduating a Working View to Lane 2 live HTML. */
+export function buildGraduationPriorWorkingView(input: {
+  workingView: Record<string, unknown>;
+  workingViewState?: Record<string, unknown>;
+  now?: number;
+}): string | null {
+  const rec = normalizePriorWorkingView({
+    workingView: input.workingView,
+    ...(input.workingViewState ? { workingViewState: input.workingViewState } : {}),
+    graduatedAt: input.now ?? Date.now(),
+  });
+  return rec ? JSON.stringify(rec) : null;
+}
+
+/**
+ * Resolve effective target item IDs for a MagicTool card (OS1 ADR 0360 W2-D1):
+ * - Always excludes the MagicTool card itself (`toolItemId`).
+ * - `create_new` returns `[]`.
+ * - `pinned` filters `pinnedTargetIds` to existing compatible items.
+ * - `follow_selection` prefers compatible items in `selectedIds`, retaining
+ *   `lastCompatibleIds` when the user clicks the MagicTool card itself.
+ */
+export function resolveMagicToolTargets(input: {
+  toolItemId: string;
+  targetMode?: ControlTargetMode;
+  pinnedTargetIds?: readonly string[];
+  selectedIds?: readonly string[];
+  lastCompatibleIds?: readonly string[];
+  acceptsKinds?: readonly string[];
+  items: Readonly<Record<string, Pick<Item, "id" | "properties">>>;
+}): { readonly targetIds: string[]; readonly nextLastCompatibleIds: string[] } {
+  const mode: ControlTargetMode =
+    input.targetMode ?? ((input.pinnedTargetIds?.length ?? 0) > 0 ? "pinned" : "follow_selection");
+  if (mode === "create_new") {
+    return { targetIds: [], nextLastCompatibleIds: [] };
+  }
+  const acceptSet =
+    input.acceptsKinds && input.acceptsKinds.length > 0
+      ? new Set(input.acceptsKinds.map((k) => k.toLowerCase()))
+      : null;
+  const isCompatible = (id: string): boolean => {
+    if (!id || id === input.toolItemId) return false;
+    if (!Object.prototype.hasOwnProperty.call(input.items, id)) return false;
+    if (!acceptSet) return true;
+    const kind = (input.items[id]?.properties?.kind ?? "").toLowerCase();
+    return acceptSet.has(kind);
+  };
+  const dedupe = (ids: readonly string[] | undefined): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const id of ids ?? []) {
+      if (!seen.has(id) && isCompatible(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  };
+  if (mode === "pinned") {
+    const pinned = dedupe(input.pinnedTargetIds);
+    return { targetIds: pinned, nextLastCompatibleIds: pinned };
+  }
+  const selected = input.selectedIds ?? [];
+  const onlySelfSelected = selected.length === 1 && selected[0] === input.toolItemId;
+  const liveSelected = dedupe(selected);
+  if (liveSelected.length > 0) {
+    return { targetIds: liveSelected, nextLastCompatibleIds: liveSelected };
+  }
+  if (onlySelfSelected) {
+    const retained = dedupe(input.lastCompatibleIds);
+    return { targetIds: retained, nextLastCompatibleIds: retained };
+  }
+  return { targetIds: [], nextLastCompatibleIds: [] };
+}
+
+/**
+ * Strip canvas-specific bindings (`targetItemIds`, `targetNodeIds`,
+ * `lastOutputItemId`, `lastOutputNodeId`) before saving a MagicTool into a
+ * personal reusable library (OS1 ADR 0360 W2-D5).
+ */
+export function sanitizeMagicToolForLibrary<T extends Record<string, unknown>>(spec: T): Omit<
+  T,
+  "targetItemIds" | "targetNodeIds" | "lastOutputItemId" | "lastOutputNodeId"
+> {
+  const copy: Record<string, unknown> = {};
+  for (const key of Object.keys(spec)) {
+    if (
+      key === "targetItemIds" ||
+      key === "targetNodeIds" ||
+      key === "lastOutputItemId" ||
+      key === "lastOutputNodeId" ||
+      FORBIDDEN_VIEW_KEYS.has(key)
+    ) {
+      continue;
+    }
+    copy[key] = spec[key];
+  }
+  return copy as Omit<T, "targetItemIds" | "targetNodeIds" | "lastOutputItemId" | "lastOutputNodeId">;
+}
+
 export const prototypeModule: CoreModule = {
   name: "@isocan/prototype",
   propertyKeys: [
@@ -383,6 +610,10 @@ export const prototypeModule: CoreModule = {
     PROTOTYPE_PROPS.sourcePath,
     PROTOTYPE_PROPS.docKind,
     PROTOTYPE_PROPS.docKindSource,
+    PROTOTYPE_PROPS.surfaceMode,
+    PROTOTYPE_PROPS.workingView,
+    PROTOTYPE_PROPS.priorWorkingView,
+    PROTOTYPE_PROPS.artifactState,
   ],
   contextPieces(canvas: CanvasContents): ContextPiece[] {
     const protos = Object.values(canvas.items)

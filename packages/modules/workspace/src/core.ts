@@ -260,6 +260,121 @@ export function resolveWorkspaceFocusMode(input: {
   return input.requestedMode ?? "live";
 }
 
+/** Validated fullscreen viewer/editor iframe target (OS1 Release 0364 `adbbb22b`). */
+export interface WorkspaceFocusTarget {
+  readonly kind: WorkspaceKind;
+  readonly docId: string;
+  /** Clean viewer URL used by default on canvas cards and fullscreen View mode. */
+  readonly iframeViewUrl: string;
+  /** Full interactive `/edit?embedded=true` URL (or `/preview` for read-only Drive files). */
+  readonly iframeEditUrl: string;
+  /** True for Docs, Sheets, and Slides; false for read-only Drive file previews. */
+  readonly canInlineEdit: boolean;
+  /** External browser open URL on the canonical Google host. */
+  readonly safeOpenUrl: string;
+}
+
+const SLIDE_HASH_RE = /^#slide=(?:id\.[A-Za-z0-9_.:-]{1,120}|[1-9]\d{0,4})$/;
+const SHEET_GID_HASH_RE = /^#gid=\d{1,20}$/;
+
+/**
+ * Resolve a Google Workspace URL into strictly validated viewer (`/preview` or
+ * `/embed`), inline-editor (`/edit?embedded=true`), and external-open URLs for
+ * fullscreen Edit toggle (OS1 Release 0364 `adbbb22b`). Preserves `resourcekey`,
+ * Sheets `gid` / `#gid=`, and Docs `tab` when safe.
+ */
+export function resolveWorkspaceFocusTarget(
+  rawUrl: string | null | undefined,
+): WorkspaceFocusTarget | null {
+  if (typeof rawUrl !== "string") return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  const parsed = parseWorkspaceUrl(trimmed);
+  if (!parsed) return null;
+
+  let urlObj: URL;
+  try {
+    urlObj = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  const rk = parsed.resourceKey ? `resourcekey=${encodeURIComponent(parsed.resourceKey)}` : "";
+  const rawTab = urlObj.searchParams.get("tab")?.trim() ?? "";
+  const tab = parsed.kind === "docs" && /^[A-Za-z0-9_.:-]{1,64}$/.test(rawTab) ? `tab=${encodeURIComponent(rawTab)}` : "";
+  const rawGid = urlObj.searchParams.get("gid")?.trim() ?? "";
+  const gid = parsed.kind === "sheets" && /^\d{1,20}$/.test(rawGid) ? `gid=${rawGid}` : "";
+  const hash =
+    parsed.kind === "slides" && SLIDE_HASH_RE.test(urlObj.hash)
+      ? urlObj.hash
+      : parsed.kind === "sheets" && !gid && SHEET_GID_HASH_RE.test(urlObj.hash)
+        ? urlObj.hash
+        : "";
+
+  const build = (base: string, ...extras: string[]): string => {
+    const query = [rk, tab, gid, ...extras].filter(Boolean).join("&");
+    return `${query ? `${base}?${query}` : base}${hash}`;
+  };
+
+  if (parsed.kind === "docs") {
+    return {
+      kind: "docs",
+      docId: parsed.docId,
+      iframeViewUrl: build(`https://docs.google.com/document/d/${parsed.docId}/preview`),
+      iframeEditUrl: build(`https://docs.google.com/document/d/${parsed.docId}/edit`, "embedded=true"),
+      canInlineEdit: true,
+      safeOpenUrl: build(`https://docs.google.com/document/d/${parsed.docId}/edit`),
+    };
+  }
+  if (parsed.kind === "sheets") {
+    return {
+      kind: "sheets",
+      docId: parsed.docId,
+      iframeViewUrl: build(`https://docs.google.com/spreadsheets/d/${parsed.docId}/preview`),
+      iframeEditUrl: build(`https://docs.google.com/spreadsheets/d/${parsed.docId}/edit`, "embedded=true"),
+      canInlineEdit: true,
+      safeOpenUrl: build(`https://docs.google.com/spreadsheets/d/${parsed.docId}/edit`),
+    };
+  }
+  if (parsed.kind === "slides") {
+    return {
+      kind: "slides",
+      docId: parsed.docId,
+      iframeViewUrl: build(`https://docs.google.com/presentation/d/${parsed.docId}/embed`),
+      iframeEditUrl: build(`https://docs.google.com/presentation/d/${parsed.docId}/edit`, "embedded=true"),
+      canInlineEdit: true,
+      safeOpenUrl: build(`https://docs.google.com/presentation/d/${parsed.docId}/edit`),
+    };
+  }
+  return {
+    kind: "drive",
+    docId: parsed.docId,
+    iframeViewUrl: build(`https://drive.google.com/file/d/${parsed.docId}/preview`),
+    iframeEditUrl: build(`https://drive.google.com/file/d/${parsed.docId}/preview`),
+    canInlineEdit: false,
+    safeOpenUrl: build(`https://drive.google.com/file/d/${parsed.docId}/view`),
+  };
+}
+
+/**
+ * Pick the active fullscreen Workspace iframe URL (OS1 `adbbb22b`):
+ * returns `null` on shared canvases (privacy gate), selects inline editor only
+ * when `editMode && canEdit && !capture && target.canInlineEdit`, and falls
+ * back to the clean viewer URL otherwise.
+ */
+export function resolveWorkspaceIframeSrc(
+  target: WorkspaceFocusTarget,
+  opts: {
+    readonly canEdit: boolean;
+    readonly editMode: boolean;
+    readonly isSharedCanvas?: boolean;
+    readonly capture?: boolean;
+  },
+): string | null {
+  if (opts.isSharedCanvas) return null;
+  const wantsEdit = Boolean(opts.editMode && opts.canEdit && !opts.capture && target.canInlineEdit);
+  return wantsEdit ? target.iframeEditUrl : target.iframeViewUrl;
+}
+
 function isValidatedGoogleThumbnailUrl(raw?: string): boolean {
   if (!raw) return false;
   try {
