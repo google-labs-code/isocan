@@ -750,6 +750,7 @@ export function TopNav({
                         className={`shell-switcher-fold${isCollapsed ? " folded" : ""}`}
                         aria-expanded={!isCollapsed}
                         aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${group.label}`}
+                        disabled={Boolean(trimmedQuery)}
                         onClick={() => {
                           setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
                         }}

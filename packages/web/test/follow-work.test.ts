@@ -267,4 +267,35 @@ describe("ZoomControls vertical OS1 rail & Follow the work", () => {
     expect(glideToBox).toHaveBeenCalledTimes(1);
     expect(glideToBox).toHaveBeenCalledWith({ minX: 2700, minY: 1700, maxX: 3020, maxY: 1900 });
   });
+
+  it("applies a 30s cooldown when listBadges fails so rapid presence updates do not storm retries", async () => {
+    listBadges.mockReset().mockRejectedValue(new Error("ambiguous home"));
+    await act(async () => {
+      root.render(h(ZoomControls, { canvasId: "prj_acme", actor }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listBadges).toHaveBeenCalledTimes(1);
+
+    // Repeated store emissions inside the 30s cooldown window trigger zero additional GETs.
+    for (let i = 0; i < 5; i++) {
+      act(() => {
+        useCanvasStore.setState({ sessions: [...useCanvasStore.getState().sessions] });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(listBadges).toHaveBeenCalledTimes(1);
+
+    // After 30s cooldown passes, the next emission retries once.
+    vi.advanceTimersByTime(30_000);
+    act(() => {
+      useCanvasStore.setState({ sessions: [...useCanvasStore.getState().sessions] });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(listBadges).toHaveBeenCalledTimes(2);
+  });
 });

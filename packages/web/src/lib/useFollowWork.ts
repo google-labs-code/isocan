@@ -64,6 +64,8 @@ interface WorldBox {
 
 const EXCLUDED_KINDS = new Set(["ink", "stroke"]);
 
+const BADGE_RETRY_COOLDOWN_MS = 30_000;
+
 interface BadgeActors {
   readonly actors: readonly { readonly id: string }[];
 }
@@ -141,7 +143,8 @@ export function useFollowWork(canvasId: string, actor: Actor): {
   useEffect(() => {
     let live = true;
     let knownBadges: readonly BadgeActors[] | null = null;
-    let badgesRequested = false;
+    let badgesInFlight = false;
+    let badgeRetryAfter = 0;
 
     const clearFlush = () => {
       if (flushTimerRef.current !== null) {
@@ -151,14 +154,17 @@ export function useFollowWork(canvasId: string, actor: Actor): {
     };
 
     const ensureBadges = () => {
-      if (badgesRequested) return;
-      badgesRequested = true;
+      if (badgesInFlight || knownBadges !== null) return;
+      if (Date.now() < badgeRetryAfter) return;
+      badgesInFlight = true;
       void listBadges().then(
         (res) => {
+          badgesInFlight = false;
           if (live) knownBadges = res.badges;
         },
         () => {
-          if (live) badgesRequested = false;
+          badgesInFlight = false;
+          if (live) badgeRetryAfter = Date.now() + BADGE_RETRY_COOLDOWN_MS;
         },
       );
     };
@@ -167,7 +173,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       sessions: readonly { kind: string; actor: { id: string } }[],
       enrolled: Record<string, { writtenBy?: { id: string } }> | undefined,
     ) => {
-      if (badgesRequested) return;
+      if (badgesInFlight || knownBadges !== null || Date.now() < badgeRetryAfter) return;
       const livePolicies = policiesRef.current;
       for (const s of sessions) {
         if (s.kind !== "cli" || s.actor.id === actor.id) continue;

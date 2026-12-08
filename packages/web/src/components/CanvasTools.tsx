@@ -453,43 +453,47 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
         setDragCoords(clampFreeCoords(originX + dx, originY + dy, rect.width, rect.height));
       };
 
-      const finish = (ev?: PointerEvent) => {
+      const finish = (ev?: PointerEvent, cancelled = false) => {
         if (ev && ev.pointerId !== pointerId) return;
         dragCleanupRef.current = null;
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
         releaseCapture();
         if (!dragging) return;
         setDragCoords(null);
-        const next = resolveToolbarDrop({
-          x: lastClientX,
-          y: lastClientY,
-          viewportWidth: window.innerWidth,
-          viewportHeight: window.innerHeight,
-          chatDock,
-          chatDrawerWidth: chatDrawerSpan,
-          currentOrientation: orientation,
-          fallbackEdge: storedPlacement.mode === "chat-top" ? storedPlacement.fallbackEdge : "left",
-        });
-        setStoredPlacement(next);
-        saveToolbarPlacement(next);
+        if (!cancelled) {
+          const next = resolveToolbarDrop({
+            x: lastClientX,
+            y: lastClientY,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            chatDock,
+            chatDrawerWidth: chatDrawerSpan,
+            currentOrientation: orientation,
+            fallbackEdge: storedPlacement.mode === "chat-top" ? storedPlacement.fallbackEdge : "left",
+          });
+          setStoredPlacement(next);
+          saveToolbarPlacement(next);
+        }
         requestAnimationFrame(() => {
           justDraggedRef.current = false;
         });
       };
+      const onUp = (ev: PointerEvent) => finish(ev, false);
+      const onCancel = (ev: PointerEvent) => finish(ev, true);
 
       dragCleanupRef.current?.();
       dragCleanupRef.current = () => {
         dragCleanupRef.current = null;
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
         releaseCapture();
       };
       window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", finish);
-      window.addEventListener("pointercancel", finish);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
     },
     [chatDock, chatDrawerSpan, orientation, storedPlacement],
   );
