@@ -644,7 +644,7 @@ export function TopNav({
           type="button"
           className={`shell-switcher-trigger${open ? " active" : ""}`}
           aria-label="Workspace and canvas switcher"
-          aria-haspopup="menu"
+          aria-haspopup="dialog"
           aria-expanded={open}
           onClick={() => {
             if (open) closeDropdown();
@@ -673,7 +673,7 @@ export function TopNav({
         </button>
 
         {open && (
-          <div className="shell-switcher-menu" role="menu" aria-label="Workspaces and canvases">
+          <div className="shell-switcher-menu" role="dialog" aria-label="Workspaces and canvases">
             <label className="shell-switcher-search">
               <span className="shell-switcher-search-icon">{SEARCH_ICON}</span>
               <input
@@ -724,8 +724,8 @@ export function TopNav({
               {onHome && onSelectSpace && allSpaces.length > 0 && !trimmedQuery && (
                 <button
                   type="button"
-                  role="menuitem"
                   className={`shell-switcher-row${activeSpace === "all" ? " active" : ""}`}
+                  aria-current={activeSpace === "all" ? "true" : undefined}
                   onClick={() => {
                     onSelectSpace("all");
                     closeDropdown();
@@ -747,8 +747,20 @@ export function TopNav({
                     <div className="shell-switcher-group-head">
                       <button
                         type="button"
-                        className="shell-switcher-group-toggle"
+                        className={`shell-switcher-fold${isCollapsed ? " folded" : ""}`}
                         aria-expanded={!isCollapsed}
+                        aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${group.label}`}
+                        disabled={Boolean(trimmedQuery)}
+                        onClick={() => {
+                          setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                        }}
+                      >
+                        {CHEVRON_DOWN}
+                      </button>
+                      <button
+                        type="button"
+                        className="shell-switcher-group-toggle"
+                        aria-expanded={onHome && onSelectSpace ? undefined : !isCollapsed}
                         onClick={() => {
                           if (onHome && onSelectSpace) {
                             onSelectSpace(spaceId ?? "personal");
@@ -758,15 +770,6 @@ export function TopNav({
                           }
                         }}
                       >
-                        <span
-                          className={`shell-switcher-fold${isCollapsed ? " folded" : ""}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
-                          }}
-                        >
-                          {CHEVRON_DOWN}
-                        </span>
                         {FOLDER_ICON}
                         <span className="shell-switcher-group-name">{group.label}</span>
                       </button>
@@ -910,8 +913,8 @@ export function TopNav({
                               <div className={`shell-switcher-row${isActive ? " active" : ""}`}>
                                 <button
                                   type="button"
-                                  role="menuitem"
                                   className="shell-switcher-row-btn"
+                                  aria-current={isActive ? "page" : undefined}
                                   onClick={() => {
                                     closeDropdown();
                                     go(canvasPath(c.id));

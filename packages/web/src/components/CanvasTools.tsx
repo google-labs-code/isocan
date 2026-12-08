@@ -411,62 +411,89 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       const rail = railRef.current;
       if (!rail) return;
 
+      const pointerId = e.pointerId;
       const rect = rail.getBoundingClientRect();
       const startX = e.clientX;
       const startY = e.clientY;
       const originX = rect.left;
       const originY = rect.top;
       let dragging = false;
+      let captured = false;
       let lastClientX = startX;
       let lastClientY = startY;
 
+      const releaseCapture = () => {
+        if (!captured) return;
+        captured = false;
+        try {
+          if (rail.hasPointerCapture?.(pointerId)) rail.releasePointerCapture(pointerId);
+        } catch {
+          // Ignore synthetic or already-released pointers.
+        }
+      };
+
       const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
         if (!dragging) {
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
           dragging = true;
           justDraggedRef.current = true;
+          try {
+            rail.setPointerCapture?.(pointerId);
+            captured = true;
+          } catch {
+            // Synthetic events in tests may not own a pointer.
+          }
         }
+        ev.preventDefault();
         lastClientX = ev.clientX;
         lastClientY = ev.clientY;
         setDragCoords(clampFreeCoords(originX + dx, originY + dy, rect.width, rect.height));
       };
 
-      const finish = () => {
+      const finish = (ev?: PointerEvent, cancelled = false) => {
+        if (ev && ev.pointerId !== pointerId) return;
         dragCleanupRef.current = null;
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        releaseCapture();
         if (!dragging) return;
         setDragCoords(null);
-        const next = resolveToolbarDrop({
-          x: lastClientX,
-          y: lastClientY,
-          viewportWidth: window.innerWidth,
-          viewportHeight: window.innerHeight,
-          chatDock,
-          chatDrawerWidth: chatDrawerSpan,
-          currentOrientation: orientation,
-          fallbackEdge: storedPlacement.mode === "chat-top" ? storedPlacement.fallbackEdge : "left",
-        });
-        setStoredPlacement(next);
-        saveToolbarPlacement(next);
+        if (!cancelled) {
+          const next = resolveToolbarDrop({
+            x: lastClientX,
+            y: lastClientY,
+            viewportWidth: window.innerWidth,
+            viewportHeight: window.innerHeight,
+            chatDock,
+            chatDrawerWidth: chatDrawerSpan,
+            currentOrientation: orientation,
+            fallbackEdge: storedPlacement.mode === "chat-top" ? storedPlacement.fallbackEdge : "left",
+          });
+          setStoredPlacement(next);
+          saveToolbarPlacement(next);
+        }
         requestAnimationFrame(() => {
           justDraggedRef.current = false;
         });
       };
+      const onUp = (ev: PointerEvent) => finish(ev, false);
+      const onCancel = (ev: PointerEvent) => finish(ev, true);
 
       dragCleanupRef.current?.();
       dragCleanupRef.current = () => {
         dragCleanupRef.current = null;
         window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", finish);
-        window.removeEventListener("pointercancel", finish);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        releaseCapture();
       };
       window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", finish);
-      window.addEventListener("pointercancel", finish);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
     },
     [chatDock, chatDrawerSpan, orientation, storedPlacement],
   );

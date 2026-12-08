@@ -97,12 +97,16 @@ function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly Min
   const offX = padX + (availW - drawW) / 2;
   const offY = padY + (availH - drawH) / 2;
 
+  const groupDepth = new Map<string, number>();
+  for (const one of items) {
+    if (isGroupItem(one)) groupDepth.set(one.id, groupAncestors(canvas, one.id).length);
+  }
   const ordered = [...items]
     .sort(
       (a, b) =>
         Number(isArea(b) || isGroupItem(b)) - Number(isArea(a) || isGroupItem(a)) ||
-        (isGroupItem(a) && isGroupItem(b)
-          ? groupAncestors(canvas, a.id).length - groupAncestors(canvas, b.id).length
+        (groupDepth.has(a.id) && groupDepth.has(b.id)
+          ? groupDepth.get(a.id)! - groupDepth.get(b.id)!
           : 0),
     )
     .slice(0, MAX_ITEMS);

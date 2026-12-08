@@ -33,6 +33,13 @@ vi.mock("../src/lib/zoomactions.ts", () => ({
   zoomToFit,
   zoomTo100,
 }));
+const listBadges = vi.hoisted(() =>
+  vi.fn(async () => ({ badges: [] as Array<{ actors: Array<{ id: string }> }> })),
+);
+vi.mock("../src/lib/api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/api.ts")>()),
+  listBadges,
+}));
 vi.mock("../src/lib/answerable.ts", () => ({
   useRcPolicies: () => ({}),
 }));
@@ -47,6 +54,7 @@ const actor: Actor = { id: "usr_human", name: "Acme Owner" };
 const otherHuman: Actor = { id: "usr_other", name: "Test Peer" };
 const agent: Actor = { id: "usr_agent", name: "Acme Agent" };
 const otherAgent: Actor = { id: "usr_other_agent", name: "Peer Agent" };
+const ownUnenrolledAgent: Actor = { id: "usr_laptop_cli", name: "Laptop CLI" };
 const unknownAgent: Actor = { id: "usr_unknown_agent", name: "Unowned Agent" };
 
 function makeItem(id: string, by: Actor, x = 2400, y = 1800): Item {
@@ -77,6 +85,12 @@ beforeEach(() => {
   zoomBy.mockReset();
   zoomToFit.mockReset();
   zoomTo100.mockReset();
+  listBadges.mockReset().mockResolvedValue({
+    badges: [
+      { actors: [{ id: actor.id }, { id: ownUnenrolledAgent.id }] },
+      { actors: [{ id: otherHuman.id }, { id: unknownAgent.id }] },
+    ],
+  });
   useViewportStore.setState({ viewport: { tx: 0, ty: 0, scale: 1 } });
   useUiStore.setState({ followSessionId: null, hiddenChrome: ["zoom.undo"] });
   useCanvasStore.setState({
@@ -103,6 +117,12 @@ beforeEach(() => {
       {
         sessionId: "ses_other_agent",
         actor: otherAgent,
+        kind: "cli",
+        lastSeen: "2026-12-07T12:00:00.000Z",
+      } as never,
+      {
+        sessionId: "ses_laptop_cli",
+        actor: ownUnenrolledAgent,
         kind: "cli",
         lastSeen: "2026-12-07T12:00:00.000Z",
       } as never,
@@ -216,5 +236,66 @@ describe("ZoomControls vertical OS1 rail & Follow the work", () => {
 
     vi.advanceTimersByTime(8_000);
     expect(glideToBox).toHaveBeenCalledTimes(2);
+  });
+
+  it("follows an un-enrolled CLI agent claimed on the viewer's own surface badge, not another account's badge", async () => {
+    await act(async () => {
+      root.render(h(ZoomControls, { canvasId: "prj_acme", actor }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listBadges).toHaveBeenCalledTimes(1);
+
+    // Agent on another account's badge never moves the camera.
+    act(() => {
+      const cur = useCanvasStore.getState().canvas!;
+      useCanvasStore.setState({
+        canvas: { ...cur, items: { ...cur.items, itm_stranger: makeItem("itm_stranger", unknownAgent, 2900, 1800) } },
+      });
+    });
+    vi.advanceTimersByTime(300);
+    expect(glideToBox).not.toHaveBeenCalled();
+
+    // Un-enrolled CLI agent sharing a badge with the viewer DOES trigger glideToBox.
+    act(() => {
+      const cur = useCanvasStore.getState().canvas!;
+      useCanvasStore.setState({
+        canvas: { ...cur, items: { ...cur.items, itm_cli: makeItem("itm_cli", ownUnenrolledAgent, 2700, 1700) } },
+      });
+    });
+    vi.advanceTimersByTime(200);
+    expect(glideToBox).toHaveBeenCalledTimes(1);
+    expect(glideToBox).toHaveBeenCalledWith({ minX: 2700, minY: 1700, maxX: 3020, maxY: 1900 });
+  });
+
+  it("applies a 30s cooldown when listBadges fails so rapid presence updates do not storm retries", async () => {
+    listBadges.mockReset().mockRejectedValue(new Error("ambiguous home"));
+    await act(async () => {
+      root.render(h(ZoomControls, { canvasId: "prj_acme", actor }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(listBadges).toHaveBeenCalledTimes(1);
+
+    // Repeated store emissions inside the 30s cooldown window trigger zero additional GETs.
+    for (let i = 0; i < 5; i++) {
+      act(() => {
+        useCanvasStore.setState({ sessions: [...useCanvasStore.getState().sessions] });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+    expect(listBadges).toHaveBeenCalledTimes(1);
+
+    // After 30s cooldown passes, the next emission retries once.
+    vi.advanceTimersByTime(30_000);
+    act(() => {
+      useCanvasStore.setState({ sessions: [...useCanvasStore.getState().sessions] });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(listBadges).toHaveBeenCalledTimes(2);
   });
 });
