@@ -101,3 +101,26 @@ describe("TopNav OS1 switcher layout", () => {
     expect(bySelector(listRules, ".home-space-badge")).toMatch(/text-overflow:\s*ellipsis\b/);
   });
 });
+
+describe("PromptPill OS1 smooth fold/unfold", () => {
+  it("keeps a constant corner radius and allows the row to grow for voice states", () => {
+    const promptCss = readFileSync(
+      fileURLToPath(new URL("../src/components/shell/PromptPill.css", import.meta.url)),
+      "utf8",
+    );
+    const bySelector = (sheet: ReturnType<typeof rules>, selector: string) =>
+      sheet.find((r) => r.selector === selector && r.at.length === 0)?.body ?? "";
+    const promptRules = rules(promptCss);
+    const promptBase = bySelector(promptRules, ".shell-prompt-pill");
+    const promptFolded = bySelector(promptRules, '.shell-prompt-pill[data-folded="true"]');
+    const promptRow = bySelector(promptRules, ".shell-prompt-row");
+    expect(promptBase).toMatch(/border-radius:\s*var\(--r-float\)/);
+    expect(promptBase).not.toMatch(/transition:[^;]*border-radius/);
+    expect(promptFolded).toMatch(/min-height:\s*var\(--pill-h\)/);
+    expect(promptFolded).not.toMatch(/(?:^|[;\s])height:\s*var\(--pill-h\)/);
+    expect(promptFolded).not.toMatch(/border-radius:\s*999px/);
+    expect(promptFolded).not.toMatch(/min-width:\s*302px/);
+    expect(promptRow).toMatch(/min-height:\s*calc\(var\(--pill-h\)/);
+    expect(promptRow).not.toMatch(/(?:^|[;\s])height:\s*calc\(var\(--pill-h\)/);
+  });
+});
