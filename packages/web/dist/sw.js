@@ -207,14 +207,66 @@ async function sweep() {
   }
 }
 
+/**
+ * Issue a fetch without automatically following redirects, while leaving a
+ * navigation Request untouched when the browser already set `redirect: "manual"`
+ * (so `mode: "navigate"` and `Sec-Fetch-Mode: navigate` stay intact for auth proxies).
+ */
+function fetchManual(request, extra) {
+  if (extra) return fetch(request, { ...extra, redirect: "manual" });
+  if (request && typeof request === "object" && request.redirect === "manual") {
+    return fetch(request);
+  }
+  return fetch(request, { redirect: "manual" });
+}
+
+/** True when a proxy/IdP redirected the request (opaque redirect or cross-origin final URL). */
+function isAuthOrCrossOriginRedirect(response) {
+  if (!response) return false;
+  if (response.type === "opaqueredirect") return true;
+  if (!response.redirected || !response.url) return false;
+  try {
+    return new URL(response.url, self.location.origin).origin !== self.location.origin;
+  } catch {
+    return true;
+  }
+}
+
+/** Only cache same-origin 2xx responses — never opaque or cross-origin SSO redirects. */
+function isCacheable(response) {
+  return Boolean(
+    response &&
+      response.ok &&
+      response.type !== "opaque" &&
+      !isAuthOrCrossOriginRedirect(response),
+  );
+}
+
+/** Clean non-cached 401 returned to subresources stopped at an auth-proxy redirect. */
+function authRequiredResponse(fallback) {
+  if (typeof Response === "function") {
+    return new Response("", { status: 401, statusText: "Authentication required" });
+  }
+  return fallback;
+}
+
 async function precache() {
   try {
-    const response = await fetch(SHELL, { cache: "no-store" });
-    if (!response || !response.ok) return;
+    const response = await fetchManual(SHELL, { cache: "no-store" });
+    if (!isCacheable(response)) return;
     const html = await response.clone().text();
     const cache = await caches.open(CACHE);
     await cache.put(SHELL, response);
-    await Promise.all([...assetsIn(html)].map((url) => cache.add(url).catch(() => {})));
+    await Promise.all(
+      [...assetsIn(html)].map(async (url) => {
+        try {
+          const assetRes = await fetchManual(url);
+          if (isCacheable(assetRes)) await cache.put(url, assetRes);
+        } catch {
+          // Best-effort precache.
+        }
+      }),
+    );
   } catch {
     // No network at install time. Nothing is cached, and nothing is broken.
   }
@@ -259,8 +311,11 @@ self.addEventListener("fetch", (event) => {
  */
 async function shellFirst(request) {
   try {
-    const response = await fetch(request);
-    if (response && response.ok) {
+    const response = await fetchManual(request);
+    // Let the browser follow SSO / auth-proxy redirects directly instead of
+    // caching them or masking them behind a stale offline shell.
+    if (isAuthOrCrossOriginRedirect(response)) return response;
+    if (isCacheable(response)) {
       const cache = await caches.open(CACHE);
       await cache.put(SHELL, response.clone());
     }
@@ -276,19 +331,28 @@ async function shellFirst(request) {
 async function assetFirst(request) {
   const cached = await caches.match(request);
   if (cached) return cached;
-  const response = await fetch(request);
-  if (response && response.ok) {
-    const cache = await caches.open(CACHE);
-    await cache.put(request, response.clone());
+  try {
+    const response = await fetchManual(request);
+    if (isAuthOrCrossOriginRedirect(response)) return authRequiredResponse(response);
+    if (isCacheable(response)) {
+      const cache = await caches.open(CACHE);
+      await cache.put(request, response.clone());
+    }
+    return response;
+  } catch (err) {
+    if (typeof Response === "function" && typeof Response.error === "function") {
+      return Response.error();
+    }
+    throw err;
   }
-  return response;
 }
 
 /** Everything else same-origin: fresh when we can, remembered when we cannot. */
 async function networkFirst(request) {
   try {
-    const response = await fetch(request);
-    if (response && response.ok) {
+    const response = await fetchManual(request);
+    if (isAuthOrCrossOriginRedirect(response)) return authRequiredResponse(response);
+    if (isCacheable(response)) {
       const cache = await caches.open(CACHE);
       await cache.put(request, response.clone());
     }
