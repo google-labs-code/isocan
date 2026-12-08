@@ -381,6 +381,13 @@ opinion about anything.
 - Mutations are `Operation` values applied by one reducer — if a change makes
   the CLI and the web app able to disagree, it is the wrong change.
 - Presence is honest: never claim work you did not do.
+- **Agent attribution on commits and PRs** (`.agents/rules/pr-attribution.md`):
+  run `npm run hooks` once per checkout to symlink `scripts/hooks/prepare-commit-msg`,
+  which auto-appends `TAG=agy` and `CONV=$ANTIGRAVITY_CONVERSATION_ID` when
+  `ANTIGRAVITY_AGENT=1` (opt out with `ISOCAN_NO_AUTO_TAG=1` or `NO_AUTO_TAG=1`).
+  If hooks are not installed, include those trailing lines on AI-authored commit
+  messages yourself; always include them at the bottom of AI-authored PR bodies
+  and preserve existing trailers on edits.
 - Fixtures and examples are SYNTHETIC. Test against a real canvas all you
   like — it is the fastest way to find real bugs — but never carry its names
   into the repo. A screen title from the canvas you happened to be using ends
