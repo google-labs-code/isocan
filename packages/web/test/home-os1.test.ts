@@ -274,4 +274,47 @@ describe("OS1 Home view", () => {
     expect(host.querySelector(".canvases-error")?.textContent).toContain("Deleted 1 of 2");
     expect(host.querySelector(".canvases-error")?.textContent).toContain("skipped 1 you do not own");
   });
+
+  it("excludes cards inside collapsed workspace sections from bulk selection and disarms delete confirmation", async () => {
+    mocks.canvases = [
+      makeCanvas("cnv_r1", "Recent 1", "2026-12-07T21:05:00.000Z"),
+      makeCanvas("cnv_r2", "Recent 2", "2026-12-07T21:04:00.000Z"),
+      makeCanvas("cnv_r3", "Recent 3", "2026-12-07T21:03:00.000Z"),
+      makeCanvas("cnv_r4", "Recent 4", "2026-12-07T21:02:00.000Z"),
+      makeCanvas("cnv_old", "Older workspace doc", "2026-12-07T18:00:00.000Z"),
+    ];
+    mocks.spaces = {
+      spaces: [
+        {
+          id: "spc_design",
+          name: "Acme Workspace",
+          createdBy: acme.id,
+          canvasIds: ["cnv_old"],
+          createdAt: "2026-12-07T17:00:00.000Z",
+        },
+      ],
+    } as unknown as SpacesResponse;
+    await renderPage();
+
+    // Select the 5th canvas (only rendered in Acme Workspace, not in the 4-card Recent strip).
+    const oldBox = host.querySelector<HTMLInputElement>('input[aria-label="Select Older workspace doc"]')!;
+    await act(async () => oldBox.click());
+    const deleteBtn = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="Selected canvases actions"] button')]
+      .find((b) => b.textContent?.trim() === "Delete")!;
+    await act(async () => deleteBtn.click());
+    expect(host.textContent).toContain("Really delete 1?");
+
+    // Collapse Acme Workspace -> hidden card is excluded from bulk actions & confirmation resets.
+    const collapseBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Collapse Acme Workspace"]')!;
+    await act(async () => collapseBtn.click());
+    expect(host.querySelector('[aria-label="Selected canvases actions"]')).toBeNull();
+    expect(host.querySelector(".home-card-check.visible")).toBeNull();
+
+    // Re-expand -> selection is still there, confirmation stays disarmed ("Delete", not "Really delete 1?").
+    const expandBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Expand Acme Workspace"]')!;
+    await act(async () => expandBtn.click());
+    const bar = host.querySelector('[aria-label="Selected canvases actions"]')!;
+    expect(bar.textContent).toContain("1 selected");
+    expect(bar.textContent).not.toContain("Really delete");
+  });
 });

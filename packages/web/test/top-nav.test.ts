@@ -216,6 +216,47 @@ describe("TopNav OS1 workspace & canvas switcher pill", () => {
     });
     expect(useUiStore.getState().uiHidden).toBe(false);
   });
+
+  it("uses dialog semantics with a separate keyboard-focusable collapse button on Home", async () => {
+    const selectedSpaces: string[] = [];
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ["/"] },
+          h(TopNav, {
+            inline: true,
+            actor,
+            spaces,
+            canvases,
+            activeSpace: "all",
+            onSelectSpace: (id) => selectedSpaces.push(id),
+          }),
+        ),
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>(".shell-switcher-trigger")!;
+    expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+    await act(async () => {
+      trigger.click();
+    });
+
+    const dialog = host.querySelector(".shell-switcher-menu")!;
+    expect(dialog.getAttribute("role")).toBe("dialog");
+    expect(dialog.querySelector('[role="menuitem"]')).toBeNull();
+    expect(dialog.querySelector("button .shell-switcher-fold")).toBeNull();
+
+    const collapseBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Collapse Design"]')!;
+    expect(collapseBtn).not.toBeNull();
+    expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+    await act(async () => {
+      collapseBtn.click();
+    });
+    expect(selectedSpaces).toEqual([]);
+    expect(host.querySelector(".shell-switcher-menu")).not.toBeNull();
+    expect(dialog.querySelector('button[aria-label="Expand Design"]')?.getAttribute("aria-expanded")).toBe("false");
+  });
 });
 
 describe("HomeInbox collapsible waiting inbox", () => {

@@ -39,6 +39,7 @@ vi.hoisted(() => {
     });
   }
 });
+import { AREA_KIND, DRAWING_KIND } from "@isocan/core";
 import { buildWelcomeItemAddOp, welcomeItemSpec } from "@isocan/core/welcome";
 import { PromptPill, PROMPT_FOLD_DELAY_MS, PROMPT_FOLDED_SIZE } from "../src/components/shell/PromptPill.tsx";
 import { AgentDock, AGENT_DOCK_GEOMETRY_KEY, isAgentDockIdle } from "../src/components/shell/AgentDock.tsx";
@@ -53,6 +54,7 @@ import {
 } from "../src/components/shell/usePanelGeometry.ts";
 import { useCanvasStore } from "../src/stores/canvasStore.ts";
 import { useUiStore } from "../src/stores/uiStore.ts";
+import { useViewportStore } from "../src/stores/viewportStore.ts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -164,6 +166,73 @@ describe("PromptPill (OS1 ADR 0214)", () => {
       vi.advanceTimersByTime(PROMPT_FOLD_DELAY_MS);
     });
     expect(pill().dataset.folded).toBe("true");
+  });
+
+  it("attaches only non-drawing, non-area items intersecting stageRect when viewport attach is enabled", async () => {
+    const submitted: Array<{ body: string; attachedIds: string[] }> = [];
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1280 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    useViewportStore.setState({ viewport: { tx: 0, ty: 0, scale: 1 } });
+    useUiStore.setState({ mainPanelOpen: true, panelWidth: 360, selectedItemIds: [] });
+    const item = (id: string, x: number, y: number, kind?: string) => ({
+      id,
+      title: id,
+      description: "",
+      x,
+      y,
+      width: 120,
+      height: 80,
+      properties: kind ? { kind } : {},
+      versions: [],
+      currentVersionId: "",
+      createdAt: "2026-12-07T00:00:00.000Z",
+      createdBy: actor,
+      updatedAt: "2026-12-07T00:00:00.000Z",
+      updatedBy: actor,
+    });
+    useCanvasStore.setState({
+      canvas: {
+        items: {
+          itm_under_dock: item("itm_under_dock", 20, 200),
+          itm_visible: item("itm_visible", 520, 220),
+          itm_drawing: item("itm_drawing", 540, 240, DRAWING_KIND),
+          itm_area: item("itm_area", 500, 180, AREA_KIND),
+          itm_offstage: item("itm_offstage", 3000, 220),
+        },
+        threads: {},
+        trash: [],
+      } as unknown as NonNullable<ReturnType<typeof useCanvasStore.getState>["canvas"]>,
+    });
+
+    await act(async () => {
+      root.render(
+        h(PromptPill, {
+          canvasId: "prj_acme",
+          actor,
+          initialFolded: false,
+          onSubmit: (payload) => {
+            submitted.push({ body: payload.body, attachedIds: payload.attachedIds });
+          },
+        }),
+      );
+    });
+
+    const eyeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Attach visible items in viewport"]')!;
+    await act(async () => eyeBtn.click());
+    expect(eyeBtn.getAttribute("aria-pressed")).toBe("true");
+
+    const input = host.querySelector<HTMLTextAreaElement>(".shell-prompt-input")!;
+    const form = host.querySelector<HTMLFormElement>(".shell-prompt-form")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(input, "Review visible stage");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(submitted).toEqual([{ body: "Review visible stage", attachedIds: ["itm_visible"] }]);
   });
 });
 

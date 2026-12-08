@@ -27,13 +27,14 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { type Actor } from "@isocan/core";
+import { isArea, isDrawingItem, type Actor } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
 import { useCommands } from "../../lib/commands.ts";
 import { useDismissOnOutside } from "../../lib/dismiss.ts";
 import { LOCAL_SLASH_HINTS, runLocalCommand } from "../../lib/localcommands.ts";
 import { postToMain } from "../../lib/mainthread.ts";
 import { chatHiddenNow, openPanel } from "../../lib/panels.ts";
+import { stageRect } from "../../lib/stage.ts";
 import { loadExperiments, modules } from "../../modules.ts";
 import { useShallow } from "zustand/react/shallow";
 import { useCanvasStore } from "../../stores/canvasStore.ts";
@@ -422,12 +423,14 @@ export function PromptPill({
         const items = useCanvasStore.getState().canvas?.items;
         const vp = useViewportStore.getState().viewport;
         if (items && vp.scale > 0 && typeof window !== "undefined") {
-          const minX = -vp.tx / vp.scale;
-          const minY = -vp.ty / vp.scale;
-          const maxX = (window.innerWidth - vp.tx) / vp.scale;
-          const maxY = (window.innerHeight - vp.ty) / vp.scale;
+          const rect = stageRect();
+          const minX = (rect.x - vp.tx) / vp.scale;
+          const minY = (rect.y - vp.ty) / vp.scale;
+          const maxX = (rect.x + rect.width - vp.tx) / vp.scale;
+          const maxY = (rect.y + rect.height - vp.ty) / vp.scale;
           for (const item of Object.values(items)) {
             if (ids.size >= 12) break;
+            if (isDrawingItem(item) || isArea(item)) continue;
             if (
               item.x + item.width >= minX &&
               item.x <= maxX &&

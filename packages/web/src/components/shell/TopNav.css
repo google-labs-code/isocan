@@ -266,8 +266,22 @@
 .shell-switcher-fold {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink-soft);
+  cursor: pointer;
+  flex: none;
   transition: transform 120ms ease;
+}
+
+.shell-switcher-fold:hover {
+  background: var(--chip);
+  color: var(--ink);
 }
 
 .shell-switcher-fold.folded {

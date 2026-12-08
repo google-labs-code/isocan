@@ -411,33 +411,55 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
       const rail = railRef.current;
       if (!rail) return;
 
+      const pointerId = e.pointerId;
       const rect = rail.getBoundingClientRect();
       const startX = e.clientX;
       const startY = e.clientY;
       const originX = rect.left;
       const originY = rect.top;
       let dragging = false;
+      let captured = false;
       let lastClientX = startX;
       let lastClientY = startY;
 
+      const releaseCapture = () => {
+        if (!captured) return;
+        captured = false;
+        try {
+          if (rail.hasPointerCapture?.(pointerId)) rail.releasePointerCapture(pointerId);
+        } catch {
+          // Ignore synthetic or already-released pointers.
+        }
+      };
+
       const onMove = (ev: PointerEvent) => {
+        if (ev.pointerId !== pointerId) return;
         const dx = ev.clientX - startX;
         const dy = ev.clientY - startY;
         if (!dragging) {
           if (Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
           dragging = true;
           justDraggedRef.current = true;
+          try {
+            rail.setPointerCapture?.(pointerId);
+            captured = true;
+          } catch {
+            // Synthetic events in tests may not own a pointer.
+          }
         }
+        ev.preventDefault();
         lastClientX = ev.clientX;
         lastClientY = ev.clientY;
         setDragCoords(clampFreeCoords(originX + dx, originY + dy, rect.width, rect.height));
       };
 
-      const finish = () => {
+      const finish = (ev?: PointerEvent) => {
+        if (ev && ev.pointerId !== pointerId) return;
         dragCleanupRef.current = null;
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
+        releaseCapture();
         if (!dragging) return;
         setDragCoords(null);
         const next = resolveToolbarDrop({
@@ -463,6 +485,7 @@ export function CanvasTools({ canvasId, actor }: { canvasId: string; actor: Acto
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", finish);
         window.removeEventListener("pointercancel", finish);
+        releaseCapture();
       };
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerup", finish);

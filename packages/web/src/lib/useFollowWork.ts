@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { isDrawingItem, sameActor, type Actor, type Item } from "@isocan/core";
+import { isDrawingItem, sameActor, type Actor, type ActorJoins, type Item } from "@isocan/core";
 import {
   FOLLOW_WORK_RESUME_MS,
   consumeFollowWorkTarget,
@@ -29,6 +29,7 @@ import {
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { useViewportStore } from "../stores/viewportStore.ts";
+import { listBadges } from "./api.ts";
 import { useRcPolicies } from "./answerable.ts";
 import { GLIDE_MS, glideToBox } from "./zoomactions.ts";
 
@@ -62,6 +63,23 @@ interface WorldBox {
 }
 
 const EXCLUDED_KINDS = new Set(["ink", "stroke"]);
+
+interface BadgeActors {
+  readonly actors: readonly { readonly id: string }[];
+}
+
+function sharesSurfaceBadge(
+  badges: readonly BadgeActors[],
+  joined: ActorJoins | undefined,
+  ownerId: string,
+  candidateId: string,
+): boolean {
+  return badges.some(
+    (badge) =>
+      badge.actors.some((entry) => sameActor(joined, entry.id, ownerId)) &&
+      badge.actors.some((entry) => sameActor(joined, entry.id, candidateId)),
+  );
+}
 
 function isExcludedItem(item: Item): boolean {
   if (item.properties && isDrawingItem(item)) return true;
@@ -121,10 +139,42 @@ export function useFollowWork(canvasId: string, actor: Actor): {
   };
 
   useEffect(() => {
+    let live = true;
+    let knownBadges: readonly BadgeActors[] | null = null;
+    let badgesRequested = false;
+
     const clearFlush = () => {
       if (flushTimerRef.current !== null) {
         clearTimeout(flushTimerRef.current);
         flushTimerRef.current = null;
+      }
+    };
+
+    const ensureBadges = () => {
+      if (badgesRequested) return;
+      badgesRequested = true;
+      void listBadges().then(
+        (res) => {
+          if (live) knownBadges = res.badges;
+        },
+        () => {
+          if (live) badgesRequested = false;
+        },
+      );
+    };
+
+    const warmBadgesIfUnenrolled = (
+      sessions: readonly { kind: string; actor: { id: string } }[],
+      enrolled: Record<string, { writtenBy?: { id: string } }> | undefined,
+    ) => {
+      if (badgesRequested) return;
+      const livePolicies = policiesRef.current;
+      for (const s of sessions) {
+        if (s.kind !== "cli" || s.actor.id === actor.id) continue;
+        if (!livePolicies[s.actor.id]?.owner && !enrolled?.[s.actor.id]?.writtenBy) {
+          ensureBadges();
+          return;
+        }
       }
     };
 
@@ -135,10 +185,18 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       stateRef.current = createFollowWorkState();
       lastCanvasRef.current = canvasId;
       clearFlush();
+      if (enabled && snap.canvasId === canvasId) {
+        warmBadgesIfUnenrolled(snap.sessions, snap.canvas?.agents);
+      }
     };
     resetForCanvas();
 
-    if (!enabled) return clearFlush;
+    if (!enabled) {
+      return () => {
+        live = false;
+        clearFlush();
+      };
+    }
 
     const tryFlush = () => {
       flushTimerRef.current = null;
@@ -188,6 +246,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       const enrolledAgents = snap.canvas?.agents;
       const livePolicies = policiesRef.current;
       const joined = snap.actorJoins;
+      warmBadgesIfUnenrolled(snap.sessions, enrolledAgents);
 
       const boxes: WorldBox[] = [];
       for (const [id, item] of Object.entries(items)) {
@@ -202,9 +261,19 @@ export function useFollowWork(canvasId: string, actor: Actor): {
           typeof authorId === "string" &&
           authorId !== actor.id &&
           (agentIds.has(authorId) || authorId.startsWith("ext_") || enrolledAgents?.[authorId] !== undefined);
+        if (isAgentAuthor && !ownerActor && !knownBadges) {
+          ensureBadges();
+        }
+        const ownedViaBadge =
+          isAgentAuthor &&
+          !ownerActor &&
+          ((agentIds.has(authorId) && sameActor(joined, authorId, actor.id)) ||
+            (knownBadges !== null && sharesSurfaceBadge(knownBadges, joined, actor.id, authorId)));
         const ownerAccountId = ownerActor
           ? (sameActor(joined, ownerActor.id, actor.id) ? actor.id : ownerActor.id)
-          : null;
+          : ownedViaBadge
+            ? actor.id
+            : null;
         const mutationActor = isAgentAuthor
           ? ({ kind: "agent", accountId: ownerAccountId } as const)
           : ({ kind: "user", accountId: authorId ?? null } as const);
@@ -236,6 +305,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
     });
 
     return () => {
+      live = false;
       clearFlush();
       unsubCanvas();
       unsubViewport();

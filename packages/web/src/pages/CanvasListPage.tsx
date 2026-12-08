@@ -360,6 +360,7 @@ export function CanvasListPage({
   };
 
   const toggleSpaceCollapse = (spaceKey: string) => {
+    setConfirmBulkDelete(false);
     setCollapsedSpaces((prev) => {
       const next = toggleCollapsedId(prev, spaceKey);
       try {
@@ -590,9 +591,19 @@ export function CanvasListPage({
     });
   }
 
+  const renderedIds = useMemo(() => {
+    const visible = new Set<string>();
+    for (const c of recentStrip) visible.add(c.id);
+    for (const group of sections) {
+      if (!filtering && collapsedSpaces.includes(group.key)) continue;
+      for (const c of group.canvases) visible.add(c.id);
+    }
+    return visible;
+  }, [recentStrip, sections, filtering, collapsedSpaces]);
+
   const selectedVisible = useMemo(
-    () => shown.filter((c) => selectedIds.has(c.id)),
-    [shown, selectedIds],
+    () => shown.filter((c) => selectedIds.has(c.id) && renderedIds.has(c.id)),
+    [shown, selectedIds, renderedIds],
   );
   const allSelectedShelved =
     selectedVisible.length > 0 && selectedVisible.every((c) => isShelved(c));
@@ -791,7 +802,7 @@ export function CanvasListPage({
           <>
             {!down && (
               <label
-                className={`home-card-check${isSelected || selectedIds.size > 0 ? " visible" : ""}`}
+                className={`home-card-check${isSelected || selectedVisible.length > 0 ? " visible" : ""}`}
                 onClick={(e) => e.stopPropagation()}
               >
                 <input
