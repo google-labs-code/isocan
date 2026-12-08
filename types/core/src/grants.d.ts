@@ -505,7 +505,7 @@ export declare function sameSpaceName(a: string, b: string): boolean;
 /** `GET` lists the spaces the badge may see; `POST {name}` makes one. All at
  * the home; a replica forwards through its one home. */
 export declare const SPACES_ROUTE = "/api/spaces";
-/** `DELETE` marks it deleted. */
+/** `PATCH` renames it; `DELETE` marks it deleted. */
 export declare const spaceRoute: (spaceId: string) => string;
 /** `PUT` adds the canvas; `DELETE` removes it. */
 export declare const spaceCanvasRoute: (spaceId: string, canvasId: string) => string;
@@ -533,6 +533,11 @@ export interface CreateSpaceRequest {
     name: string;
     /** Who is making it — the floor. A badge that claims one actor need not
      * say; one that claims several must. */
+    actorId?: string;
+}
+/** Request body for `PATCH /api/spaces/:id` — renames an owned space. */
+export interface RenameSpaceRequest {
+    name: string;
     actorId?: string;
 }
 export interface SpaceResponse {

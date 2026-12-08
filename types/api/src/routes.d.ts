@@ -425,6 +425,8 @@ export declare class DaemonRoutes {
     revokeGrant(canvasId: string, grantId: string, actorId?: string, bar?: boolean): Promise<GrantResponse>;
     spaces(): Promise<SpacesResponse>;
     createSpace(name: string, actorId?: string): Promise<SpaceResponse>;
+    /** Rename an owned space without touching its id, canvases, or grants. */
+    renameSpace(spaceId: string, name: string, actorId?: string): Promise<SpaceResponse>;
     /** No body, for `revokeGrant`'s reason; the actor rides the query. */
     deleteSpace(spaceId: string, actorId?: string): Promise<SpaceCanvasResponse>;
     addToSpace(spaceId: string, canvasId: string, actorId?: string): Promise<SpaceCanvasResponse>;

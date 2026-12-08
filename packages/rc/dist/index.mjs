@@ -4142,6 +4142,10 @@ var DaemonRoutes = class {
   createSpace(name, actorId) {
     return this.request("POST", SPACES_ROUTE, { name, ...actorId ? { actorId } : {} });
   }
+  /** Rename an owned space without touching its id, canvases, or grants. */
+  renameSpace(spaceId, name, actorId) {
+    return this.request("PATCH", spaceRoute(spaceId), { name, ...actorId ? { actorId } : {} });
+  }
   /** No body, for `revokeGrant`'s reason; the actor rides the query. */
   deleteSpace(spaceId, actorId) {
     return this.request("DELETE", spaceActingRoute(spaceRoute(spaceId), actorId));
