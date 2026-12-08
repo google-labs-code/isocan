@@ -648,6 +648,7 @@ img { height: auto; }
  * true the moment somebody adds a button here.
  */
 .canvases-head {
+  position: relative; z-index: var(--z-bar);
   display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
   margin-bottom: 32px;
 }
@@ -1233,13 +1234,18 @@ img { height: auto; }
    are meant to sit against. */
 .presence-cluster .conn { margin-left: 4px; margin-right: 0; }
 .btn.share-pill {
-  background: var(--ink);
-  color: var(--card);
-  border-color: transparent;
-  font-weight: 600;
+  background: var(--chip);
+  color: var(--ink);
+  border-color: var(--chip-line);
+  font-weight: 500;
 }
 .btn.share-pill:hover:not(:disabled) {
-  opacity: 0.9;
+  background: var(--chip-hover);
+}
+.btn.share-pill.active {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  border-color: var(--accent);
 }
 /* Hover is the same story: a flat button gets a chip behind it, and one that
    already carries a fill keeps its own — otherwise `--accent-ink` ends up on

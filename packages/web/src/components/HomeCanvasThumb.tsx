@@ -28,10 +28,12 @@ import {
 import { blobUrl, getSnapshot } from "../lib/api.ts";
 
 const MAX_CACHE = 60;
+const MAX_PERSISTED = 40;
 const MAX_IN_FLIGHT = 3;
 const MAX_ITEMS = 60;
+const THUMB_STORAGE_KEY = "isocan.home.thumbs.v1";
 
-interface MiniBlock {
+interface StoredBlock {
   id: string;
   kind: string;
   leftPct: number;
@@ -39,12 +41,113 @@ interface MiniBlock {
   widthPct: number;
   heightPct: number;
   title: string;
+  blobHash: string | null;
+}
+
+interface MiniBlock extends StoredBlock {
   imageUrl: string | null;
 }
 
 const thumbCache = new Map<string, readonly MiniBlock[]>();
+let hydratedRaw: string | null = null;
 let inFlight = 0;
 const waitQueue: Array<() => void> = [];
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+function hydrateBlock(canvasId: string, raw: StoredBlock): MiniBlock {
+  const hash = typeof raw.blobHash === "string" && raw.blobHash.length > 0 ? raw.blobHash : null;
+  return {
+    id: raw.id,
+    kind: raw.kind,
+    leftPct: raw.leftPct,
+    topPct: raw.topPct,
+    widthPct: raw.widthPct,
+    heightPct: raw.heightPct,
+    title: raw.title,
+    blobHash: hash,
+    imageUrl: hash ? blobUrl(canvasId, hash) : null,
+  };
+}
+
+function syncFromStorage(): void {
+  try {
+    const raw = localStorage.getItem(THUMB_STORAGE_KEY);
+    if (raw === hydratedRaw) return;
+    const prev = hydratedRaw;
+    hydratedRaw = raw;
+    if (!raw) {
+      if (prev !== null) thumbCache.clear();
+      return;
+    }
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return;
+    for (const entry of parsed) {
+      if (!Array.isArray(entry) || entry.length !== 2) continue;
+      const [key, list] = entry as [unknown, unknown];
+      if (typeof key !== "string" || !Array.isArray(list)) continue;
+      const sep = key.indexOf(":");
+      if (sep <= 0) continue;
+      const canvasId = key.slice(0, sep);
+      if (thumbCache.has(key)) continue;
+      const valid = list.filter(
+        (b): b is StoredBlock =>
+          Boolean(b) &&
+          typeof (b as StoredBlock).id === "string" &&
+          typeof (b as StoredBlock).kind === "string" &&
+          typeof (b as StoredBlock).leftPct === "number" &&
+          typeof (b as StoredBlock).topPct === "number" &&
+          typeof (b as StoredBlock).widthPct === "number" &&
+          typeof (b as StoredBlock).heightPct === "number" &&
+          typeof (b as StoredBlock).title === "string",
+      );
+      thumbCache.set(key, valid.map((b) => hydrateBlock(canvasId, b)));
+    }
+    while (thumbCache.size > MAX_CACHE) {
+      const oldest = thumbCache.keys().next().value;
+      if (oldest !== undefined) thumbCache.delete(oldest);
+    }
+  } catch {
+    // Ignore corrupt or restricted storage.
+  }
+}
+
+function persistToStorage(): void {
+  try {
+    const tail = [...thumbCache.entries()].slice(-MAX_PERSISTED).map(([key, blocks]) => [
+      key,
+      blocks.map((b): StoredBlock => ({
+        id: b.id,
+        kind: b.kind,
+        leftPct: b.leftPct,
+        topPct: b.topPct,
+        widthPct: b.widthPct,
+        heightPct: b.heightPct,
+        title: b.title,
+        blobHash: b.blobHash,
+      })),
+    ]);
+    const serialized = JSON.stringify(tail);
+    localStorage.setItem(THUMB_STORAGE_KEY, serialized);
+    hydratedRaw = serialized;
+  } catch {
+    // Ignore storage quota or restriction errors.
+  }
+}
+
+function readCachedThumb(cacheKey: string, canvasId: string): { exact: boolean; blocks: readonly MiniBlock[] } | null {
+  syncFromStorage();
+  const exact = thumbCache.get(cacheKey);
+  if (exact) return { exact: true, blocks: exact };
+  const prefix = `${canvasId}:`;
+  let fallback: readonly MiniBlock[] | null = null;
+  for (const [key, blocks] of thumbCache.entries()) {
+    if (key.startsWith(prefix)) fallback = blocks;
+  }
+  return fallback ? { exact: false, blocks: fallback } : null;
+}
 
 function acquireSlot(): Promise<void> {
   if (inFlight < MAX_IN_FLIGHT) {
@@ -65,13 +168,18 @@ function releaseSlot(): void {
   if (next) next();
 }
 
-function rememberThumb(key: string, blocks: readonly MiniBlock[]): void {
+function rememberThumb(key: string, canvasId: string, blocks: readonly MiniBlock[]): void {
+  const prefix = `${canvasId}:`;
+  for (const existing of [...thumbCache.keys()]) {
+    if (existing.startsWith(prefix) && existing !== key) thumbCache.delete(existing);
+  }
   if (thumbCache.has(key)) thumbCache.delete(key);
   thumbCache.set(key, blocks);
   while (thumbCache.size > MAX_CACHE) {
     const oldest = thumbCache.keys().next().value;
     if (oldest !== undefined) thumbCache.delete(oldest);
   }
+  persistToStorage();
 }
 
 function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly MiniBlock[] {
@@ -118,15 +226,17 @@ function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly Min
       automaticCanvasTarget(one.properties.canvas ?? null, sourceOf(one)).kind === "none" &&
       kind === "image" &&
       Boolean(current?.blobHash);
+    const blobHash = isImage && current ? current.blobHash : null;
     return {
       id: one.id,
       kind,
-      leftPct: offX + (one.x - minX) * scale,
-      topPct: offY + (one.y - minY) * aspect * scale,
-      widthPct: Math.max(2, one.width * scale),
-      heightPct: Math.max(2.5, one.height * aspect * scale),
-      title: one.title || "",
-      imageUrl: isImage && current ? blobUrl(canvasId, current.blobHash) : null,
+      leftPct: round1(offX + (one.x - minX) * scale),
+      topPct: round1(offY + (one.y - minY) * aspect * scale),
+      widthPct: round1(Math.max(2, one.width * scale)),
+      heightPct: round1(Math.max(2.5, one.height * aspect * scale)),
+      title: (one.title || "").slice(0, 40),
+      blobHash,
+      imageUrl: blobHash ? blobUrl(canvasId, blobHash) : null,
     };
   });
 }
@@ -160,13 +270,15 @@ export function HomeCanvasThumb({
   const cacheKey = `${canvasId}:${updatedAt}`;
   const hostRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
-  const [blocks, setBlocks] = useState<readonly MiniBlock[] | null>(() => thumbCache.get(cacheKey) ?? null);
+  const [blocks, setBlocks] = useState<readonly MiniBlock[] | null>(
+    () => readCachedThumb(cacheKey, canvasId)?.blocks ?? null,
+  );
 
   const prevCanvasIdRef = useRef(canvasId);
   useEffect(() => {
-    const cached = thumbCache.get(cacheKey);
+    const cached = readCachedThumb(cacheKey, canvasId);
     if (cached) {
-      setBlocks(cached);
+      setBlocks(cached.blocks);
     } else if (prevCanvasIdRef.current !== canvasId) {
       setBlocks(null);
     }
@@ -192,7 +304,9 @@ export function HomeCanvasThumb({
   }, [disabled, visible]);
 
   useEffect(() => {
-    if (disabled || !visible || !updatedAt || thumbCache.has(cacheKey)) return;
+    if (disabled || !visible || !updatedAt) return;
+    syncFromStorage();
+    if (thumbCache.has(cacheKey)) return;
     let alive = true;
     const ac = new AbortController();
     void acquireSlot().then(async () => {
@@ -201,7 +315,7 @@ export function HomeCanvasThumb({
         const snap = await getSnapshot(canvasId, ac.signal);
         if (!alive || ac.signal.aborted) return;
         const next = buildMiniBlocks(canvasId, snap.canvas);
-        rememberThumb(cacheKey, next);
+        rememberThumb(cacheKey, canvasId, next);
         setBlocks(next);
       } catch {
         // Keep graceful dot-grid placeholder on offline or refused canvases.

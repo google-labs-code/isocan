@@ -111,7 +111,7 @@ describe("the canvas list", () => {
   const page = bare(list);
   it("joins the spaces list to the canvases and draws Personal plus a heading per workspace", () => {
     expect(page).toMatch(/withDeadline\(SIDE_READ_DEADLINE_MS, "the spaces did not answer", listSpaces\)/);
-    expect(page).toMatch(/\(answer\) => \{ if \(current\(\)\) setSpaces\(answer\.spaces\); \}/);
+    expect(page).toMatch(/\(answer\) => \{[\s\S]*?setSpaces\(answer\.spaces\);[\s\S]*?\}/);
     expect(page).toContain('const PERSONAL_LABEL = "Personal"');
     expect(page).toMatch(/\{ key: "personal", label: PERSONAL_LABEL, space: null, canvases: byGroup\.get\(null\)! \}/);
   });

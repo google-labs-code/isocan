@@ -66,6 +66,7 @@
 .shell-switcher {
   position: relative;
   min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
 }
@@ -75,7 +76,7 @@
   align-items: center;
   gap: var(--radius);
   min-width: 0;
-  max-width: min(46vw, 360px);
+  max-width: 100%;
   height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
   padding: 0 var(--radius);
   border-radius: 999px;
@@ -94,14 +95,16 @@
 }
 
 .shell-switcher-space {
+  flex: 0 0 auto;
   color: var(--ink-muted);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 120px;
+  max-width: min(220px, 32vw);
 }
 
 .shell-switcher-title {
+  flex: 1 1 auto;
   color: var(--ink);
   font-weight: 600;
   min-width: 0;
@@ -279,9 +282,13 @@
   transition: transform 120ms ease;
 }
 
-.shell-switcher-fold:hover {
+.shell-switcher-fold:hover:not(:disabled) {
   background: var(--chip);
   color: var(--ink);
+}
+
+.shell-switcher-fold:disabled {
+  cursor: default;
 }
 
 .shell-switcher-fold.folded {
