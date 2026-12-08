@@ -62,5 +62,42 @@ describe("TopNav OS1 switcher layout", () => {
     );
     expect(narrowSticky?.body ?? "").toMatch(/height:\s*auto\b/);
     expect(narrowSticky?.body ?? "").toMatch(/min-height:\s*44px\b/);
+
+    // DoodleBox-scale 40px chrome pills + overflow containment guards.
+    const rootCss = readFileSync(
+      fileURLToPath(new URL("../src/styles.css", import.meta.url)),
+      "utf8",
+    );
+    expect(rootCss).toMatch(/--pill-h:\s*40px;/);
+    expect(rootCss).toMatch(/--topbar:\s*60px;/);
+    expect(rootCss).toMatch(/--r-float:\s*20px;/);
+    expect(bySelector(baseRules, ".bar-cluster")).toMatch(/max-width:\s*100%/);
+    expect(bySelector(baseRules, ".bar-cluster")).toMatch(/min-width:\s*0\b/);
+    expect(bySelector(baseRules, ".canvases-page")).toMatch(/max-width:\s*1280px\b/);
+    expect(bySelector(baseRules, ".canvases-page")).toMatch(/box-sizing:\s*border-box\b/);
+    expect(bySelector(navRules, ".shell-switcher-menu")).toMatch(/max-width:\s*calc\(100vw - var\(--edge\) \* 2\)/);
+    const narrowSwitcher = navRules.find(
+      (r) =>
+        r.selector === ".shell-switcher" &&
+        r.at.some((a) => a.includes("max-width: 639px")),
+    );
+    expect(narrowSwitcher?.body ?? "").toMatch(/position:\s*static\b/);
+    const coarseCluster = touchRules.find(
+      (r) =>
+        r.selector === ".bar-cluster" &&
+        r.at.some((a) => a.includes("pointer: coarse")),
+    );
+    expect(coarseCluster?.body ?? "").toMatch(/height:\s*auto\b/);
+
+    const listCss = readFileSync(
+      fileURLToPath(new URL("../src/components/canvas-list.css", import.meta.url)),
+      "utf8",
+    );
+    const listRules = rules(listCss);
+    expect(bySelector(listRules, ".canvas-grid")).toMatch(/minmax\(min\(280px,\s*100%\),\s*1fr\)/);
+    expect(bySelector(listRules, ".home-search")).toMatch(/max-width:\s*100%/);
+    expect(bySelector(listRules, ".home-search")).toMatch(/min-width:\s*0\b/);
+    expect(bySelector(listRules, ".home-toolbar-right")).toMatch(/flex-wrap:\s*wrap\b/);
+    expect(bySelector(listRules, ".home-space-badge")).toMatch(/text-overflow:\s*ellipsis\b/);
   });
 });
