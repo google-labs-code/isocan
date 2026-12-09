@@ -441,6 +441,20 @@ describe("when words stop being words", () => {
     // …and never so big it reads as a letter somebody typed.
     expect(textMarkSize(4000, 4000, 1)).toBe(TEXT_MARK_MAX);
   });
+
+  it("leaves vertical room for a 1.25em line inside short boxes at every zoom", () => {
+    // Speaker notes under slides (1600x160), sticky notes (320x120), and
+    // single-line captions (320x36) used to draw a 0.8*H font with 0.5em
+    // vertical padding, slicing off the bottom of letters and the ellipsis.
+    for (const [w, h] of [[1600, 160], [320, 120], [320, 36], [200, 80]] as const) {
+      for (const scale of [0.06, 0.08, 0.1, 0.14, 0.22, 0.3]) {
+        const boxScreen = Math.min(w, h) * scale;
+        if (boxScreen < 2) continue;
+        const size = textMarkSize(w, h, scale);
+        expect(size * 1.25, `${w}x${h} at ${scale}`).toBeLessThanOrEqual(boxScreen * 0.85);
+      }
+    }
+  });
 });
 
 /**
