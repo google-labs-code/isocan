@@ -57,6 +57,8 @@ export interface MorphPiece {
     src?: string | undefined;
     /** A few of its classes, so the same card on two slides can find itself. */
     cls?: string | undefined;
+    /** Opt-in sticky chrome (`data-sticky`): stays put on `out` and settles on top on `in`. */
+    sticky?: boolean | undefined;
     x: number;
     y: number;
     w: number;
@@ -71,7 +73,8 @@ export interface MorphScene {
 /** One sample of a piece's motion, as CSS the runtime can hand to `animate`. */
 interface MorphKeyframe {
     offset: number;
-    transform: string;
+    /** Omitted on sticky tracks so the element's own CSS transform stays untouched. */
+    transform?: string | undefined;
     opacity: number;
 }
 /** One piece's animation track: keyframes plus optional timing so fast 2D
