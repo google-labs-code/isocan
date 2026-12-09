@@ -39,6 +39,7 @@ import { iconKindFor } from "../lib/kinds.ts";
 import { useCanEdit } from "../lib/capability.ts";
 import { sendEchoed, useCanvasStore } from "../stores/canvasStore.ts";
 import { useFocusStore } from "../stores/focusStore.ts";
+import { useUiStore } from "../stores/uiStore.ts";
 import { itemThreadsFor } from "../lib/nodechat.ts";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
 import { useTransitionsOn } from "../lib/deckflip.ts";
@@ -122,6 +123,8 @@ export function FocusHeader({
   const chatOpen = useFocusStore((s) => s.chatOpen);
   const toggleChat = useFocusStore((s) => s.toggleChat);
   const setChatOpen = useFocusStore((s) => s.setChatOpen);
+
+  useEffect(() => useUiStore.getState().mountFocusHeader(), []);
 
   const [renaming, setRenaming] = useState(false);
   const [titleDraft, setTitleDraft] = useState(item?.title ?? "");
@@ -661,8 +664,8 @@ export function FocusHeader({
             compact
           />
         )}
-        <ShareButton actor={actor} />
-        <CanvasPresence actor={actor} onIdentity={onIdentity} />
+        <ShareButton actor={actor} surface="focus" />
+        <CanvasPresence actor={actor} onIdentity={onIdentity} surface="focus" />
       </div>
     </div>
   );

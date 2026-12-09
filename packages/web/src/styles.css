@@ -740,6 +740,7 @@ img { height: auto; }
      one that goes. */
   max-height: calc(100dvh - 88px);
   overflow-y: auto; overscroll-behavior: contain;
+  white-space: normal;
 }
 .identity-menu { display: flex; flex-direction: column; gap: 10px; }
 /* IdentityMenu & ShareDialog rules moved to identity-menu.css and share-dialog.css. */

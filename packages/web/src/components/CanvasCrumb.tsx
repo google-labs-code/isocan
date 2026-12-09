@@ -138,14 +138,18 @@ export function CanvasTitle({ actor }: { actor: Actor }) {
 export function CanvasPresence({
   actor,
   onIdentity,
+  surface = "toolbar",
 }: {
   actor: Actor;
   onIdentity: (actor: Actor | null) => void;
+  surface?: "toolbar" | "focus";
 }) {
   const canvas = useCanvasStore((s) => s.record);
   const connection = useCanvasStore((s) => s.connection);
-  const identityOpen = useUiStore((s) => s.identityOpen);
-  const agentInviteOpen = useUiStore((s) => s.agentInviteOpen);
+  const hasFocusHeader = useUiStore((s) => s.focusHeaderCount > 0);
+  const ownsPopover = surface === "focus" || !hasFocusHeader;
+  const identityOpen = useUiStore((s) => s.identityOpen) && ownsPopover;
+  const agentInviteOpen = useUiStore((s) => s.agentInviteOpen) && ownsPopover;
   const activePopover = identityOpen ? "identity" : agentInviteOpen ? "agent" : null;
   const identityRef = useDismissOnOutside<HTMLDivElement>(activePopover !== null, () => {
     const ui = useUiStore.getState();
@@ -207,9 +211,17 @@ export function CanvasPresence({
  * carry it — the canvas bar, full screen and the workbench — and a button
  * that lives in three places is one button or it is three that drift.
  */
-export function ShareButton({ actor }: { actor: Actor }) {
+export function ShareButton({
+  actor,
+  surface = "toolbar",
+}: {
+  actor: Actor;
+  surface?: "toolbar" | "focus";
+}) {
   const canvas = useCanvasStore((s) => s.record);
-  const shareOpen = useUiStore((s) => s.shareOpen);
+  const hasFocusHeader = useUiStore((s) => s.focusHeaderCount > 0);
+  const ownsPopover = surface === "focus" || !hasFocusHeader;
+  const shareOpen = useUiStore((s) => s.shareOpen) && ownsPopover;
   const shareRef = useDismissOnOutside<HTMLDivElement>(shareOpen, () =>
     useUiStore.getState().setShareOpen(false),
   );
