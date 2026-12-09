@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { type Actor, type Space, type SweepReport } from "../../core/src/index.js";
+import { type Actor, type ActorJoins, type Space, type SweepReport } from "../../core/src/index.js";
 import type { Desk } from "./desk.js";
 import type { HomeLinks } from "./home-links.js";
 /** Collaborators handed in from `registerRoutes` for space lifecycle handlers. */
 export interface SpaceCoreRouteScope {
     desk: Desk;
     homes?: HomeLinks;
+    actorJoins: () => Promise<ActorJoins>;
     actingActor: (req: FastifyRequest, said: unknown) => Promise<string | undefined>;
     actorNamed: (actorId: string | undefined) => Promise<Actor | undefined>;
     refuseAgentOwner: (reply: FastifyReply, what: "group" | "space", actorId: string | undefined) => Promise<boolean>;

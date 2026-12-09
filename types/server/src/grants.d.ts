@@ -248,7 +248,7 @@ joined?: ActorJoins, kinds?: ActorKinds): Promise<Capability>;
  * admission is not consulted because a space is not entered: it is a fact
  * about a set of canvases, and a badge holds standing on it directly.
  */
-export declare function heldRungOnSpace(desk: Desk, space: Space, badge: BadgeRecord, asActor?: string | null): Promise<Capability | null>;
+export declare function heldRungOnSpace(desk: Desk, space: Space, badge: BadgeRecord, asActor?: string | null, joined?: ActorJoins): Promise<Capability | null>;
 /**
  * A write met an admission below `edit` (#88, widened by the roles ladder to
  * `read`). 403 with its own code, for `NotAdmittedError`'s reason moved one
