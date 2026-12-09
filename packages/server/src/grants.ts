@@ -497,7 +497,7 @@ export async function heldRung(
     space !== null &&
     (asActor === null ||
       (joined ? resolveActor(joined, asActor) === resolveActor(joined, space.createdBy) : asActor === space.createdBy));
-  if (space && matchesSpaceCreator && claimsActor(claims, space.createdBy)) {
+  if (space && matchesSpaceCreator && claimsActor(claims, space.createdBy, joined)) {
     return "own";
   }
   return held;
@@ -546,7 +546,7 @@ export async function heldRungOnSpace(
     (joined ? resolveActor(joined, asActor) === resolveActor(joined, space.createdBy) : asActor === space.createdBy);
   if (!matchesCreator) return held;
   const claims = await desk.claimsOf(badge.badgeId);
-  return claimsActor(claims, space.createdBy) ? "own" : held;
+  return claimsActor(claims, space.createdBy, joined) ? "own" : held;
 }
 
 /**

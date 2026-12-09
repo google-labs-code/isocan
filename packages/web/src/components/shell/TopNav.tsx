@@ -32,13 +32,13 @@ import {
   MODULE_PAGE_ROUTE,
   MOTION_RENDER_ROUTE,
   atLeast,
+  canManageSpace,
   canvasPath,
   fuzzyMatch,
   isShelved,
   isSpaceLive,
   newCanvasId,
   ownsCanvas,
-  ownsSpace,
   shelvePatch,
   spaceNameRefusal,
   type Actor,
@@ -254,7 +254,7 @@ export function TopNav({
           needCanvases ? listCanvases(signal).catch(() => null) : Promise.resolve(null),
           needSpaces
             ? import("../../lib/api-access.ts")
-                .then((m) => m.listSpaces(signal))
+                .then((m) => m.listSpaces(signal, actor.id))
                 .then((r) => r.spaces)
                 .catch(() => null)
             : Promise.resolve(null),
@@ -266,7 +266,7 @@ export function TopNav({
         // Offline or unreachable — keep existing state quietly.
       }
     },
-    [propCanvases, propSpaces],
+    [propCanvases, propSpaces, actor.id],
   );
 
   // Load workspace membership on canvas mount so the trigger names the right workspace.
@@ -300,7 +300,7 @@ export function TopNav({
   );
 
   const ownedSpaces = useMemo(
-    () => allSpaces.filter((s) => ownsSpace(s, actor.id)),
+    () => allSpaces.filter((s) => canManageSpace(s, actor.id)),
     [allSpaces, actor.id],
   );
 
@@ -409,7 +409,9 @@ export function TopNav({
   const activeGroupKey = activeCanvasId
     ? (currentCanvasSpace?.id ?? "personal")
     : activeSpace === "all"
-      ? null
+      ? allSpaces.length === 0
+        ? "personal"
+        : null
       : activeSpace;
   const activeWorkspaceLabel = currentCanvasSpace?.name ?? PERSONAL_LABEL;
   const activeCanvasTitle =
@@ -479,7 +481,7 @@ export function TopNav({
     try {
       const { createSpace } = await import("../../lib/api-access.ts");
       const { space } = await createSpace(newSpaceName.trim(), actor.id);
-      setFetchedSpaces((prev) => [...prev.filter((s) => s.id !== space.id), space]);
+      setFetchedSpaces((prev) => [...prev.filter((s) => s.id !== space.id), { ...space, capability: "own" }]);
       setNewSpaceOpen(false);
       setNewSpaceName("");
       onSpacesChanged?.();
@@ -502,7 +504,9 @@ export function TopNav({
     try {
       const { renameSpace } = await import("../../lib/api-access.ts");
       const { space } = await renameSpace(spaceId, spaceDraft.trim(), actor.id);
-      setFetchedSpaces((prev) => prev.map((s) => (s.id === space.id ? space : s)));
+      setFetchedSpaces((prev) =>
+        prev.map((s) => (s.id === space.id ? { ...space, capability: space.capability ?? s.capability ?? "own" } : s)),
+      );
       setRenamingSpaceId(null);
       setMenuSpaceId(null);
       onSpacesChanged?.();
@@ -663,7 +667,7 @@ export function TopNav({
   }
 
   const defaultCreateSpaceId =
-    currentCanvasSpace && ownsSpace(currentCanvasSpace, actor.id)
+    currentCanvasSpace && canManageSpace(currentCanvasSpace, actor.id)
       ? currentCanvasSpace.id
       : activeSpace !== "all" && activeSpace !== "personal" && ownedSpaces.some((s) => s.id === activeSpace)
         ? activeSpace
@@ -828,7 +832,6 @@ export function TopNav({
                                 <button
                                   type="button"
                                   className="shell-switcher-row-btn"
-                                  aria-current={isActive ? "page" : undefined}
                                   onClick={() => {
                                     closeDropdown();
                                     go(canvasPath(c.id));
@@ -872,8 +875,8 @@ export function TopNav({
               {grouped.map((group) => {
                 const defaultCollapsed = group.key !== activeGroupKey;
                 const isCollapsed = !trimmedQuery && (foldOverrides[group.key] ?? defaultCollapsed);
-                const canManageSpace = group.space !== null && ownsSpace(group.space, actor.id);
-                const canAddInGroup = canCreate && (group.space === null || canManageSpace);
+                const canManage = group.space !== null && canManageSpace(group.space, actor.id);
+                const canAddInGroup = canCreate && (group.space === null || canManage);
                 const spaceId = group.space?.id ?? null;
 
                 return (
@@ -914,7 +917,7 @@ export function TopNav({
                         <span className="shell-switcher-group-name">{group.label}</span>
                       </button>
 
-                      {canManageSpace && spaceId && (
+                      {canManage && spaceId && (
                         <button
                           type="button"
                           className="shell-switcher-icon-btn"

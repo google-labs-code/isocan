@@ -646,10 +646,17 @@ export interface Space {
   capability?: Capability;
 }
 
-/** Is this actor an owner of the space — either its creator or holding an
- * `own` capability reported by the home (co-owner grant or folded identity)? */
-export function ownsSpace(space: { createdBy: string; capability?: Capability }, actorId: string): boolean {
-  return space.capability === "own" || space.createdBy === actorId;
+/** Is this actor the one who made the space? The same reading `ownsCanvas`
+ * makes of `createdBy`, so the floor is one rule on two kinds of thing. */
+export function ownsSpace(space: { createdBy: string }, actorId: string): boolean {
+  return space.createdBy === actorId;
+}
+
+/** May this actor manage the space (add canvases, rename, share, delete)?
+ * True for its creator and for anyone holding an `own` capability reported by
+ * the home (co-owner grant or folded creator identity). */
+export function canManageSpace(space: { createdBy: string; capability?: Capability }, actorId: string): boolean {
+  return space.capability === "own" || ownsSpace(space, actorId);
 }
 
 /** Is this space still standing? */

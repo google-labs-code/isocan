@@ -66,12 +66,17 @@ export function registerSpaceCoreRoutes(app: FastifyInstance, scope: SpaceCoreRo
   app.get(SPACES_ROUTE, async (req, reply) => {
     const stuck = refuseAmbiguousHome(reply, homes, "list spaces");
     if (stuck) return stuck;
+    const rawActorId = (req.query as { actorId?: unknown }).actorId;
+    const asActor = typeof rawActorId === "string" && rawActorId.trim() !== "" ? rawActorId.trim() : null;
     const home = homes?.homeScoped() ?? null;
-    if (home) return home.spaces();
+    if (home) return home.spaces(asActor ?? undefined);
+    const joined = await actorJoins();
     const spaces: Space[] = [];
     for (const space of await desk.spacesFor(req.badge!)) {
-      const capability = await heldRungOnSpace(desk, space, req.badge!);
-      if (capability !== null) spaces.push({ ...space, capability });
+      const visible = await heldRungOnSpace(desk, space, req.badge!, null, joined);
+      if (visible === null) continue;
+      const capability = asActor ? await heldRungOnSpace(desk, space, req.badge!, asActor, joined) : visible;
+      spaces.push(capability ? { ...space, capability } : space);
     }
     return { spaces } satisfies SpacesResponse;
   });

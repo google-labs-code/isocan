@@ -337,6 +337,8 @@ describe("TopNav OS1 workspace & canvas switcher pill", () => {
     expect(dialog.querySelector('button[aria-label="Collapse Stitch Bets"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(dialog.querySelector('button[aria-label="Expand Personal"]')?.getAttribute("aria-expanded")).toBe("false");
     expect(dialog.querySelector('button[aria-label="Expand Design"]')?.getAttribute("aria-expanded")).toBe("false");
+    // Only one aria-current="page" (on the canonical workspace row, not duplicated in Recent)
+    expect(dialog.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
 
     // capability="own" enables + and ··· even when createdBy is a folded/different actor id
     expect(dialog.querySelector('button[aria-label="New canvas in Stitch Bets"]')).not.toBeNull();
@@ -396,6 +398,56 @@ describe("TopNav OS1 workspace & canvas switcher pill", () => {
     expect(dialog.querySelector('button[aria-label="Collapse Stitch Bets"]')?.getAttribute("aria-expanded")).toBe("true");
     expect(dialog.querySelector('button[aria-label="Expand Personal"]')?.getAttribute("aria-expanded")).toBe("false");
     expect(dialog.querySelector('button[aria-label="Expand Design"]')?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("ranks Recent by localStorage lastOpenedAt, expands Personal when there are no workspaces, and omits Recent when empty", async () => {
+    const items: Canvas[] = [
+      { ...makeCanvas("prj_newer", "Newer Edit"), updatedAt: "2026-12-09T12:00:00.000Z" },
+      { ...makeCanvas("prj_opened", "Just Opened"), updatedAt: "2026-12-08T08:00:00.000Z" },
+    ];
+    localStorage.setItem(
+      "isocan.canvases.recent",
+      JSON.stringify([{ id: "prj_opened", title: "Just Opened", lastOpenedAt: "2026-12-09T15:00:00.000Z" }]),
+    );
+
+    try {
+      await act(async () => {
+        root.render(
+          h(
+            MemoryRouter,
+            { initialEntries: ["/"] },
+            h(TopNav, { inline: true, actor, spaces: [], canvases: items, activeSpace: "all", onSelectSpace: vi.fn() }),
+          ),
+        );
+      });
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>(".shell-switcher-trigger")!.click();
+      });
+
+      const dialog = host.querySelector(".shell-switcher-menu")!;
+      const recentLabels = [...dialog.querySelectorAll('[data-section="recent"] .shell-switcher-row-label')].map(
+        (el) => el.textContent,
+      );
+      expect(recentLabels).toEqual(["Just Opened", "Newer Edit"]);
+      // No named workspaces → no redundant workspace tags on Recent rows, and Personal starts expanded
+      expect(dialog.querySelector('[data-section="recent"] .shell-switcher-row-space')).toBeNull();
+      expect(dialog.querySelector('button[aria-label="Collapse Personal"]')?.getAttribute("aria-expanded")).toBe("true");
+
+      // Empty canvases → no Recent section and no divider
+      await act(async () => {
+        root.render(
+          h(
+            MemoryRouter,
+            { initialEntries: ["/"] },
+            h(TopNav, { inline: true, actor, spaces: [], canvases: [], activeSpace: "all", onSelectSpace: vi.fn() }),
+          ),
+        );
+      });
+      expect(dialog.querySelector('[data-section="recent"]')).toBeNull();
+      expect(dialog.querySelector(".shell-switcher-divider")).toBeNull();
+    } finally {
+      localStorage.removeItem("isocan.canvases.recent");
+    }
   });
 
   it("rolls back a switcher canvas move and notes it when addToSpace rejects", async () => {

@@ -521,7 +521,10 @@ export function CanvasListPage({
     return map;
   }, [spaces]);
 
-  const mine = useMemo(() => spaces.filter((space) => ownsSpace(space, actor.id)), [spaces, actor.id]);
+  const mine = useMemo(
+    () => spaces.filter((space) => ownsSpace(space, actor.id) || space.capability === "own"),
+    [spaces, actor.id],
+  );
 
   const recentStrip = useMemo(() => {
     if (filtering || activeSpace !== "all") return [];
@@ -1377,7 +1380,7 @@ export function CanvasListPage({
 
       {sections.map(({ key, label, space, canvases: held }) => {
         const isCollapsed = !filtering && collapsedSpaces.includes(key);
-        const canOwnSpace = space !== null && ownsSpace(space, actor.id);
+        const canOwnSpace = space !== null && (ownsSpace(space, actor.id) || space.capability === "own");
         const canCreateHere = space === null || canOwnSpace;
         const isRenaming = space !== null && renamingSpaceId === space.id;
         return (
