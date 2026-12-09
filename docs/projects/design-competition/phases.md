@@ -214,7 +214,7 @@ tenth portrait and fights.
 
 ## Phase 8 — take it away
 
-**Status: PART-DONE.** 2026-09-13 — removing and restoring the source/runtime module leaves the snapshot and log intact; the required container-image walk remains.
+**Status: PART-DONE.** 2026-12-09 — the source workflow proof passed again (67 tests); the required container-image walk could not start because the Docker socket probe timed out and an outside-sandbox retry was unavailable. [Attempt and remaining walk](verification-2026-12-09.md). The September source/runtime removal proof remains the latest removal evidence.
 
 The removal proof, for the largest module yet, by hand and recorded here —
 on a build of the hosted home's own image, since that is where it ships: a
