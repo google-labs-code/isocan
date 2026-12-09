@@ -71,6 +71,7 @@ const makeCanvas = (id: string, title: string, updatedAt = "2026-12-07T20:00:00.
   ({
     id,
     title,
+    description: "",
     createdAt: "2026-12-07T19:00:00.000Z",
     updatedAt,
     createdBy: acme,
@@ -429,5 +430,86 @@ describe("OS1 Home view", () => {
     expect(mocks.addToSpace).toHaveBeenNthCalledWith(1, "spc_target", "cnv_one", acme.id);
     expect(mocks.addToSpace).toHaveBeenNthCalledWith(2, "spc_design", "cnv_one", acme.id);
     expect(host.querySelector(".canvases-error")?.textContent).toContain("put it back in Acme Workspace");
+  });
+
+  it("keeps the Recent card menu open on pointerdown->click so Move to workspace works when the canvas also renders in a section below", async () => {
+    await renderPage();
+
+    // Both Recent and Personal render cnv_two ("Test notes").
+    const recentSection = host.querySelector('section[aria-label="Recent canvases"]')!;
+    const allTriggers = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Actions for Test notes"]');
+    expect(allTriggers.length).toBe(2);
+
+    const recentTrigger = recentSection.querySelector<HTMLButtonElement>('button[aria-label="Actions for Test notes"]')!;
+    const pressAndClick = async (el: HTMLElement) => {
+      await act(async () => {
+        el.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        el.click();
+      });
+    };
+
+    await pressAndClick(recentTrigger);
+    // Only the Recent card's menu opens — the duplicate Personal card stays closed.
+    expect(host.querySelectorAll('.home-card-menu[role="menu"]')).toHaveLength(1);
+    expect(recentSection.querySelector('.home-card-menu[role="menu"]')).not.toBeNull();
+
+    const moveBtn = [...recentSection.querySelectorAll<HTMLButtonElement>(".home-card-menu button")].find((b) =>
+      b.textContent?.includes("Move to workspace"),
+    )!;
+    // Real pointerdown before click must NOT dismiss the menu via useDismissOnOutside.
+    await pressAndClick(moveBtn);
+    const moveList = recentSection.querySelector(".home-card-move-list");
+    expect(moveList).not.toBeNull();
+
+    const targetBtn = [...moveList!.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.trim() === "Acme Workspace",
+    )!;
+    await pressAndClick(targetBtn);
+    await flush();
+    expect(mocks.addToSpace).toHaveBeenCalledWith("spc_design", "cnv_two", acme.id);
+
+    // Clicking outside the open menu still dismisses it.
+    await pressAndClick(recentTrigger);
+    expect(host.querySelectorAll('.home-card-menu[role="menu"]')).toHaveLength(1);
+    await act(async () => {
+      document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    });
+    expect(host.querySelectorAll('.home-card-menu[role="menu"]')).toHaveLength(0);
+
+    // Rename from Recent opens only a single inline editor on that card, not on the Personal duplicate.
+    await pressAndClick(recentTrigger);
+    const renameBtn = [...recentSection.querySelectorAll<HTMLButtonElement>(".home-card-menu button")].find(
+      (b) => b.textContent?.trim() === "Rename",
+    )!;
+    await pressAndClick(renameBtn);
+    expect(host.querySelectorAll(".home-card-edit")).toHaveLength(1);
+    expect(recentSection.querySelector(".home-card-edit")).not.toBeNull();
+  });
+
+  it("hides Move to workspace when the user owns no workspaces and the canvas is in Personal", async () => {
+    const peer: Actor = { id: "usr_peer", name: "Test Peer" };
+    mocks.spaces = {
+      spaces: [
+        {
+          id: "spc_shared",
+          name: "Shared Studio",
+          createdBy: peer.id,
+          canvasIds: [],
+          createdAt: "2026-12-07T18:00:00.000Z",
+        },
+      ],
+    } as unknown as SpacesResponse;
+    await renderPage();
+
+    const recentSection = host.querySelector('section[aria-label="Recent canvases"]')!;
+    const trigger = recentSection.querySelector<HTMLButtonElement>('button[aria-label="Actions for Test notes"]')!;
+    await act(async () => {
+      trigger.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      trigger.click();
+    });
+    const labels = [...recentSection.querySelectorAll<HTMLButtonElement>(".home-card-menu button")].map((b) =>
+      b.textContent?.trim(),
+    );
+    expect(labels).not.toContain("Move to workspace…");
   });
 });

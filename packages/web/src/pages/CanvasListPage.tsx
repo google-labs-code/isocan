@@ -282,18 +282,19 @@ export function CanvasListPage({
   const sharingRef = useDismissOnOutside<HTMLDivElement>(sharing !== null, () => setSharing(null));
   const [over, setOver] = useState<string | null | undefined>(undefined);
 
-  const [menuCanvasId, setMenuCanvasId] = useState<string | null>(null);
+  const [menuCardKey, setMenuCardKey] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
-  const cardMenuRef = useDismissOnOutside<HTMLDivElement>(menuCanvasId !== null, () => {
-    setMenuCanvasId(null);
+  const cardMenuRef = useDismissOnOutside<HTMLDivElement>(menuCardKey !== null, () => {
+    setMenuCardKey(null);
     setConfirmingDelete(null);
     setMoving(null);
   });
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const bulkMoveRef = useDismissOnOutside<HTMLDivElement>(bulkMoveOpen, () => setBulkMoveOpen(false));
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -585,7 +586,7 @@ export function CanvasListPage({
   async function move(canvas: Canvas, to: Space | null): Promise<void> {
     const from = spaceOf.get(canvas.id) ?? null;
     setMoving(null);
-    setMenuCanvasId(null);
+    setMenuCardKey(null);
     setSpaceNote(null);
     if ((from?.id ?? null) === (to?.id ?? null)) return;
     const outcome = await moveCanvasBetweenSpaces({
@@ -658,7 +659,7 @@ export function CanvasListPage({
   async function edit(canvas: Canvas, patch: MetaPatch) {
     await sendOp(canvas.id, actor, { type: "project.update", patch });
     setEditing(null);
-    setMenuCanvasId(null);
+    setMenuCardKey(null);
     await refresh();
   }
 
@@ -669,7 +670,7 @@ export function CanvasListPage({
   async function remove(canvas: Canvas) {
     await sendOp(canvas.id, actor, { type: "project.delete" });
     setConfirmingDelete(null);
-    setMenuCanvasId(null);
+    setMenuCardKey(null);
     setSelectedIds((prev) => {
       if (!prev.has(canvas.id)) return prev;
       const next = new Set(prev);
@@ -875,12 +876,13 @@ export function CanvasListPage({
     </div>
   );
 
-  function renderCard(canvas: Canvas) {
+  function renderCard(canvas: Canvas, sectionKey: string) {
+    const cardKey = `${sectionKey}:${canvas.id}`;
     const down = takenDown.get(canvas.id) ?? null;
     const holder = spaceOf.get(canvas.id) ?? null;
     const badgeLabel = holder ? holder.name : PERSONAL_LABEL;
     const isSelected = selectedIds.has(canvas.id);
-    const menuOpen = menuCanvasId === canvas.id;
+    const menuOpen = menuCardKey === cardKey;
     const relTime = ago(canvas.updatedAt, nowMs) || "just now";
     const exactTime = canvas.updatedAt ? new Date(canvas.updatedAt).toLocaleString() : "";
     const isWorking = workingIds.has(canvas.id);
@@ -892,18 +894,18 @@ export function CanvasListPage({
         className={`canvas-card${listLayout ? " is-list" : ""}${justMade === canvas.id ? " just-made" : ""}${
           down ? " taken-down" : ""
         }${isSelected ? " is-selected" : ""}`}
-        key={canvas.id}
+        key={cardKey}
         draggable={!down}
         onDragStart={(e) => {
           e.dataTransfer.setData("text/isocan-canvas", canvas.id);
           e.dataTransfer.effectAllowed = "move";
         }}
       >
-        {editing === canvas.id ? (
+        {editing === cardKey ? (
           <div className="home-card-edit">
             <CanvasEditor
-              title={canvas.title}
-              description={canvas.description}
+              title={canvas.title ?? ""}
+              description={canvas.description ?? ""}
               onSave={(patch) => edit(canvas, patch)}
               onCancel={() => setEditing(null)}
             />
@@ -969,7 +971,7 @@ export function CanvasListPage({
               </Link>
             )}
 
-            <div className="home-card-menu-anchor" ref={menuOpen ? cardMenuRef : undefined}>
+            <div className={`home-card-menu-anchor${menuOpen ? " open" : ""}`} ref={menuOpen ? cardMenuRef : undefined}>
               <button
                 type="button"
                 className="home-card-menu-btn"
@@ -978,7 +980,7 @@ export function CanvasListPage({
                 aria-expanded={menuOpen}
                 onClick={(e) => {
                   e.stopPropagation();
-                  setMenuCanvasId((prev) => (prev === canvas.id ? null : canvas.id));
+                  setMenuCardKey((prev) => (prev === cardKey ? null : cardKey));
                   setConfirmingDelete(null);
                   setMoving(null);
                 }}
@@ -986,29 +988,42 @@ export function CanvasListPage({
                 ···
               </button>
               {menuOpen && (
-                <div className="home-card-menu" role="menu" aria-label="Canvas actions">
+                <div
+                  className="home-card-menu"
+                  role="menu"
+                  aria-label="Canvas actions"
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.stopPropagation();
+                      setMenuCardKey(null);
+                      setConfirmingDelete(null);
+                      setMoving(null);
+                    }
+                  }}
+                >
                   <button
                     type="button"
                     role="menuitem"
                     className="home-card-menu-row"
                     onClick={() => {
-                      setEditing(canvas.id);
-                      setMenuCanvasId(null);
+                      setEditing(cardKey);
+                      setMenuCardKey(null);
                     }}
                   >
                     Rename
                   </button>
-                  {ownsCanvas(canvas, actor.id) && spaces.length > 0 && (
+                  {ownsCanvas(canvas, actor.id) && (mine.length > 0 || holder !== null) && (
                     <button
                       type="button"
                       role="menuitem"
                       className="home-card-menu-row"
-                      onClick={() => setMoving((prev) => (prev === canvas.id ? null : canvas.id))}
+                      aria-expanded={moving === cardKey}
+                      onClick={() => setMoving((prev) => (prev === cardKey ? null : cardKey))}
                     >
                       Move to workspace…
                     </button>
                   )}
-                  {moving === canvas.id && (
+                  {moving === cardKey && (
                     <div className="home-card-move-list">
                       <button
                         type="button"
@@ -1039,7 +1054,7 @@ export function CanvasListPage({
                   >
                     {isShelved(canvas) ? "Unarchive" : "Archive"}
                   </button>
-                  {confirmingDelete === canvas.id ? (
+                  {confirmingDelete === cardKey ? (
                     <button
                       type="button"
                       role="menuitem"
@@ -1053,7 +1068,7 @@ export function CanvasListPage({
                       type="button"
                       role="menuitem"
                       className="home-card-menu-row danger"
-                      onClick={() => setConfirmingDelete(canvas.id)}
+                      onClick={() => setConfirmingDelete(cardKey)}
                     >
                       Delete
                     </button>
@@ -1238,7 +1253,7 @@ export function CanvasListPage({
         <div className="home-bulk-bar" role="region" aria-label="Selected canvases actions">
           <span>{selectedVisible.length} selected</span>
           {mine.length > 0 && ownedSelected.length > 0 && (
-            <div className="identity-anchor">
+            <div className="identity-anchor" ref={bulkMoveRef}>
               <button
                 type="button"
                 className="home-pill-btn"
@@ -1251,7 +1266,7 @@ export function CanvasListPage({
                 Move to workspace…
               </button>
               {bulkMoveOpen && (
-                <div className="home-card-menu">
+                <div className="home-card-menu home-nav-menu">
                   <button type="button" className="home-card-menu-row" onClick={() => void runBulkMove(null)}>
                     {PERSONAL_LABEL}
                   </button>
@@ -1346,7 +1361,7 @@ export function CanvasListPage({
             <h2>Recent</h2>
           </div>
           <div className={`canvas-grid${viewMode === "list" ? " is-list" : ""}`}>
-            {recentStrip.map(renderCard)}
+            {recentStrip.map((canvas) => renderCard(canvas, "recent"))}
           </div>
         </section>
       )}
@@ -1489,7 +1504,7 @@ export function CanvasListPage({
             {!isCollapsed && (
               held.length > 0 ? (
                 <div className={`canvas-grid${viewMode === "list" ? " is-list" : ""}`}>
-                  {held.map(renderCard)}
+                  {held.map((canvas) => renderCard(canvas, key))}
                 </div>
               ) : (
                 <p className="home-empty-space">No canvases yet in {label}.</p>
