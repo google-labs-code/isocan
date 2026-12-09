@@ -193,6 +193,41 @@ describe("a turn in a named agent (phase 3)", () => {
     } finally { tokensOnly.close(); }
   });
 
+  it("reads a prompt result's token lines when the turn streamed no dollars (critique phase 1)", async () => {
+    const agent = await AcpAgentProcess.spawn(
+      { harness: "codex", command: process.execPath, args: [fakeAcp] },
+      { cwd: home, env: { ...process.env, FAKE_ACP_PROMPT_USAGE: "gpt-6-astra", FAKE_ACP_PROMPT_OUTPUT: "10000", FAKE_ACP_PROMPT_CACHED: "20" } },
+    );
+    try {
+      const session = await agent.ensureSession(home, null);
+      const events: { kind: string; usd?: number; tokens?: unknown }[] = [];
+      const answer = await agent.prompt(session.sessionId, "hello", (event) => {
+        if (event.kind === "usage") events.push(event);
+      });
+      expect(events).toEqual([
+        {
+          kind: "usage",
+          tokens: [{ model: "gpt-6-astra", inputTokens: 1000, cachedReadTokens: 20, cachedWriteTokens: 0, outputTokens: 10000 }],
+        },
+      ]);
+      expect(answer.stopReason).toBe("end_turn");
+    } finally { agent.close(); }
+
+    // A streamed USD cost is the bill. The result's tokens are not a second one.
+    const priced = await AcpAgentProcess.spawn(
+      { harness: "claude-code", command: process.execPath, args: [fakeAcp] },
+      { cwd: home, env: { ...process.env, FAKE_ACP_USAGE: "0.42", FAKE_ACP_PROMPT_USAGE: "gpt-6-astra" } },
+    );
+    try {
+      const session = await priced.ensureSession(home, null);
+      const events: { kind: string; usd?: number; tokens?: unknown }[] = [];
+      await priced.prompt(session.sessionId, "hello", (event) => {
+        if (event.kind === "usage") events.push(event);
+      });
+      expect(events).toEqual([{ kind: "usage", usd: 0.42 }]);
+    } finally { priced.close(); }
+  });
+
   it("the adapter's environment is a list, not the shell: needs pass, accidents do not, the hook adds", () => {
     const shell: NodeJS.ProcessEnv = {
       PATH: "/usr/bin",
