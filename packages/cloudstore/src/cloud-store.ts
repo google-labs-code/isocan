@@ -429,6 +429,19 @@ export class CloudStore implements Store {
     if (typeof data["takenDownAt"] === "string") return null;
     if (typeof data["purgedAt"] === "string") return null;
     if (!data["project"]) return null;
+    const pending = this.pending.get(id);
+    if (pending) {
+      return {
+        canvas: {
+          items: pending.state.canvas.items,
+          threads: {},
+          trash: [],
+          agents: {},
+          ...(pending.state.canvas.groupCohorts ? { groupCohorts: pending.state.canvas.groupCohorts } : {}),
+        },
+        lastSeq: pending.lastSeq,
+      };
+    }
     const snapshot = await this.readSnapshot(id);
     return {
       canvas: snapshot

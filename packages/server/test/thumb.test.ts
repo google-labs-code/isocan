@@ -238,5 +238,9 @@ describe("GET /api/projects/:id/thumb", () => {
 
     const missing = await fetch(`${base}${canvasThumbRoute("prj_missing")}`, { headers: owner.headers });
     expect(missing.status).toBe(404);
+
+    const traversal = await fetch(`${base}${canvasThumbRoute("../outside")}`, { headers: owner.headers });
+    expect(traversal.status).toBe(404);
+    expect(await daemon.store.readCanvasSnapshot("../outside")).toBeNull();
   });
 });

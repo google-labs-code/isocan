@@ -34,6 +34,7 @@ import type { Store } from "./store.ts";
 const MAX_THUMB_ITEMS = 60;
 const MAX_THUMB_IMAGES = 6;
 const MAX_THUMB_CACHE = 256;
+const SAFE_CANVAS_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
@@ -203,6 +204,9 @@ export function registerThumbRoutes(app: FastifyInstance, engine: Engine, store:
 
   app.get("/api/projects/:id/thumb", async (req, reply) => {
     const { id } = req.params as { id: string };
+    if (!SAFE_CANVAS_ID.test(id) || id.includes("..")) {
+      throw new CanvasNotFoundError(id);
+    }
     const source = engine.peekCanvas(id) ?? (await store.readCanvasSnapshot(id));
     if (!source) {
       cache.delete(id);

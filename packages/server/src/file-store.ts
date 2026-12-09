@@ -260,11 +260,15 @@ export class FileStore implements Store {
   }
 
   async readCanvasSnapshot(id: string): Promise<{ canvas: CanvasContents; lastSeq: number } | null> {
-    if ((await this.takenDownAt(id)) !== null) return null;
-    if ((await this.purgedAt(id)) !== null) return null;
-    const record = await readJson<Canvas>(p.canvasMetaFile(this.home, id));
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) || id.includes("..")) return null;
+    const root = path.resolve(p.canvasesDir(this.home));
+    const dir = path.resolve(root, id);
+    if (!dir.startsWith(root + path.sep) || path.dirname(dir) !== root) return null;
+    if ((await readJson<{ at: string }>(path.join(dir, "takendown.json")))?.at) return null;
+    if ((await readJson<{ at: string }>(path.join(dir, "purged.json")))?.at) return null;
+    const record = await readJson<Canvas>(path.join(dir, "project.json"));
     if (!record) return null;
-    const snapshot = await readJson<CanvasSnapshotFile>(p.canvasFile(this.home, id));
+    const snapshot = await readJson<CanvasSnapshotFile>(path.join(dir, "canvas.json"));
     return {
       canvas: snapshot
         ? {

@@ -29,6 +29,11 @@ const MAX_CACHE = 60;
 const MAX_PERSISTED = 40;
 const MAX_IN_FLIGHT = 3;
 const THUMB_STORAGE_KEY = "isocan.home.thumbs.v1";
+const SAFE_KIND = /^[a-z0-9-]+$/;
+
+function normalizeKind(raw: string): string {
+  return SAFE_KIND.test(raw) ? raw : "item";
+}
 
 interface StoredBlock {
   id: string;
@@ -61,7 +66,7 @@ function hydrateBlock(canvasId: string, raw: StoredBlock): MiniBlock {
   const paper = normalizePaperTint(raw.paper);
   return {
     id: raw.id,
-    kind: raw.kind,
+    kind: normalizeKind(raw.kind),
     leftPct: raw.leftPct,
     topPct: raw.topPct,
     widthPct: raw.widthPct,
@@ -197,7 +202,7 @@ function toMiniBlocks(canvasId: string, blocks: readonly CanvasThumbBlock[]): re
     const blobHash = typeof b.blobHash === "string" && b.blobHash.length > 0 ? b.blobHash : null;
     return {
       id: b.id,
-      kind: b.kind,
+      kind: normalizeKind(b.kind),
       leftPct: round1(b.leftPct),
       topPct: round1(b.topPct),
       widthPct: round1(b.widthPct),

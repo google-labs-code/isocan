@@ -138,7 +138,8 @@ export interface Store {
 
   /**
    * Read only the derived canvas snapshot without reading or replaying the
-   * oplog or loading trash, so Home thumbnails never hydrate a full runtime.
+   * oplog (and without populating threads, trash, or agents in the returned
+   * `CanvasContents`), so Home thumbnails never hydrate a full runtime.
    * Returns `null` when absent, deleted, taken down, or purged.
    */
   readCanvasSnapshot(id: string): Promise<{ canvas: CanvasContents; lastSeq: number } | null>;
