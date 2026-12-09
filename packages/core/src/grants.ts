@@ -641,12 +641,22 @@ export interface Space {
   /** A tombstone, like a grant's: the row stays so the id keeps meaning what
    * it meant, and `spaceOf` stops naming it. */
   deletedAt?: string;
+  /** Caller's held capability on this space when returned by `GET /api/spaces`
+   * (accounts for co-owner grants and folded/claimed identities on the badge). */
+  capability?: Capability;
 }
 
 /** Is this actor the one who made the space? The same reading `ownsCanvas`
  * makes of `createdBy`, so the floor is one rule on two kinds of thing. */
 export function ownsSpace(space: { createdBy: string }, actorId: string): boolean {
   return space.createdBy === actorId;
+}
+
+/** May this actor manage the space (add canvases, rename, share, delete)?
+ * True for its creator and for anyone holding an `own` capability reported by
+ * the home (co-owner grant or folded creator identity). */
+export function canManageSpace(space: { createdBy: string; capability?: Capability }, actorId: string): boolean {
+  return space.capability === "own" || ownsSpace(space, actorId);
 }
 
 /** Is this space still standing? */

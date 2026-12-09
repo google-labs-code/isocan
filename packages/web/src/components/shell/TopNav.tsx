@@ -32,13 +32,13 @@ import {
   MODULE_PAGE_ROUTE,
   MOTION_RENDER_ROUTE,
   atLeast,
+  canManageSpace,
   canvasPath,
   fuzzyMatch,
   isShelved,
   isSpaceLive,
   newCanvasId,
   ownsCanvas,
-  ownsSpace,
   shelvePatch,
   spaceNameRefusal,
   type Actor,
@@ -47,6 +47,7 @@ import {
 } from "@isocan/core";
 import { listCanvases, sendOp } from "../../lib/api.ts";
 import { useDismissOnOutside } from "../../lib/dismiss.ts";
+import { readRecents } from "../../lib/recents.ts";
 import { sendEchoed, useCanvasStore } from "../../stores/canvasStore.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { HomeGlyph } from "../Glyphs.tsx";
@@ -54,6 +55,8 @@ import { HomeGlyph } from "../Glyphs.tsx";
 const SettingsShell = lazy(() => import("./SettingsShell.tsx"));
 
 const PERSONAL_LABEL = "Personal";
+const RECENT_GROUP_KEY = "__recent__";
+const SWITCHER_RECENT_LIMIT = 4;
 
 /** Virtual filter target representing ungrouped canvases ("Personal") or all workspaces on Home. */
 export type WorkspaceSelection = "all" | "personal" | string;
@@ -98,6 +101,13 @@ export interface TopNavProps {
 const FOLDER_ICON = (
   <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
     <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h3l1.3 1.5h4.7A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z" />
+  </svg>
+);
+
+const CLOCK_ICON = (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <circle cx="8" cy="8" r="5.5" />
+    <path d="M8 5v3.2l2.1 1.3" />
   </svg>
 );
 
@@ -183,7 +193,7 @@ export function TopNav({
   const [query, setQuery] = useState("");
   const [fetchedCanvases, setFetchedCanvases] = useState<Canvas[]>([]);
   const [fetchedSpaces, setFetchedSpaces] = useState<Space[]>([]);
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [foldOverrides, setFoldOverrides] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -220,6 +230,7 @@ export function TopNav({
   const closeDropdown = useCallback(() => {
     setOpen(false);
     setQuery("");
+    setFoldOverrides({});
     resetMenus();
   }, [resetMenus]);
 
@@ -243,7 +254,7 @@ export function TopNav({
           needCanvases ? listCanvases(signal).catch(() => null) : Promise.resolve(null),
           needSpaces
             ? import("../../lib/api-access.ts")
-                .then((m) => m.listSpaces(signal))
+                .then((m) => m.listSpaces(signal, actor.id))
                 .then((r) => r.spaces)
                 .catch(() => null)
             : Promise.resolve(null),
@@ -255,7 +266,7 @@ export function TopNav({
         // Offline or unreachable — keep existing state quietly.
       }
     },
-    [propCanvases, propSpaces],
+    [propCanvases, propSpaces, actor.id],
   );
 
   // Load workspace membership on canvas mount so the trigger names the right workspace.
@@ -289,7 +300,7 @@ export function TopNav({
   );
 
   const ownedSpaces = useMemo(
-    () => allSpaces.filter((s) => ownsSpace(s, actor.id)),
+    () => allSpaces.filter((s) => canManageSpace(s, actor.id)),
     [allSpaces, actor.id],
   );
 
@@ -310,6 +321,24 @@ export function TopNav({
   }, [propCanvases, fetchedCanvases, activeCanvasId, record]);
 
   const trimmedQuery = query.trim();
+
+  const recentCanvases = useMemo(() => {
+    if (trimmedQuery || !open) return [];
+    const openedAt = new Map<string, number>();
+    for (const entry of readRecents()) {
+      if (!entry.lastOpenedAt) continue;
+      const ms = Date.parse(entry.lastOpenedAt);
+      if (Number.isFinite(ms)) openedAt.set(entry.id, ms);
+    }
+    const rankOf = (c: Canvas): number => {
+      const opened = openedAt.get(c.id) ?? 0;
+      const updated = c.updatedAt ? Date.parse(c.updatedAt) : 0;
+      return Math.max(opened, Number.isFinite(updated) ? updated : 0);
+    };
+    return [...liveCanvases]
+      .sort((a, b) => rankOf(b) - rankOf(a) || (b.updatedAt || "").localeCompare(a.updatedAt || ""))
+      .slice(0, SWITCHER_RECENT_LIMIT);
+  }, [liveCanvases, trimmedQuery, open]);
 
   const filteredCanvases = useMemo(() => {
     const sorted = [...liveCanvases].sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
@@ -377,6 +406,13 @@ export function TopNav({
   }
 
   const currentCanvasSpace = activeCanvasId ? spaceByCanvasId.get(activeCanvasId) ?? null : null;
+  const activeGroupKey = activeCanvasId
+    ? (currentCanvasSpace?.id ?? "personal")
+    : activeSpace === "all"
+      ? allSpaces.length === 0
+        ? "personal"
+        : null
+      : activeSpace;
   const activeWorkspaceLabel = currentCanvasSpace?.name ?? PERSONAL_LABEL;
   const activeCanvasTitle =
     (activeCanvasId && record?.id === activeCanvasId ? record.title : null) ??
@@ -445,7 +481,7 @@ export function TopNav({
     try {
       const { createSpace } = await import("../../lib/api-access.ts");
       const { space } = await createSpace(newSpaceName.trim(), actor.id);
-      setFetchedSpaces((prev) => [...prev.filter((s) => s.id !== space.id), space]);
+      setFetchedSpaces((prev) => [...prev.filter((s) => s.id !== space.id), { ...space, capability: "own" }]);
       setNewSpaceOpen(false);
       setNewSpaceName("");
       onSpacesChanged?.();
@@ -468,7 +504,9 @@ export function TopNav({
     try {
       const { renameSpace } = await import("../../lib/api-access.ts");
       const { space } = await renameSpace(spaceId, spaceDraft.trim(), actor.id);
-      setFetchedSpaces((prev) => prev.map((s) => (s.id === space.id ? space : s)));
+      setFetchedSpaces((prev) =>
+        prev.map((s) => (s.id === space.id ? { ...space, capability: space.capability ?? s.capability ?? "own" } : s)),
+      );
       setRenamingSpaceId(null);
       setMenuSpaceId(null);
       onSpacesChanged?.();
@@ -629,7 +667,7 @@ export function TopNav({
   }
 
   const defaultCreateSpaceId =
-    currentCanvasSpace && ownsSpace(currentCanvasSpace, actor.id)
+    currentCanvasSpace && canManageSpace(currentCanvasSpace, actor.id)
       ? currentCanvasSpace.id
       : activeSpace !== "all" && activeSpace !== "personal" && ownedSpaces.some((s) => s.id === activeSpace)
         ? activeSpace
@@ -747,6 +785,78 @@ export function TopNav({
             )}
 
             <div className="shell-switcher-list">
+              {!trimmedQuery && recentCanvases.length > 0 && (() => {
+                const recentCollapsed = Boolean(foldOverrides[RECENT_GROUP_KEY]);
+                return (
+                  <>
+                    <div className="shell-switcher-group shell-switcher-recent" data-section="recent">
+                      <div className="shell-switcher-group-head">
+                        <button
+                          type="button"
+                          className={`shell-switcher-fold${recentCollapsed ? " folded" : ""}`}
+                          aria-expanded={!recentCollapsed}
+                          aria-label={`${recentCollapsed ? "Expand" : "Collapse"} Recent`}
+                          onClick={() => {
+                            setFoldOverrides((prev) => ({
+                              ...prev,
+                              [RECENT_GROUP_KEY]: !prev[RECENT_GROUP_KEY],
+                            }));
+                          }}
+                        >
+                          {CHEVRON_DOWN}
+                        </button>
+                        <button
+                          type="button"
+                          className="shell-switcher-group-toggle"
+                          aria-expanded={!recentCollapsed}
+                          onClick={() => {
+                            setFoldOverrides((prev) => ({
+                              ...prev,
+                              [RECENT_GROUP_KEY]: !prev[RECENT_GROUP_KEY],
+                            }));
+                          }}
+                        >
+                          {CLOCK_ICON}
+                          <span className="shell-switcher-group-name">Recent</span>
+                        </button>
+                      </div>
+                      {!recentCollapsed &&
+                        recentCanvases.map((c) => {
+                          const isActive = c.id === activeCanvasId;
+                          const label = c.title || "Untitled";
+                          const spaceName =
+                            spaceByCanvasId.get(c.id)?.name ?? (allSpaces.length > 0 ? PERSONAL_LABEL : null);
+                          return (
+                            <div key={`recent:${c.id}`} className="shell-switcher-item">
+                              <div className={`shell-switcher-row${isActive ? " active" : ""}`}>
+                                <button
+                                  type="button"
+                                  className="shell-switcher-row-btn"
+                                  onClick={() => {
+                                    closeDropdown();
+                                    go(canvasPath(c.id));
+                                  }}
+                                >
+                                  <span className="shell-switcher-check">{isActive ? CHECK_ICON : null}</span>
+                                  <span className="shell-switcher-row-label" title={label}>
+                                    {label}
+                                  </span>
+                                  {spaceName && (
+                                    <span className="shell-switcher-row-space" title={spaceName}>
+                                      {spaceName}
+                                    </span>
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                    <div className="shell-switcher-divider" role="separator" />
+                  </>
+                );
+              })()}
+
               {onHome && onSelectSpace && allSpaces.length > 0 && !trimmedQuery && (
                 <button
                   type="button"
@@ -763,9 +873,10 @@ export function TopNav({
               )}
 
               {grouped.map((group) => {
-                const isCollapsed = Boolean(collapsed[group.key]) && !trimmedQuery;
-                const canManageSpace = group.space !== null && ownsSpace(group.space, actor.id);
-                const canAddInGroup = canCreate && (group.space === null || canManageSpace);
+                const defaultCollapsed = group.key !== activeGroupKey;
+                const isCollapsed = !trimmedQuery && (foldOverrides[group.key] ?? defaultCollapsed);
+                const canManage = group.space !== null && canManageSpace(group.space, actor.id);
+                const canAddInGroup = canCreate && (group.space === null || canManage);
                 const spaceId = group.space?.id ?? null;
 
                 return (
@@ -778,7 +889,10 @@ export function TopNav({
                         aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${group.label}`}
                         disabled={Boolean(trimmedQuery)}
                         onClick={() => {
-                          setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                          setFoldOverrides((prev) => ({
+                            ...prev,
+                            [group.key]: !(prev[group.key] ?? defaultCollapsed),
+                          }));
                         }}
                       >
                         {CHEVRON_DOWN}
@@ -792,7 +906,10 @@ export function TopNav({
                             onSelectSpace(spaceId ?? "personal");
                             closeDropdown();
                           } else {
-                            setCollapsed((prev) => ({ ...prev, [group.key]: !prev[group.key] }));
+                            setFoldOverrides((prev) => ({
+                              ...prev,
+                              [group.key]: !(prev[group.key] ?? defaultCollapsed),
+                            }));
                           }
                         }}
                       >
@@ -800,7 +917,7 @@ export function TopNav({
                         <span className="shell-switcher-group-name">{group.label}</span>
                       </button>
 
-                      {canManageSpace && spaceId && (
+                      {canManage && spaceId && (
                         <button
                           type="button"
                           className="shell-switcher-icon-btn"
