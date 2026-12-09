@@ -146,6 +146,7 @@ describe("a slide's twin", () => {
     expect(twin.startsWith("<html><body><h1>Acme</h1><script>")).toBe(true);
     expect(twin.endsWith("</script></body></html>")).toBe(true);
     expect(twin).toContain("isocan:morph:scene");
+    expect(twin).toContain("data-sticky");
     expect(morphTwin("<h1>Acme</h1>").startsWith("<h1>Acme</h1><script>")).toBe(true);
   });
 });

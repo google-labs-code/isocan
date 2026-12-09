@@ -3275,7 +3275,7 @@ without clobbering intervening edits. Ephemeral 30-second soft leases live on
 circuit breaker in `wait` halts agent-to-agent mention loops until a person
 speaks in the thread.
 
-<!-- topic: present | running a room — the slide deck, design sprints -->
+<!-- topic: present | running a room — the slide deck (transitions, data-sticky, data-morph), design sprints -->
 
 ## The slide deck
 
@@ -3328,9 +3328,12 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   the surface stays put, the old slide's pieces poof away (or glide aside, or
   lift off) one after another, and the next slide's pieces arrive the same
   way — a third of a second or so, no 3D. Chrome that sits in the same place
-  on both slides (a footer, a logo) stays pinned, and a big panel the content
-  sits on counts as background. Between two screens they move each piece;
-  for anything else they move the whole slide the same way.
+  on both slides (a footer, a logo) stays pinned automatically, and adding
+  `data-sticky` on any element explicitly flags "don't take this away" — the
+  departing slide keeps it in place while the arriving slide's version settles
+  cleanly on top (even if it uses CSS `transform` or changes its text/width).
+  A big panel the content sits on counts as background. Between two screens
+  they move each piece; for anything else they move the whole slide the same way.
 
 **Speaker notes** are text items that point at their slide, kept under it on
 the canvas where the deck is arranged — so a person reads the slide and what
@@ -4635,7 +4638,9 @@ answers only at the canvas's own machine),
 `save <items...>` (write backed items out to that directory — see **Screens
 that become files**; `--force` overwrites one that changed on disk),
 `slides add|rm|show|transition` (the deck full screen flips through — `show` prints the
-address to hand an audience, `transition` picks how it moves),
+address to hand an audience, `transition` picks how it moves; in HTML slides,
+`data-sticky` pins persistent chrome across `poof`/`drift`/`rise` and
+`data-morph="<name>"` pairs elements across `morph`),
 `sprint [show|phase|end|handin|tally]` (the design sprint's clock — derived
 from the Chat's newest `/sprint` line; `phase` calls one, `handin` marks what
 was made for it, `tally` splits human and agent dots),
