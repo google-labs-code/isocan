@@ -18,6 +18,7 @@ import "./AgentDock.css";
 import { useMemo, useState, type CSSProperties } from "react";
 import { roster, type Actor } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
+import { resolveAgentPanelPresence } from "@isocan/core/voice-choreography";
 
 /** Row shape returned by `@isocan/core`'s `roster()`. */
 export type AgentDockRow = ReturnType<typeof roster>[number];
@@ -67,15 +68,26 @@ export interface AgentDockProps {
   hideWhenIdle?: boolean;
   /** Force the dock visible even when idle (e.g. opened via toggle shortcut). */
   forceOpen?: boolean;
+  /** Live voice session active (OS1 ADR 0350 B6 amendment). */
+  liveActive?: boolean;
+  /** Ephemeral session-only `"go away"` tuck back into the panel during Live. */
+  liveTuckedInPanel?: boolean;
+  /** True when an urgent decision/approval requires keeping the dock reachable. */
+  hasUrgentDecision?: boolean;
 }
 
-/** Pure idle predicate for `AgentDock` (OS1 ADR 0350 Q2). */
+/** Pure idle predicate for `AgentDock` (OS1 ADR 0350 Q2 + Live-coupled B6 amendment). */
 export function isAgentDockIdle(input: {
   rowCount: number;
   notificationCount: number;
   hasAuthWarning: boolean;
   openSection: AgentDockSection;
+  liveActive?: boolean;
+  liveTuckedInPanel?: boolean;
+  hasUrgentDecision?: boolean;
 }): boolean {
+  if (input.hasUrgentDecision) return false;
+  if (input.liveActive && input.liveTuckedInPanel) return false;
   return (
     input.rowCount === 0 &&
     input.notificationCount === 0 &&
@@ -99,6 +111,9 @@ export function AgentDock(props: AgentDockProps) {
     gcertStatus,
     hideWhenIdle = true,
     forceOpen = false,
+    liveActive = false,
+    liveTuckedInPanel = false,
+    hasUrgentDecision = false,
   } = props;
   const authHealth = useMemo(
     () => (gcertStatus ? describeGcertStatus(gcertStatus) : null),
@@ -120,6 +135,9 @@ export function AgentDock(props: AgentDockProps) {
       notificationCount: notifications.length,
       hasAuthWarning,
       openSection: initialSection,
+      liveActive,
+      liveTuckedInPanel,
+      hasUrgentDecision,
     })
   ) {
     return null;
@@ -141,6 +159,9 @@ function AgentDockBody({
   onCheckConnection,
   hideWhenIdle = true,
   forceOpen = false,
+  liveActive = false,
+  liveTuckedInPanel = false,
+  hasUrgentDecision = false,
 }: AgentDockProps & { authHealth: ReturnType<typeof describeGcertStatus> | null }) {
   const [storedPromptDock] = usePromptDockPreference();
   const promptDock = promptDockOverride ?? storedPromptDock;
@@ -172,6 +193,11 @@ function AgentDockBody({
   const workingCount = rows.filter((r) => r.state === "working").length;
   const unreadCount = notifications.filter((n) => n.unread !== false).length;
   const hasAuthWarning = Boolean(authHealth && authHealth.level !== "ok");
+  const presence = resolveAgentPanelPresence({
+    liveActive,
+    liveTuckedInPanel,
+    hasUrgentDecision,
+  });
 
   if (
     hideWhenIdle &&
@@ -181,6 +207,9 @@ function AgentDockBody({
       notificationCount: notifications.length,
       hasAuthWarning,
       openSection,
+      liveActive,
+      liveTuckedInPanel,
+      hasUrgentDecision,
     })
   ) {
     return null;
@@ -206,6 +235,7 @@ function AgentDockBody({
       data-side={dockSide}
       data-open-section={openSection ?? "none"}
       data-custom-geometry={panel.customized ? "true" : "false"}
+      data-avatar-state={presence.avatarOnCanvas ? "canvas" : liveActive && liveTuckedInPanel ? "tucked" : "parked"}
       style={customStyle}
     >
       <header

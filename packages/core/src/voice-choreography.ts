@@ -1116,3 +1116,517 @@ export function selectVisualInputsForTurn<T extends { readonly source: VisualInp
     .slice(0, limit)
     .map((entry) => entry.item);
 }
+
+/* -------------------------------------------------------------------------- */
+/* Option/Alt Walkie-Talkie state machine & dwell pointing (OS1 ADR 0359 S2)  */
+/* -------------------------------------------------------------------------- */
+
+/** Hold delay (ms) before Option/Alt enters push-to-talk `held` (ADR 0359 D4). */
+export const HOLD_OPEN_MS = 200;
+/** Hover dwell (ms) before a hovered item is appended to pointed turn scope. */
+export const DWELL_MS = 400;
+/** Pointer movement (px) that cancels an armed talk-key press (lets Option+drag through). */
+export const DRAG_CANCEL_PX = 4;
+/** Grace window (ms) held after releasing Live push-to-talk before re-muting. */
+export const LIVE_RELEASE_TAIL_MS = 250;
+/** Press-and-hold delay (ms) for avatar/mic buttons (longer than a normal click). */
+export const SOURCE_HOLD_MS = 350;
+
+/** Fixed mode captured at press start: one-shot typed dictation when Live is off, or push-to-talk grant in Live. */
+export type TalkMode = "dictation" | "live";
+/** Finite state-machine phases for Option/Alt walkie-talkie and mic/avatar press-and-hold. */
+export type TalkPhase = "idle" | "armed" | "held" | "latched" | "sending" | "cancelled";
+/** Input trigger that started the active walkie-talkie press so keyboard and pointer presses stay isolated. */
+export type TalkSource = "key" | "avatar" | "mic";
+
+/** Pure state snapshot consumed and returned by {@link reduceTalkKey}. */
+export interface TalkKeyState {
+  readonly phase: TalkPhase;
+  readonly mode: TalkMode | null;
+  readonly source: TalkSource | null;
+  readonly pressedAt: number | null;
+  readonly secondTapDown: boolean;
+  /** Pointerdown, wheel, other key, or repeat occurred during this Alt press. */
+  readonly dirty: boolean;
+}
+
+/** Input event stream fed into {@link reduceTalkKey} (keyboard, pointer, drag, focus, and timer ticks). */
+export type TalkKeyEvent =
+  | {
+      readonly type: "altDown";
+      readonly now: number;
+      readonly mode: TalkMode;
+      readonly editable: boolean;
+      readonly modalOpen: boolean;
+      readonly otherModifiers: boolean;
+      readonly repeat: boolean;
+    }
+  | { readonly type: "altUp"; readonly now: number }
+  | { readonly type: "holdElapsed"; readonly now: number }
+  | { readonly type: "otherKey"; readonly key: string }
+  | { readonly type: "enter"; readonly editable: boolean }
+  | { readonly type: "escape" }
+  | { readonly type: "dragStart"; readonly penDrawing: boolean }
+  | { readonly type: "blur"; readonly iframeFocused: boolean }
+  | { readonly type: "visibilityHidden" }
+  | { readonly type: "pointerDown" }
+  | { readonly type: "wheel" }
+  | { readonly type: "externalStop" }
+  | { readonly type: "sourceDown"; readonly source: "avatar" | "mic"; readonly now: number; readonly mode: TalkMode }
+  | { readonly type: "sourceHoldElapsed"; readonly now: number }
+  | { readonly type: "sourceUp"; readonly now: number }
+  | { readonly type: "sourceDrag" }
+  | { readonly type: "sendSettled" }
+  | { readonly type: "micError" }
+  | { readonly type: "reset" };
+
+/** Declarative side effect emitted by {@link reduceTalkKey} for the web/Live host hook to execute. */
+export type TalkKeyEffect =
+  | { readonly type: "startHoldTimer"; readonly ms: number }
+  | { readonly type: "clearHoldTimer" }
+  | { readonly type: "openMic"; readonly kind: "hold" | "latched" }
+  | { readonly type: "stopMicAndSend" }
+  | { readonly type: "cancelMic" }
+  | { readonly type: "beginLiveTalk" }
+  | { readonly type: "endLiveTalk"; readonly discard: boolean }
+  | { readonly type: "toggleLiveMute" }
+  | { readonly type: "preventAltKeyup" }
+  | { readonly type: "captureTarget" }
+  | { readonly type: "clearTurn" }
+  | { readonly type: "notice"; readonly reason: "externalStop" };
+
+/** Transition tuple pairing the next {@link TalkKeyState} with ordered host effects. */
+export interface TalkKeyResult {
+  readonly state: TalkKeyState;
+  readonly effects: readonly TalkKeyEffect[];
+}
+
+/** Construct a fresh idle {@link TalkKeyState} with no active press or dirty flag. */
+export function initialTalkKeyState(): TalkKeyState {
+  return {
+    phase: "idle",
+    mode: null,
+    source: null,
+    pressedAt: null,
+    secondTapDown: false,
+    dirty: false,
+  };
+}
+
+/** True when a keyboard event targets the Option/Alt talk key (replaces hold-Space; ADR 0359 D4). */
+export function isTalkKeyEvent(e: { readonly key: string }): boolean {
+  return e.key === "Alt";
+}
+
+/** True when Meta, Ctrl, or Shift is also held alongside Option/Alt. */
+export function hasOtherModifiers(e: {
+  readonly metaKey?: boolean;
+  readonly ctrlKey?: boolean;
+  readonly shiftKey?: boolean;
+}): boolean {
+  return Boolean(e.metaKey || e.ctrlKey || e.shiftKey);
+}
+
+function isPressSource(source: TalkSource | null): boolean {
+  return source === "avatar" || source === "mic";
+}
+
+function holdStartEffects(mode: TalkMode | null): TalkKeyEffect[] {
+  return mode === "live" ? [{ type: "beginLiveTalk" }] : [{ type: "openMic", kind: "hold" }];
+}
+
+function cancelActiveTalkEffects(mode: TalkMode | null): TalkKeyEffect[] {
+  return mode === "live"
+    ? [{ type: "endLiveTalk", discard: true }, { type: "clearTurn" }]
+    : [{ type: "cancelMic" }, { type: "clearTurn" }];
+}
+
+/** Pure reducer for Option/Alt walkie-talkie and mic/avatar press-and-hold (OS1 ADR 0359 D3–D6, D13). */
+export function reduceTalkKey(state: TalkKeyState, event: TalkKeyEvent): TalkKeyResult {
+  if (event.type === "reset") {
+    const effects: TalkKeyEffect[] = [{ type: "clearHoldTimer" }];
+    if (state.mode === "dictation" && (state.phase === "held" || state.phase === "latched")) {
+      effects.push({ type: "cancelMic" });
+    } else if (state.mode === "live" && state.phase === "held") {
+      effects.push({ type: "endLiveTalk", discard: true });
+    }
+    effects.push({ type: "clearTurn" });
+    return { state: initialTalkKeyState(), effects };
+  }
+  if (event.type === "micError") {
+    return { state: initialTalkKeyState(), effects: [{ type: "clearHoldTimer" }, { type: "clearTurn" }] };
+  }
+  if (event.type === "externalStop") {
+    if (state.phase === "armed") {
+      return { state: initialTalkKeyState(), effects: [{ type: "clearHoldTimer" }, { type: "clearTurn" }] };
+    }
+    if (state.mode === "live" && state.phase === "held") {
+      return { state: initialTalkKeyState(), effects: [{ type: "endLiveTalk", discard: true }, { type: "clearTurn" }] };
+    }
+    if (state.mode === "dictation" && (state.phase === "held" || state.phase === "latched")) {
+      return { state: initialTalkKeyState(), effects: [{ type: "clearTurn" }, { type: "notice", reason: "externalStop" }] };
+    }
+    return { state, effects: [] };
+  }
+  const keyEvt = event.type === "altDown" || event.type === "altUp" || event.type === "holdElapsed";
+  const srcEvt =
+    event.type === "sourceDown" ||
+    event.type === "sourceHoldElapsed" ||
+    event.type === "sourceUp" ||
+    event.type === "sourceDrag";
+  if (isPressSource(state.source) && keyEvt) return { state, effects: [] };
+  if (state.source === "key" && srcEvt) return { state, effects: [] };
+
+  switch (state.phase) {
+    case "idle": {
+      if (event.type === "altDown") {
+        if (event.repeat || event.editable || event.modalOpen || event.otherModifiers) {
+          return { state, effects: [] };
+        }
+        return {
+          state: { phase: "armed", mode: event.mode, source: "key", pressedAt: event.now, secondTapDown: false, dirty: false },
+          effects: [{ type: "captureTarget" }, { type: "startHoldTimer", ms: HOLD_OPEN_MS }],
+        };
+      }
+      if (event.type === "sourceDown") {
+        return {
+          state: { phase: "armed", mode: event.mode, source: event.source, pressedAt: event.now, secondTapDown: false, dirty: false },
+          effects: [{ type: "captureTarget" }, { type: "startHoldTimer", ms: SOURCE_HOLD_MS }],
+        };
+      }
+      return { state, effects: [] };
+    }
+    case "armed": {
+      if ((event.type === "holdElapsed" || event.type === "sourceHoldElapsed") && state.dirty) {
+        return { state, effects: [] };
+      }
+      if (event.type === "holdElapsed" && state.source === "key") {
+        return { state: { ...state, phase: "held" }, effects: holdStartEffects(state.mode) };
+      }
+      if (event.type === "sourceHoldElapsed" && isPressSource(state.source)) {
+        return { state: { ...state, phase: "held" }, effects: holdStartEffects(state.mode) };
+      }
+      if (
+        state.source === "key" &&
+        (event.type === "pointerDown" || event.type === "wheel" || (event.type === "altDown" && event.repeat))
+      ) {
+        return state.dirty ? { state, effects: [] } : { state: { ...state, dirty: true }, effects: [] };
+      }
+      if (event.type === "altUp" && state.source === "key") {
+        if (state.dirty) {
+          return { state: initialTalkKeyState(), effects: [{ type: "clearHoldTimer" }, { type: "clearTurn" }] };
+        }
+        if (state.mode === "dictation") {
+          return {
+            state: { ...state, phase: "latched", secondTapDown: false, dirty: false },
+            effects: [{ type: "clearHoldTimer" }, { type: "openMic", kind: "latched" }, { type: "preventAltKeyup" }],
+          };
+        }
+        return {
+          state: initialTalkKeyState(),
+          effects: [{ type: "clearHoldTimer" }, { type: "toggleLiveMute" }, { type: "preventAltKeyup" }, { type: "clearTurn" }],
+        };
+      }
+      if (
+        ((event.type === "sourceUp" || event.type === "sourceDrag") && isPressSource(state.source)) ||
+        event.type === "otherKey" ||
+        event.type === "dragStart" ||
+        event.type === "blur" ||
+        event.type === "visibilityHidden"
+      ) {
+        return { state: initialTalkKeyState(), effects: [{ type: "clearHoldTimer" }, { type: "clearTurn" }] };
+      }
+      return { state, effects: [] };
+    }
+    case "held": {
+      if (event.type === "altUp" && state.source === "key") {
+        if (state.mode === "dictation") {
+          return {
+            state: { ...state, phase: "sending", secondTapDown: false },
+            effects: [{ type: "stopMicAndSend" }, { type: "preventAltKeyup" }],
+          };
+        }
+        return {
+          state: initialTalkKeyState(),
+          effects: [{ type: "endLiveTalk", discard: false }, { type: "preventAltKeyup" }, { type: "clearTurn" }],
+        };
+      }
+      if (event.type === "sourceUp" && isPressSource(state.source)) {
+        if (state.mode === "dictation") {
+          return { state: { ...state, phase: "sending", secondTapDown: false }, effects: [{ type: "stopMicAndSend" }] };
+        }
+        return { state: initialTalkKeyState(), effects: [{ type: "endLiveTalk", discard: false }, { type: "clearTurn" }] };
+      }
+      if (event.type === "dragStart" && event.penDrawing) return { state, effects: [] };
+      if (
+        (event.type === "sourceDrag" && isPressSource(state.source)) ||
+        event.type === "dragStart" ||
+        event.type === "otherKey" ||
+        event.type === "blur" ||
+        event.type === "visibilityHidden" ||
+        event.type === "escape"
+      ) {
+        return { state: initialTalkKeyState(), effects: cancelActiveTalkEffects(state.mode) };
+      }
+      return { state, effects: [] };
+    }
+    case "latched": {
+      if (event.type === "altDown" && state.source === "key") {
+        if (state.secondTapDown) {
+          return event.repeat && !state.dirty ? { state: { ...state, dirty: true }, effects: [] } : { state, effects: [] };
+        }
+        if (event.repeat) return { state, effects: [] };
+        return { state: { ...state, secondTapDown: true, dirty: false }, effects: [] };
+      }
+      if (
+        state.secondTapDown &&
+        !state.dirty &&
+        (event.type === "pointerDown" || event.type === "wheel" || event.type === "otherKey" || event.type === "dragStart")
+      ) {
+        return { state: { ...state, dirty: true }, effects: [] };
+      }
+      if (event.type === "altUp" && state.source === "key") {
+        if (!state.secondTapDown) return { state, effects: [] };
+        if (state.dirty) return { state: { ...state, secondTapDown: false, dirty: false }, effects: [] };
+        return {
+          state: { ...state, phase: "sending", secondTapDown: false },
+          effects: [{ type: "stopMicAndSend" }, { type: "preventAltKeyup" }],
+        };
+      }
+      if (event.type === "enter" && !event.editable) {
+        return { state: { ...state, phase: "sending", secondTapDown: false }, effects: [{ type: "stopMicAndSend" }] };
+      }
+      if (event.type === "escape" || event.type === "visibilityHidden") {
+        return { state: initialTalkKeyState(), effects: [{ type: "cancelMic" }, { type: "clearTurn" }] };
+      }
+      return { state, effects: [] };
+    }
+    case "sending":
+      return event.type === "sendSettled"
+        ? { state: initialTalkKeyState(), effects: [{ type: "clearTurn" }] }
+        : { state, effects: [] };
+    case "cancelled":
+      return { state, effects: [] };
+  }
+}
+
+/** Prefix introducing the ordered inline pointing note attached to walkie-talkie turns. */
+export const POINTING_NOTE_PREFIX = "[Pointing at, in order:";
+
+/** Pure hover-dwell tracker promoting hovered item IDs after `dwellMs` (ADR 0359 D5). */
+export function createDwellTracker(opts: { readonly dwellMs?: number } = {}): {
+  start: (initialId: string | null, now: number) => void;
+  move: (itemId: string | null, now: number) => string | null;
+  tick: (now: number) => string | null;
+  ids: () => string[];
+  reset: () => void;
+} {
+  const dwellMs = Math.max(0, opts.dwellMs ?? DWELL_MS);
+  let added: string[] = [];
+  let seen = new Set<string>();
+  let candidate: string | null = null;
+  let enteredAt = 0;
+
+  const reset = () => {
+    added = [];
+    seen = new Set<string>();
+    candidate = null;
+    enteredAt = 0;
+  };
+  const promote = (now: number): string | null => {
+    if (!candidate || seen.has(candidate) || now - enteredAt < dwellMs) return null;
+    seen.add(candidate);
+    added.push(candidate);
+    return candidate;
+  };
+  return {
+    start(initialId, now) {
+      reset();
+      if (initialId) {
+        seen.add(initialId);
+        added.push(initialId);
+        candidate = initialId;
+        enteredAt = now;
+      }
+    },
+    move(itemId, now) {
+      const norm = itemId || null;
+      if (norm !== candidate) {
+        candidate = norm;
+        enteredAt = now;
+      }
+      return promote(now);
+    },
+    tick: promote,
+    ids: () => [...added],
+    reset,
+  };
+}
+
+/** Merge pointed IDs (first, in dwell order) with selection IDs, deduplicated. */
+export function composeTurnScope(input: {
+  readonly pointedIds: readonly string[];
+  readonly selectionIds: readonly string[];
+}): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of [...input.pointedIds, ...input.selectionIds]) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** Format pointed canvas items into a bounded inline prompt note (`max = 6`). */
+export function formatPointingNote(
+  items: readonly { readonly id: string; readonly title?: string | null }[],
+  ids: readonly string[],
+  max = 6,
+): string {
+  const byId = new Map<string, { readonly id: string; readonly title?: string | null }>();
+  for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
+  const resolved: { readonly id: string; readonly title?: string | null }[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    if (!id || seen.has(id)) continue;
+    const found = byId.get(id);
+    if (found) {
+      seen.add(id);
+      resolved.push(found);
+    }
+  }
+  const cap = Math.max(0, Math.floor(max));
+  if (cap === 0 || resolved.length === 0) return "";
+  const shown = resolved.slice(0, cap);
+  const overflow = resolved.length - shown.length;
+  const parts = shown.map((item) => {
+    const clean = (item.title ?? "").replace(/\s+/g, " ").trim().replace(/"/g, "'").slice(0, 60).trim() || "untitled";
+    return `"${clean}" (item ${item.id})`;
+  });
+  return `${POINTING_NOTE_PREFIX} ${parts.join(", ")}${overflow > 0 ? ` and ${overflow} more` : ""}]`;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Live-coupled single-instance agent presence (OS1 ADR 0350/0346 amendment)  */
+/* -------------------------------------------------------------------------- */
+
+/** Calmer selection dwell (ms) during Live roaming (raised 500 -> 1000 ms, `bdaffad0`). */
+export const LIVE_SELECTION_DWELL_MS = 1_000;
+/** Calmer critically damped spring omega for Live roaming (lowered 14 -> 9, `bdaffad0`). */
+export const LIVE_ROAMING_SPRING_OMEGA = 9;
+
+/** User-selectable avatar movement policies during an active Live session (`roaming` vs `avatar`). */
+export type LiveFloatingMode = "roaming" | "avatar";
+/** Persisted avatar display mode including legacy `"panel"` records read without a migration. */
+export type PersistedPresenceMode = LiveFloatingMode | "panel";
+
+/** Resolve legacy `"panel"` display records onto a valid Live floating mode with zero migration. */
+export function resolveLiveFloatingMode(
+  stored: PersistedPresenceMode | null | undefined,
+  lastFloating: LiveFloatingMode = "roaming",
+): LiveFloatingMode {
+  return stored === "roaming" || stored === "avatar" ? stored : lastFloating;
+}
+
+/**
+ * Compute single-instance avatar & AgentDock visibility (OS1 ADR 0350 B6 amendment):
+ * strictly one avatar instance exists across canvas and panel; `"go away"` sets
+ * session-only `liveTuckedInPanel` without mutating persisted mode; urgent
+ * decisions always remain reachable even when `panelHidden` is true.
+ */
+export function resolveAgentPanelPresence(input: {
+  readonly liveActive: boolean;
+  readonly liveTuckedInPanel?: boolean;
+  readonly panelHidden?: boolean;
+  readonly hasUrgentDecision?: boolean;
+}): {
+  readonly avatarOnCanvas: boolean;
+  readonly showParkedTile: boolean;
+  readonly suppressPassiveCards: boolean;
+  readonly anchorDecisionToAvatar: boolean;
+} {
+  const tucked = Boolean(input.liveActive && input.liveTuckedInPanel);
+  const avatarOnCanvas = Boolean(input.liveActive && !tucked);
+  const showParkedTile = !avatarOnCanvas;
+  const suppressPassiveCards = Boolean(input.panelHidden && !input.hasUrgentDecision);
+  const anchorDecisionToAvatar = Boolean(avatarOnCanvas && input.panelHidden);
+  return { avatarOnCanvas, showParkedTile, suppressPassiveCards, anchorDecisionToAvatar };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Remote steering relay outcome taxonomy (OS1 ADR 0351 D2, `8a9d6186`)       */
+/* -------------------------------------------------------------------------- */
+
+/** Browser/media session lifecycle actions refused over MCP because they require a real user tap (ADR 0351 P1-1). */
+export const REMOTE_RELAY_REFUSED_ACTIONS = ["connect", "resume"] as const;
+
+/** Typed outcome taxonomy for remote browser/media steering calls including `outcome_unknown` (ADR 0351 P1-3). */
+export const REMOTE_RELAY_OUTCOMES = [
+  "ok",
+  "no_tab",
+  "no_live_session",
+  "outcome_unknown",
+  "relay_unavailable",
+  "rate_limited",
+  "text_too_long",
+  "needs_tap",
+  "shared_canvas",
+] as const;
+/** Union of {@link REMOTE_RELAY_OUTCOMES}. */
+export type RemoteRelayOutcome = (typeof REMOTE_RELAY_OUTCOMES)[number];
+
+/** Ordered reasons a subscribed browser tab may decline a remote steering command. */
+export const REMOTE_RELAY_DECLINE_REASONS = [
+  "no_controller",
+  "idle",
+  "duplicate",
+  "lock_busy",
+  "flag_off",
+  "shared_canvas",
+  "needs_tap",
+  "rate_limited",
+  "paused_mutating",
+] as const;
+/** Union of {@link REMOTE_RELAY_DECLINE_REASONS}. */
+export type RemoteRelayDeclineReason = (typeof REMOTE_RELAY_DECLINE_REASONS)[number];
+
+const DECLINE_PRIORITY: Readonly<Record<RemoteRelayDeclineReason, number>> = {
+  no_controller: 1,
+  idle: 2,
+  duplicate: 3,
+  lock_busy: 4,
+  flag_off: 5,
+  shared_canvas: 6,
+  needs_tap: 7,
+  rate_limited: 8,
+  paused_mutating: 9,
+};
+
+/** Pre-flight action gate for remote browser/media steering (ADR 0351 P1-1 & P1-4). */
+export function classifyRemoteRelayAction(input: {
+  readonly action: string;
+  readonly isSharedCanvas: boolean;
+}): { readonly allow: true; readonly mutating: boolean } | { readonly allow: false; readonly outcome: RemoteRelayOutcome } {
+  if (input.isSharedCanvas) return { allow: false, outcome: "shared_canvas" };
+  if (input.action === "connect" || input.action === "resume") {
+    return { allow: false, outcome: "needs_tap" };
+  }
+  return { allow: true, mutating: input.action !== "status" };
+}
+
+/** Pick the highest-signal decline reason when every subscribed tab declines a relay call. */
+export function pickTopRelayDeclineReason(
+  reasons: readonly RemoteRelayDeclineReason[],
+): RemoteRelayDeclineReason {
+  let best: RemoteRelayDeclineReason = "no_controller";
+  let bestPrio = 0;
+  for (const reason of reasons) {
+    const prio = DECLINE_PRIORITY[reason] ?? 0;
+    if (prio > bestPrio) {
+      best = reason;
+      bestPrio = prio;
+    }
+  }
+  return best;
+}

@@ -250,4 +250,29 @@ describe("@isocan/workspace F1 fullscreen, shared privacy gate & Drive ambiguity
     expect(res.candidates[0]?.thumbnailUrl).toBeUndefined();
     expect(res.candidates[1]?.thumbnailUrl).toBe("https://lh3.googleusercontent.com/thumbA");
   });
+
+  it("resolves fullscreen viewer vs inline-edit URLs with Drive read-only & shared privacy gates (OS1 adbbb22b)", async () => {
+    const { resolveWorkspaceFocusTarget, resolveWorkspaceIframeSrc } = await import("../src/core.ts");
+
+    const sheet = resolveWorkspaceFocusTarget(
+      "https://docs.google.com/spreadsheets/d/1234567890ab/edit?resourcekey=rk_9#gid=42",
+    );
+    expect(sheet).toEqual({
+      kind: "sheets",
+      docId: "1234567890ab",
+      iframeViewUrl: "https://docs.google.com/spreadsheets/d/1234567890ab/preview?resourcekey=rk_9#gid=42",
+      iframeEditUrl: "https://docs.google.com/spreadsheets/d/1234567890ab/edit?resourcekey=rk_9&embedded=true#gid=42",
+      canInlineEdit: true,
+      safeOpenUrl: "https://docs.google.com/spreadsheets/d/1234567890ab/edit?resourcekey=rk_9#gid=42",
+    });
+    expect(resolveWorkspaceIframeSrc(sheet!, { canEdit: true, editMode: false })).toBe(sheet!.iframeViewUrl);
+    expect(resolveWorkspaceIframeSrc(sheet!, { canEdit: true, editMode: true })).toBe(sheet!.iframeEditUrl);
+    expect(resolveWorkspaceIframeSrc(sheet!, { canEdit: false, editMode: true })).toBe(sheet!.iframeViewUrl);
+    expect(resolveWorkspaceIframeSrc(sheet!, { canEdit: true, editMode: true, capture: true })).toBe(sheet!.iframeViewUrl);
+    expect(resolveWorkspaceIframeSrc(sheet!, { canEdit: true, editMode: true, isSharedCanvas: true })).toBeNull();
+
+    const drive = resolveWorkspaceFocusTarget("https://drive.google.com/file/d/abcdef123456/view");
+    expect(drive?.canInlineEdit).toBe(false);
+    expect(resolveWorkspaceIframeSrc(drive!, { canEdit: true, editMode: true })).toBe(drive!.iframeViewUrl);
+  });
 });

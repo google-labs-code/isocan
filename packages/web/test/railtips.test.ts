@@ -121,7 +121,7 @@ describe("the tool rail's tooltips", () => {
     // Decided in the markup (no attribute, no pseudo-element) rather than by
     // a `:has()` rule, which `oneblock.test.ts` reads as a stranded state
     // class.
-    expect(rail).toContain('data-tip={t.tool === "pen" && activeTool === "pen" ? undefined : tipText(t.hint, t.more)}');
+    expect(rail).toContain("data-tip={penOpen ? undefined : tipText(t.hint, t.more)}");
     expect(addDoor).toContain("data-tip={open ? undefined :");
     // A press is an answer: the tip goes the moment the button is pressed.
     expect(css).toMatch(/\.tool-btn\[data-tip\]:active::after,\s*\.tool-btn\[data-tip\]:active::before \{ opacity: 0;/);

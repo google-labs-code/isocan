@@ -19,7 +19,7 @@ import type { InspectorFacts, WebModule } from "@isocan/core";
 import {
   WORKSPACE_PROPS,
   WORKSPACE_SYNC_ROUTE,
-  buildWorkspaceEmbedUrls,
+  resolveWorkspaceFocusTarget,
   workspaceModule,
   type WorkspaceSyncResponse,
 } from "./core.ts";
@@ -28,7 +28,7 @@ export function WorkspaceInspector({ canvasId, item, host }: InspectorFacts) {
   const url = item.properties[WORKSPACE_PROPS.url];
   const kind = item.properties[WORKSPACE_PROPS.kind];
   const syncedAt = item.properties[WORKSPACE_PROPS.syncedAt];
-  const safeEmbed = url ? buildWorkspaceEmbedUrls(url) : null;
+  const focusTarget = url ? resolveWorkspaceFocusTarget(url) : null;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -62,9 +62,9 @@ export function WorkspaceInspector({ canvasId, item, host }: InspectorFacts) {
       <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px" }}>
         <div>
           <strong>{kind ? kind.toUpperCase() : "Workspace"}</strong>{" "}
-          {safeEmbed ? (
-            <a href={safeEmbed.openUrl} target="_blank" rel="noopener noreferrer">
-              Open source ↗
+          {focusTarget ? (
+            <a href={focusTarget.safeOpenUrl} target="_blank" rel="noopener noreferrer">
+              {focusTarget.canInlineEdit ? "Edit source ↗" : "Open source ↗"}
             </a>
           ) : null}
         </div>

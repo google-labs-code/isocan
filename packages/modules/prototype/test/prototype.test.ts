@@ -345,4 +345,99 @@ describe("@isocan/prototype server route", () => {
     ).toBe(false);
     expect(shouldShowVideoBuildPrototype({ properties: {} }, { hasCaptureProvenanceEdge: true })).toBe(true);
   });
+
+  it("supports always-live surface modes, reversible priorWorkingView graduation, and MagicTools target modes (ADR 0360)", async () => {
+    const {
+      ACTION_OUTPUT_MODES,
+      CONTROL_TARGET_MODES,
+      PRIOR_WORKING_VIEW_MAX_BYTES,
+      PROTOTYPE_SURFACE_MODES,
+      WORKING_VIEW_ARCHETYPES,
+      WORKING_VIEW_BLOCKS,
+      WORKING_VIEW_DEFAULT_SIZES,
+      buildGraduationPriorWorkingView,
+      isAlwaysLivePrototypeSurface,
+      normalizePriorWorkingView,
+      resolveMagicToolTargets,
+      sanitizeMagicToolForLibrary,
+    } = await import("../src/core.ts");
+
+    expect(PROTOTYPE_SURFACE_MODES).toEqual(["prototype", "working_view", "magic_tool", "dashboard"]);
+    expect(WORKING_VIEW_ARCHETYPES).toContain("analytics");
+    expect(WORKING_VIEW_BLOCKS).toHaveLength(8);
+    expect(WORKING_VIEW_DEFAULT_SIZES.gallery).toEqual({ width: 760, height: 600 });
+    expect(CONTROL_TARGET_MODES).toEqual(["follow_selection", "pinned", "create_new"]);
+    expect(ACTION_OUTPUT_MODES).toEqual(["apply_in_place", "branch_variant", "create_new"]);
+
+    expect(isAlwaysLivePrototypeSurface({ properties: {} })).toBe(false);
+    expect(isAlwaysLivePrototypeSurface({ properties: { "prototype.surfaceMode": "prototype" } })).toBe(false);
+    expect(isAlwaysLivePrototypeSurface({ properties: { "prototype.surfaceMode": "working_view" } })).toBe(true);
+    expect(isAlwaysLivePrototypeSurface({ properties: { "prototype.surfaceMode": "magic_tool" } })).toBe(true);
+    expect(isAlwaysLivePrototypeSurface({ properties: { "prototype.surfaceMode": "dashboard" } })).toBe(true);
+
+    const backup = buildGraduationPriorWorkingView({
+      workingView: { archetype: "comparison", title: "Acme Matrix" },
+      workingViewState: { starredIds: ["a"] },
+      now: 123,
+    });
+    expect(backup).not.toBeNull();
+    expect(normalizePriorWorkingView(backup)).toEqual({
+      workingView: { archetype: "comparison", title: "Acme Matrix" },
+      workingViewState: { starredIds: ["a"] },
+      graduatedAt: 123,
+    });
+    expect(
+      buildGraduationPriorWorkingView({
+        workingView: { huge: "x".repeat(PRIOR_WORKING_VIEW_MAX_BYTES + 10) },
+      }),
+    ).toBeNull();
+    expect(normalizePriorWorkingView('{"workingView":{"__proto__":{"bad":true}}}')).toBeNull();
+
+    const items = {
+      tool1: { id: "tool1", properties: { kind: "screen" } },
+      doc1: { id: "doc1", properties: { kind: "document" } },
+      img1: { id: "img1", properties: { kind: "image" } },
+    };
+    // Clicking the MagicTool card itself retains lastCompatibleIds in follow_selection mode.
+    expect(
+      resolveMagicToolTargets({
+        toolItemId: "tool1",
+        targetMode: "follow_selection",
+        selectedIds: ["tool1"],
+        lastCompatibleIds: ["doc1"],
+        acceptsKinds: ["document"],
+        items,
+      }),
+    ).toEqual({ targetIds: ["doc1"], nextLastCompatibleIds: ["doc1"] });
+    // Selecting incompatible kind clears targets cleanly.
+    expect(
+      resolveMagicToolTargets({
+        toolItemId: "tool1",
+        targetMode: "follow_selection",
+        selectedIds: ["img1"],
+        lastCompatibleIds: ["doc1"],
+        acceptsKinds: ["document"],
+        items,
+      }),
+    ).toEqual({ targetIds: [], nextLastCompatibleIds: [] });
+    // create_new always yields [].
+    expect(
+      resolveMagicToolTargets({
+        toolItemId: "tool1",
+        targetMode: "create_new",
+        selectedIds: ["doc1"],
+        items,
+      }),
+    ).toEqual({ targetIds: [], nextLastCompatibleIds: [] });
+
+    expect(
+      sanitizeMagicToolForLibrary({
+        title: "Acme Tone Tuner",
+        targetItemIds: ["doc1"],
+        targetNodeIds: ["doc1"],
+        lastOutputItemId: "doc2",
+        lastOutputNodeId: "doc2",
+      }),
+    ).toEqual({ title: "Acme Tone Tuner" });
+  });
 });

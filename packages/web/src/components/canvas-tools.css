@@ -17,6 +17,8 @@
   box-shadow: var(--shadow-glass);
 }
 .tool-rail[data-edge="right"] .ink-well { left: auto; right: calc(100% + 10px); }
+.tool-rail[data-edge="top"] .ink-well { left: 50%; top: calc(100% + 10px); transform: translateX(-50%); }
+.tool-rail[data-edge="bottom"] .ink-well { left: 50%; top: auto; bottom: calc(100% + 10px); transform: translateX(-50%); }
 .ink-sep { width: 1px; align-self: stretch; background: var(--glass-border); }
 
 .tool-rail input, .tool-rail textarea { user-select: text; -webkit-user-select: text; }
