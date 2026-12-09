@@ -574,6 +574,13 @@ export interface Desk extends PersonalDesk {
      * changed shape.
      */
     spacesFor(badge: BadgeRecord): Promise<Space[]>;
+    /**
+     * **The live spaces created by one actor** — tombstones excluded. Bounded to
+     * a single `createdBy == actorId` equality query (never a scan), so a
+     * co-owner renaming a space can be checked against every space the creator
+     * holds without widening the caller's visible list.
+     */
+    spacesCreatedBy(actorId: string): Promise<Space[]>;
     /** Write one, whole — creation, a member added or removed, the tombstone.
      * The id is minted by the caller. */
     putGroup(group: Group): Promise<void>;

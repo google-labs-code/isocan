@@ -19,6 +19,7 @@ import type { AgentActionVerb } from "./handles.js";
 import type { Capability } from "./grants.js";
 import type { ActorColors, ActorJoins, ActorNames } from "./identity.js";
 import type { Actor, Canvas, CanvasContents } from "./model.js";
+import type { Paper } from "./textnode.js";
 import type { ListenEntry } from "./inbox.js";
 import type { ModuleManifest } from "./modules.js";
 import type { NewsDay } from "./whatsnew.js";
@@ -975,6 +976,25 @@ export interface CanvasSnapshotResponse {
      * Absent means edit. */
     capability?: Capability;
 }
+/** One normalized 16:10 miniature block for a Home canvas card preview. */
+export interface CanvasThumbBlock {
+    id: string;
+    kind: string;
+    leftPct: number;
+    topPct: number;
+    widthPct: number;
+    heightPct: number;
+    title: string;
+    blobHash: string | null;
+    paper?: Paper | null;
+}
+/** Lightweight preview returned by `GET /api/projects/:id/thumb`. */
+export interface CanvasThumbResponse {
+    lastSeq: number;
+    blocks: CanvasThumbBlock[];
+}
+/** Route for a lightweight miniature preview without hydrating full canvas state. */
+export declare const canvasThumbRoute: (canvasId: string) => string;
 /**
  * Which copy of isocan is this, and how old is it?
  *

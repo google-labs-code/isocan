@@ -15,7 +15,7 @@
  */
 import type { PersonalSourceRecord } from "./personal-desk.js";
 import type { SourceRequestContext } from "../../core/src/index.js";
-import type { Actor, ActorBindingRecord, ActorClaimOp, ActorColors, ActorJoinOp, ActorJoins, ActorMarks, HomeRefusal, ActorKinds, ActorNames, ActorSetColorOp, ActorSetMarkOp, CanvasSnapshotResponse, LogEntry, Operation, PresenceSession, Canvas, ServerMessage, SlashCommand, UploadTicket } from "../../core/src/index.js";
+import type { Actor, ActorBindingRecord, ActorClaimOp, ActorColors, ActorJoinOp, ActorJoins, ActorMarks, HomeRefusal, ActorKinds, ActorNames, ActorSetColorOp, ActorSetMarkOp, CanvasSnapshotResponse, LogEntry, Operation, PresenceSession, Canvas, CanvasContents, ServerMessage, SlashCommand, UploadTicket } from "../../core/src/index.js";
 import type { BlobUploadRequest, Store } from "./store.js";
 import type { Desk } from "./desk.js";
 import type { HomeDirectory } from "./home-link.js";
@@ -301,6 +301,14 @@ export declare class Engine {
     private birthPersonal;
     listCanvases(): Promise<Canvas[]>;
     getSnapshot(canvasId: string): Promise<CanvasSnapshotResponse>;
+    /**
+     * Return already-warm canvas contents without loading from storage or adding
+     * a runtime to `this.canvases` — used by `GET /api/projects/:id/thumb`.
+     */
+    peekCanvas(canvasId: string): {
+        canvas: CanvasContents;
+        lastSeq: number;
+    } | null;
     /** Chosen identity colors, actor id → hex. Everything absent is derived
      * from the id, so this map is only ever the exceptions — plus one row per
      * folded actor, wearing the person's colour (multi-identity phase 5). */

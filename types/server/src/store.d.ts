@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import type { ActorRegistry, LogEntry, Canvas, CanvasState, PurgeCounts, PurgeHorizon, SlashCommand, UploadTicket } from "../../core/src/index.js";
+import type { ActorRegistry, LogEntry, Canvas, CanvasContents, CanvasState, PurgeCounts, PurgeHorizon, SlashCommand, UploadTicket } from "../../core/src/index.js";
 import type { SummaryEntry } from "../../core/src/semantic-zoom.js";
 import type { Readable } from "node:stream";
 export interface BlobMeta {
@@ -111,6 +111,16 @@ export interface Store {
     createCanvasDir(id: string): Promise<void>;
     canvasExists(id: string): Promise<boolean>;
     load(id: string): Promise<LoadedCanvas | null>;
+    /**
+     * Read only the derived canvas snapshot without reading or replaying the
+     * oplog (and without populating threads, trash, or agents in the returned
+     * `CanvasContents`), so Home thumbnails never hydrate a full runtime.
+     * Returns `null` when absent, deleted, taken down, or purged.
+     */
+    readCanvasSnapshot(id: string): Promise<{
+        canvas: CanvasContents;
+        lastSeq: number;
+    } | null>;
     saveCanvas(canvas: Canvas): Promise<void>;
     /**
      * Repair canvases whose metadata predates the activity stamp, returning how

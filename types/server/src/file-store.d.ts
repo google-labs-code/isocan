@@ -15,7 +15,7 @@
  */
 import type { CanvasLifecycle } from "./store.js";
 import type { Readable } from "node:stream";
-import type { ActorRegistry, LogEntry, Canvas, CanvasState, SlashCommand } from "../../core/src/index.js";
+import type { ActorRegistry, LogEntry, Canvas, CanvasContents, CanvasState, SlashCommand } from "../../core/src/index.js";
 import type { SummaryEntry } from "../../core/src/semantic-zoom.js";
 import type { BlobListing, BlobMeta, BlobUploadRequest, LoadedCanvas, PurgeReport, Store } from "./store.js";
 export declare class FileStore implements Store {
@@ -53,6 +53,10 @@ export declare class FileStore implements Store {
      */
     purgeCanvas(id: string): Promise<PurgeReport>;
     load(id: string): Promise<LoadedCanvas | null>;
+    readCanvasSnapshot(id: string): Promise<{
+        canvas: CanvasContents;
+        lastSeq: number;
+    } | null>;
     /**
      * **Canvases whose metadata predates the stamp, repaired once.**
      *

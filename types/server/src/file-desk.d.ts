@@ -70,6 +70,7 @@ export declare class FileDesk implements Desk {
     space(spaceId: string): Promise<Space | null>;
     spaceOf(canvasId: string): Promise<Space | null>;
     spacesFor(badge: BadgeRecord): Promise<Space[]>;
+    spacesCreatedBy(actorId: string): Promise<Space[]>;
     /** The spaces ledger, which a desk from before roles phase 4 lacks. */
     private spaces;
     seenOf(actorId: string): Promise<SeenMarks>;
