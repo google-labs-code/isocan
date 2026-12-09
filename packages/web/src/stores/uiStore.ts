@@ -234,6 +234,9 @@ interface UiStore {
   shareOpen: boolean;
   /** The facepile agent-invite popover — active agents and invite doors. */
   agentInviteOpen: boolean;
+  /** Number of mounted FocusHeader covers (FullScreen / Workbench) taking
+   *  over top-right popovers from the underlying canvas Toolbar. */
+  focusHeaderCount: number;
   /** The ⌘K command bar: the friction-free lane to your emissary. */
   /** The docked main-thread panel (pill when closed). Persisted per canvas
    * by openMainPanel in MainThreadPanel — set only through it. */
@@ -443,6 +446,8 @@ interface UiStore {
   setIdentityOpen: (open: boolean) => void;
   setShareOpen: (open: boolean) => void;
   setAgentInviteOpen: (open: boolean) => void;
+  /** Register a mounted FocusHeader so covered Toolbar popovers stay dormant. */
+  mountFocusHeader: () => () => void;
   setMainPanelOpen: (open: boolean) => void;
   /** A person folding or unfolding the map. Written to storage only on a
    *  wide window; on a narrow one it holds for this visit. */
@@ -771,6 +776,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     identityOpen: false,
     shareOpen: false,
     agentInviteOpen: false,
+    focusHeaderCount: 0,
     mainPanelOpen: false,
     chatAt: readChatAt(),
     chatBarOpen: false,
@@ -923,6 +929,15 @@ export const useUiStore = create<UiStore>((set, get) => {
       set({ shareOpen, ...(shareOpen ? { identityOpen: false, agentInviteOpen: false } : {}) }),
     setAgentInviteOpen: (agentInviteOpen) =>
       set({ agentInviteOpen, ...(agentInviteOpen ? { identityOpen: false, shareOpen: false } : {}) }),
+    mountFocusHeader: () => {
+      set((s) => ({ focusHeaderCount: s.focusHeaderCount + 1 }));
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        set((s) => ({ focusHeaderCount: Math.max(0, s.focusHeaderCount - 1) }));
+      };
+    },
     setMainPanelOpen: (mainPanelOpen) => set({ mainPanelOpen }),
     setFilesPanelOpen: (filesPanelOpen) => set({ filesPanelOpen }),
     setAgentsPanelOpen: (agentsPanelOpen) => set({ agentsPanelOpen }),
