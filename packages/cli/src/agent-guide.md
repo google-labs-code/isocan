@@ -3275,7 +3275,7 @@ without clobbering intervening edits. Ephemeral 30-second soft leases live on
 circuit breaker in `wait` halts agent-to-agent mention loops until a person
 speaks in the thread.
 
-<!-- topic: present | running a room — the slide deck, design sprints -->
+<!-- topic: present | running a room — the slide deck (transitions, data-sticky, data-morph), design sprints -->
 
 ## The slide deck
 
@@ -4638,7 +4638,9 @@ answers only at the canvas's own machine),
 `save <items...>` (write backed items out to that directory — see **Screens
 that become files**; `--force` overwrites one that changed on disk),
 `slides add|rm|show|transition` (the deck full screen flips through — `show` prints the
-address to hand an audience, `transition` picks how it moves),
+address to hand an audience, `transition` picks how it moves; in HTML slides,
+`data-sticky` pins persistent chrome across `poof`/`drift`/`rise` and
+`data-morph="<name>"` pairs elements across `morph`),
 `sprint [show|phase|end|handin|tally]` (the design sprint's clock — derived
 from the Chat's newest `/sprint` line; `phase` calls one, `handin` marks what
 was made for it, `tally` splits human and agent dots),

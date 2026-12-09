@@ -385,6 +385,7 @@ import {
   slides,
   SLIDE_EMOJI,
   DECK_TRANSITIONS,
+  type DeckTransition,
   deckTransitionHint,
   deckTransitionLabel,
   deckTransitionOf,
@@ -10765,9 +10766,19 @@ slidesCmd
  * two surfaces cannot disagree about what a transition is. No argument is a
  * question: it says what the deck flips with now and lists the rest.
  */
+function slideTransitionTip(motion: DeckTransition): string | null {
+  if (motion === "poof" || motion === "drift" || motion === "rise") {
+    return "HTML slides: add `data-sticky` on persistent chrome (sidebars, footers, headers) so it stays pinned across flips (`isocan --agent-help present`).";
+  }
+  if (motion === "morph") {
+    return 'HTML slides: add `data-morph="<name>"` on matching elements so they travel between slides (`isocan --agent-help present`).';
+  }
+  return null;
+}
+
 slidesCmd
   .command("transition [motion]")
-  .description(`How full screen moves between slides, for everybody watching: ${DECK_TRANSITIONS.join(", ")}`)
+  .description(`How full screen moves between slides, for everybody watching: ${DECK_TRANSITIONS.join(", ")} (HTML hooks: data-sticky, data-morph)`)
   .option("--canvas <canvas>")
   .action(
     run(async (motion: string | undefined, opts: { canvas?: string }, cmd: Command) => {
@@ -10781,16 +10792,25 @@ slidesCmd
         for (const one of DECK_TRANSITIONS) {
           console.log(`${one === now ? "●" : " "} ${one.padEnd(6)} ${isDeckTransition3d(one) ? "3D  " : "    "}${deckTransitionHint(one)}`);
         }
+        console.log('\nHTML slide hooks: `data-sticky` pins persistent chrome across poof/drift/rise; `data-morph="<name>"` pairs elements across morph.');
         return;
       }
       const wanted = motion === "none" ? "cut" : motion;
       if (!isDeckTransition(wanted)) {
         throw new Error(`not a transition: ${motion} — ${DECK_TRANSITIONS.join(", ")}`);
       }
-      if (wanted === now) return console.log(`the deck already flips with ${deckTransitionLabel(now)}`);
+      if (wanted === now) {
+        if (ctx.json) return printJson({ transition: now });
+        console.log(`the deck already flips with ${deckTransitionLabel(now)}`);
+        const tip = slideTransitionTip(now);
+        if (tip) console.log(tip);
+        return;
+      }
       await sendOp(ctx, p.id, { type: "project.update", patch: deckTransitionPatch(wanted) });
       if (ctx.json) return printJson({ transition: wanted });
       console.log(`the deck flips with ${deckTransitionLabel(wanted)} — ${deckTransitionHint(wanted)}`);
+      const tip = slideTransitionTip(wanted);
+      if (tip) console.log(tip);
     }),
   );
 
