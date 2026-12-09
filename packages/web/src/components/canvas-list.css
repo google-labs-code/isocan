@@ -602,6 +602,9 @@
   bottom: var(--space-md);
   z-index: 2;
 }
+.home-card-menu-anchor.open {
+  z-index: var(--z-popover);
+}
 .canvas-card.is-list .home-card-menu-anchor {
   bottom: auto;
   top: 50%;
@@ -678,6 +681,8 @@
   gap: var(--pill-inset);
   padding-left: var(--radius);
   border-left: 1px solid var(--line-soft);
+  max-height: 220px;
+  overflow-y: auto;
 }
 
 .home-card-edit {
