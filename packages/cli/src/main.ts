@@ -10918,12 +10918,20 @@ slidesCmd
           },
           group,
         );
+        const refit = textNodeRefit(existing, body);
         await sendOp(ctx, p.id, { type: "item.update", itemId: existing.id, patch: { title: textTitle(body) } }, group);
+        if (refit) {
+          if (snapshot.project.groupMode === "groups") {
+            await new CanvasGroups(ctx.client, p.id, () => ctx.actor).resize(existing.id, refit);
+          } else {
+            await sendOp(ctx, p.id, { type: "item.resize", itemId: existing.id, ...refit }, group);
+          }
+        }
         if (ctx.json) return printJson({ noteId: existing.id, slideId: slide.id, created: false });
         console.log(`re-worded the notes for "${slide.title}" (${existing.id})`);
         return;
       }
-      const spot = noteSpot(slide);
+      const spot = noteSpot(slide, body);
       const itemId = newItemId();
       await sendOp(ctx, p.id, {
         type: "item.add",

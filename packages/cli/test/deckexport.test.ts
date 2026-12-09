@@ -107,7 +107,16 @@ describe("isocan slides export", () => {
     expect(note.kind).toBe("text");
     const deckRows = await json("slides", "show", "--canvas", C);
     expect(deckRows.map((r: { id: string }) => r.id)).toEqual([itemId]);
-    // Re-wording keeps the one note and stacks a version.
+    // Re-wording keeps the one note, stacks a version, and grows height if the note outgrows 160px.
+    const longNotePath = path.join(home, "long-notes.md");
+    await fs.writeFile(
+      longNotePath,
+      Array.from({ length: 12 }, (_, i) => `- Talking point ${i + 1}`).join("\n"),
+    );
+    const grown = await json("slides", "note", itemId, "--file", longNotePath, "--canvas", C);
+    expect(grown).toEqual({ noteId: made.noteId, slideId: itemId, created: false });
+    const afterGrow = (await json("ls", "--canvas", C)).find((i: { id: string }) => i.id === made.noteId);
+    expect(afterGrow.height).toBeGreaterThan(note.height);
     const again = await json("slides", "note", itemId, "Say hello, then pause.", "--canvas", C);
     expect(again).toEqual({ noteId: made.noteId, slideId: itemId, created: false });
     const listed = await json("slides", "notes", "--canvas", C);

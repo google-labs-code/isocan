@@ -30,7 +30,7 @@ export async function addSpeakerNote(canvasId: string, actor: Actor, slide: Item
   const destination = creationDestination(slide.containerId ?? null);
   const { upload, stagedBlob } = await uploadOrStageTextBlob(canvasId, body, TEXT_MIME, TEXT_FILENAME);
   const itemId = newItemId();
-  const spot = noteSpot(slide);
+  const spot = noteSpot(slide, body);
   await sendCreatedItem(canvasId, actor, {
     type: "item.add",
     ...destination,

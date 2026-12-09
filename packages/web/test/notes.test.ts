@@ -65,6 +65,6 @@ describe("speaker notes", () => {
     expect(menu).toContain('label: "Add speaker notes"');
     expect(menu).toContain('label: "Go to speaker notes"');
     expect(notes).toContain("properties: noteProperties(slide.id)");
-    expect(notes).toContain("const spot = noteSpot(slide);");
+    expect(notes).toContain("const spot = noteSpot(slide, body);");
   });
 });

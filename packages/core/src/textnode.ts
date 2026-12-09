@@ -462,8 +462,18 @@ export function textIsLegible(worldSize: number, scale: number, was?: boolean): 
 export const TEXT_MARK_MAX = 14;
 
 /**
- * Screen-pixel size of the glyph drawn in place of illegible words: most of the node's
- * smaller side, never below 1px, never above `TEXT_MARK_MAX`.
+ * Fraction of the node's shorter side a far-zoom mark may occupy as its font
+ * size. Kept at 0.6 so a single `line-height: 1.2` line (including ~1.21em
+ * ascenders/descenders and the baseline `…` ellipsis) plus `.item`'s 2px
+ * border stays comfortably inside the box at every zoom and never slices the
+ * bottom of the glyphs or the ellipsis off.
+ */
+export const TEXT_MARK_RATIO = 0.6;
+
+/**
+ * Screen-pixel size of the mark drawn in place of illegible words: bounded by
+ * the node's smaller side (`TEXT_MARK_RATIO`), never below 1px, never above
+ * `TEXT_MARK_MAX`.
  */
 export function textMarkSize(
   boxWidth: number,
@@ -471,7 +481,7 @@ export function textMarkSize(
   scale: number,
 ): number {
   const room = Math.min(boxWidth, boxHeight) * scale;
-  return Math.max(1, Math.min(TEXT_MARK_MAX, room * 0.8));
+  return Math.max(1, Math.min(TEXT_MARK_MAX, room * TEXT_MARK_RATIO));
 }
 
 /**
@@ -808,7 +818,7 @@ export function textRefit(
  * box at least as wide as the words' own never needs more height than they
  * do, and a narrower one never needs less.
  */
-function textHeightAt(width: number, body: string, style: TextStyle, face: TextFace, font?: TextFont | null): number {
+export function textHeightAt(width: number, body: string, style: TextStyle, face: TextFace, font?: TextFont | null): number {
   const free = textBox(body, style, face, font);
   const at = measureText(body, style, face, font, width).height;
   return width >= free.width ? Math.min(free.height, at) : Math.max(free.height, at);
