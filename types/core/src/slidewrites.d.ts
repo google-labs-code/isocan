@@ -60,8 +60,11 @@ export declare function notesOn(canvas: CanvasContents): {
     slide: Item;
     note: Item | null;
 }[];
-/** Where a new note lands: under its slide, the slide's width. */
-export declare function noteSpot(slide: Item): {
+/**
+ * Where a new note lands: under its slide, the slide's width, and tall enough
+ * to hold `body` without clipping when `body` is known (at least `NOTE_HEIGHT`).
+ */
+export declare function noteSpot(slide: Item, body?: string): {
     x: number;
     y: number;
     width: number;

@@ -353,8 +353,17 @@ export declare function textIsLegible(worldSize: number, scale: number, was?: bo
  */
 export declare const TEXT_MARK_MAX = 14;
 /**
- * Screen-pixel size of the glyph drawn in place of illegible words: most of the node's
- * smaller side, never below 1px, never above `TEXT_MARK_MAX`.
+ * Fraction of the node's shorter side a far-zoom mark may occupy as its font
+ * size. Kept at 0.6 so a single `line-height: 1.2` line (including ~1.21em
+ * ascenders/descenders and the baseline `…` ellipsis) plus `.item`'s 2px
+ * border stays comfortably inside the box at every zoom and never slices the
+ * bottom of the glyphs or the ellipsis off.
+ */
+export declare const TEXT_MARK_RATIO = 0.6;
+/**
+ * Screen-pixel size of the mark drawn in place of illegible words: bounded by
+ * the node's smaller side (`TEXT_MARK_RATIO`), never below 1px, never above
+ * `TEXT_MARK_MAX`.
  */
 export declare function textMarkSize(boxWidth: number, boxHeight: number, scale: number): number;
 /**
@@ -475,6 +484,21 @@ export declare function textRefit(current: {
     width: number;
     height: number;
 } | null;
+/**
+ * **The height the words need at the width the box HAS** (14 Oct 2026).
+ *
+ * Both `textRefit` and `textNodeFit` used to ask `textBox`, which measures at
+ * the default column — 320 at body — whatever width the node was. An 840-wide
+ * note was refitted to the height of a 320 column (an edit grew it by
+ * hundreds) and `isocan fit` narrowed it to that column outright. A width is
+ * the one thing the words do not decide once somebody chose it, so the height
+ * is measured inside it.
+ *
+ * Clamped against the free estimate so a rounded width cannot add a row: a
+ * box at least as wide as the words' own never needs more height than they
+ * do, and a narrower one never needs less.
+ */
+export declare function textHeightAt(width: number, body: string, style: TextStyle, face: TextFace, font?: TextFont | null): number;
 /**
  * `textRefit` asked of an ITEM, in the look it will have once `patch` lands —
  * the form both surfaces call, so neither re-derives which properties decide
