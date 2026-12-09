@@ -3,7 +3,7 @@
 **11 September 2026.** The implementation walk for [design.md](design.md),
 guided by the acceptance criteria in [journey.md](journey.md).
 
-**Where we are, 30 Sep 2026: phases 1–5 are PART-DONE (the 18 Sep reconciliation below); phase 6 is CLOSED; phase 7 is PART-DONE — the fast path acts on `move` behind an off-by-default switch, and a spoken "undo" in the browser now retracts. What waits is a person: the ten-command microphone walk (`docs/verify/2026-09-30-voice-fast-path-acting.md`), which is also the first reading of the hold, the quiet and the model path's latency. No phase is written after 7; the next measured act (delete, shrink, select or show past n = 30) is a line in `thresholds.ts`, not a phase.**
+**Where we are, 9 Dec 2026: phases 1, 2, 4, 5 are PART-DONE (the 18 Sep reconciliation below); phase 3 is CLOSED (both Gemini Live with session resumption and OpenAI Realtime adapters built and verified); phase 6 is CLOSED; phase 7 is PART-DONE — the fast path acts on `move` behind an off-by-default switch, and a spoken "undo" in the browser now retracts. What waits is a person: the ten-command microphone walk (`docs/verify/2026-09-30-voice-fast-path-acting.md`), which is also the first reading of the hold, the quiet and the model path's latency. No phase is written after 7; the next measured act (delete, shrink, select or show past n = 30) is a line in `thresholds.ts`, not a phase.**
 
 **Where we are (reconciled 18 Sep 2026): most of this walk is built, and it was
 not built in this order.** The system was re-implemented and landed as
@@ -95,7 +95,7 @@ Build the CLI entry point that launches the voice agent as a local process.
 
 ## Phase 3 — Live Cloud Provider Adapters (Gemini Live & OpenAI Realtime)
 
-**Status: PART-DONE, 18 September 2026.** Gemini Live built and verified; the OpenAI Realtime half was designed and not built.
+**Status: CLOSED, 9 December 2026.** Both live cloud provider adapters are built and verified in `packages/voice-agent`: `GeminiLiveBackend` (`packages/voice-agent/src/gemini.ts`) with `sessionResumptionUpdate` handle tracking, proactive `goAway` reconnect and bounded mid-session recovery; `OpenAIRealtimeBackend` (`packages/voice-agent/src/openai.ts`) with Bearer + `OpenAI-Beta: realtime=v1` header auth, `session.update` framing over the shared safe `LIVE_TOOLS` surface, 16 kHz→24 kHz PCM16 resampling (`input_audio_buffer.append`), `conversation.item.create` + `response.create` for text and `function_call_output`, and bounded reconnect recovery; multi-provider key resolution (`GEMINI_API_KEY`, `OPENAI_API_KEY`, `~/.isocan/keys.json`) and `--provider <gemini|openai>` CLI selection. Verified by mock-WebSocket tests in `packages/voice-agent/test/providers.test.ts` and opt-in live handshakes gated on `ISOCAN_LIVE_VOICE_TEST=1` in `packages/voice-agent/test/live-providers.test.ts`.
 
 Implement the real-time WebSocket adapters for Google Gemini and OpenAI.
 
