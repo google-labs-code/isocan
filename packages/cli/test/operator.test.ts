@@ -23,13 +23,14 @@ import {
   CANVAS_GROUPS_FEATURE,
   CLIENT_FEATURES_HEADER,
   DOOR_ROUTE,
+  OPERATOR_DESK_KEY_ATTRIBUTE,
   decodeHandoff,
   formatBadgeToken,
   PROVE_PATH_PREFIX,
   proveSegmentIn,
   type DoorResponse,
 } from "@isocan/core";
-import { type Daemon } from "@isocan/server";
+import { paths, type Daemon } from "@isocan/server";
 import { startDaemon } from "@isocan/server/daemon";
 import { proveInBrowser, summonedRefusal } from "../src/operator.ts";
 import { cliEnv, collect, runCli, spawnCli } from "./cli.ts";
@@ -196,8 +197,8 @@ describe("a real home with no operator, asked by the real verb", () => {
   const cli = (args: string[], port: number) =>
     runCli(args, { cwd: work, env: cliEnv({ ISOCAN_HOME: home, ISOCAN_PORT: String(port), CLAUDE_CODE_SESSION_ID: "s-olu" }) });
 
-  it("says why it has no operator, and EXITS — the phase's last acceptance sentence", async () => {
-    const port = await boot({ auth: null, operators: [] });
+  it("says why it has no operator when neither attester nor desk key exists, and EXITS", async () => {
+    const port = await boot({ auth: null, operators: [], operatorKey: null });
     const out = await cli(["operator", "show", "prj_reported1"], port);
     expect(out.stderr).toMatch(/borrows no attester/);
     expect(out.stderr).toMatch(/ISOCAN_AUTH_PROJECT/);
@@ -251,6 +252,113 @@ describe("a real home with no operator, asked by the real verb", () => {
     expect(printed).toContain(`${PROVE_PATH_PREFIX}/`);
     expect(printed).toMatch(/open this to prove you run/);
   }, 25_000);
+
+  it("works end to end on a home with no attester via desk/operator.key (operator phase 8)", async () => {
+    const port = await boot({ auth: null, operators: [] });
+    const base = `http://127.0.0.1:${port}`;
+    const keyPath = paths.operatorKeyFile(work);
+
+    // Create a canvas as Priya on the self-hosted home.
+    const doorRes = await fetch(`${base}${DOOR_ROUTE}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ carrier: "bearer" }),
+    });
+    const minted = (await doorRes.json()) as DoorResponse;
+    const ownerHeaders = {
+      Authorization: `Bearer ${formatBadgeToken(minted.badgeId, minted.secret!)}`,
+      "Content-Type": "application/json",
+      [CLIENT_FEATURES_HEADER]: CANVAS_GROUPS_FEATURE,
+    };
+    const claimed = await fetch(`${base}/api/ops`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        canvasId: null,
+        op: { type: "actor.claim", sessionKey: "home:usr_priya", as: "usr_priya", name: "Priya" },
+      }),
+    });
+    expect(claimed.ok).toBe(true);
+    const canvasId = "prj_selfhost1";
+    const created = await fetch(`${base}/api/ops`, {
+      method: "POST",
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        canvasId: null,
+        actor: { id: "usr_priya", name: "Priya" },
+        op: { type: "project.create", canvasId, title: "Acme self-hosted" },
+      }),
+    });
+    expect(created.ok).toBe(true);
+
+    // 1. A caller with a DIFFERENT ISOCAN_HOME and no --key-file gets a clear refusal without opening a browser.
+    const noKey = await cli(["operator", "show", canvasId], port);
+    expect(noKey.code).toBe(1);
+    expect(noKey.stderr).toMatch(/desk\/operator\.key/);
+    expect(noKey.stderr).toMatch(/--key-file/);
+    expect(noKey.stdout).not.toContain(PROVE_PATH_PREFIX);
+
+    // 2. Running on the home's own host (ISOCAN_HOME=work): `isocan operator show` works with no extra flags!
+    const hostRun = (args: string[], extra: NodeJS.ProcessEnv = {}) =>
+      runCli(args, {
+        cwd: work,
+        env: cliEnv({ ISOCAN_HOME: work, ISOCAN_PORT: String(port), CLAUDE_CODE_SESSION_ID: "s-olu", ...extra }),
+      });
+
+    const shown = await hostRun(["operator", "show", canvasId]);
+    expect(shown.code, shown.stderr).toBe(0);
+    expect(shown.stdout).toContain("Acme self-hosted");
+    expect(shown.stdout).toContain("Priya");
+    expect(shown.stdout).not.toContain(PROVE_PATH_PREFIX);
+
+    // 3. Remote caller passing --key-file can take down and lift, with honest contact wording.
+    const down = await cli(
+      ["operator", "takedown", canvasId, "--reason", "spam", "--note", "self-hosted test", "--key-file", keyPath],
+      port,
+    );
+    expect(down.code, down.stderr).toBe(0);
+    expect(down.stdout).toContain("Contact the operator of this home.");
+    expect(down.stdout).not.toContain("Write to desk:");
+
+    // 4. Remote caller using ISOCAN_OPERATOR_KEY_FILE can lift and read the ledger.
+    const envRun = (args: string[]) =>
+      runCli(args, {
+        cwd: work,
+        env: cliEnv({
+          ISOCAN_HOME: home,
+          ISOCAN_PORT: String(port),
+          ISOCAN_OPERATOR_KEY_FILE: keyPath,
+          CLAUDE_CODE_SESSION_ID: "s-olu",
+        }),
+      });
+    const lifted = await envRun(["operator", "takedown", canvasId, "--lift"]);
+    expect(lifted.code, lifted.stderr).toBe(0);
+    expect(lifted.stdout).toContain(`${canvasId} is served again`);
+
+    // 5. Wrong key file is refused as not-operator and logged.
+    const wrongPath = path.join(home, "wrong.key");
+    await fs.writeFile(wrongPath, "oprkey_not-the-right-key\n", { mode: 0o600 });
+    const bad = await cli(["operator", "show", canvasId, "--key-file", wrongPath], port);
+    expect(bad.code).toBe(1);
+    expect(bad.stderr).toMatch(/does not match/);
+
+    const logged = await envRun(["operator", "log", "--target", canvasId, "--json"]);
+    expect(logged.code, logged.stderr).toBe(0);
+    const acts = JSON.parse(logged.stdout) as Array<{ act: string; outcome: string; proof: { attribute: string } }>;
+    expect(acts.some((a) => a.act === "show" && a.outcome === "done")).toBe(true);
+    expect(acts.some((a) => a.act === "show" && a.outcome === "not-operator")).toBe(true);
+    expect(acts.some((a) => a.act === "takedown" && a.outcome === "done")).toBe(true);
+    expect(acts.some((a) => a.act === "lift" && a.outcome === "done")).toBe(true);
+    expect(acts.every((a) => a.proof.attribute === OPERATOR_DESK_KEY_ATTRIBUTE)).toBe(true);
+
+    // 6. Summoned agent session is STILL refused even when running with ISOCAN_HOME=work and --key-file.
+    const summoned = await hostRun(["operator", "show", canvasId, "--key-file", keyPath], {
+      ISOCAN_SESSION_ID: "Sonia",
+      ISOCAN_HARNESS: "agent",
+    });
+    expect(summoned.code).toBe(1);
+    expect(summoned.stderr).toMatch(/operator acts need the person who runs this home/);
+  }, 60_000);
 });
 
 /**

@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { promises as fs } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { openInBrowser } from "./browser.ts";
 import { randomBytes } from "node:crypto";
@@ -29,6 +30,7 @@ import {
   grantSubjectOf,
   NO_OPERATOR,
   NO_OPERATOR_PROOF,
+  OPERATOR_DESK_KEY_REASON,
   operatorLookUrl,
   REFUSAL_LIMIT,
   refusalSubjectOf,
@@ -44,6 +46,7 @@ import {
   type SweepReport,
 } from "@isocan/core";
 import { ApiError, DaemonClient, DaemonRoutes } from "@isocan/api";
+import { paths } from "@isocan/server";
 import type { Ctx } from "./ctx.ts";
 import { formatBytes, printJson, printKeyValues, printTable } from "./output.ts";
 import { run } from "./run.ts";
@@ -340,12 +343,14 @@ function refuseInSession(): void {
  * who proved nothing is a home whose proof is not being checked, and a CLI that
  * shrugged at that would be the worst possible place to be quiet.
  */
-async function requireOperatorHome(client: DaemonRoutes, home: string): Promise<void> {
+async function requireOperatorHome(client: DaemonRoutes, home: string): Promise<"attester" | "desk-key"> {
   try {
     await client.operatorLog("");
   } catch (err) {
     if (!(err instanceof ApiError)) throw err;
-    if (err.code === NO_OPERATOR_PROOF) return;
+    if (err.code === NO_OPERATOR_PROOF) {
+      return err.reason === OPERATOR_DESK_KEY_REASON ? "desk-key" : "attester";
+    }
     if (err.code === NO_OPERATOR) throw new Error(err.message);
     if (err.status === 404) {
       throw new Error(
@@ -362,17 +367,70 @@ async function requireOperatorHome(client: DaemonRoutes, home: string): Promise<
 }
 
 /**
+ * **Read the desk operator key for a self-hosted home with no attester**
+ * (operator phase 8; journey 11 step 2).
+ *
+ * Resolution order: explicit `--key-file`, then `ISOCAN_OPERATOR_KEY_FILE`,
+ * then this machine's `<ISOCAN_HOME>/desk/operator.key` ONLY when targeting
+ * this machine's own daemon (`home === ctx.client.base`) so a local key is
+ * never sent to a remote home by accident. Held in memory for one invocation
+ * and never written onto any badge or config file.
+ */
+async function readDeskKey(home: string, ctx: Ctx, keyFile?: string): Promise<string> {
+  const explicit = keyFile?.trim();
+  const fromEnv = process.env["ISOCAN_OPERATOR_KEY_FILE"]?.trim();
+  const targetPath =
+    explicit || fromEnv || (home === ctx.client.base ? paths.operatorKeyFile(ctx.home) : null);
+  const missingHint =
+    `${home} borrows no attester, so operator acts are proved with the key in its desk ` +
+    "directory (desk/operator.key). Pass --key-file <path>, set ISOCAN_OPERATOR_KEY_FILE, " +
+    "or run this command on the home's host with its ISOCAN_HOME.";
+  if (!targetPath) throw new Error(missingHint);
+  let raw: string;
+  try {
+    raw = await fs.readFile(targetPath, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      throw new Error(explicit || fromEnv ? `operator key file not found: ${targetPath}` : missingHint);
+    }
+    if (code === "EACCES" || code === "EPERM") {
+      throw new Error(
+        `cannot read operator key file ${targetPath} — only whoever can read this home's desk ` +
+          "directory may act as its operator.",
+      );
+    }
+    throw err;
+  }
+  const key = raw.trim();
+  if (!key) throw new Error(`operator key file is empty: ${targetPath}`);
+  return key;
+}
+
+/**
  * The proof, for one act, or the refusal that stops before a browser opens.
  *
  * Two refusals, in the order a person meets them. `refuseInSession` is re-asked
  * here as well as at the top of each verb — one spelling called twice rather
  * than two rules, so a phase-2 verb that forgot the early call still refuses
  * before a browser opens. Then the home is asked, because a browser opened at a
- * home with no operator is a page nobody can complete.
+ * home with no operator is a page nobody can complete — and a self-hosted home
+ * with no attester answers `desk-key` so we read `desk/operator.key` instead of
+ * opening a browser.
  */
-async function operatorProof(client: DaemonRoutes, home: string, act: string): Promise<string> {
+async function operatorProof(
+  ctx: Ctx,
+  client: DaemonRoutes,
+  home: string,
+  act: string,
+  keyFile?: string,
+): Promise<string> {
   refuseInSession();
-  await requireOperatorHome(client, home);
+  const mode = await requireOperatorHome(client, home);
+  if (mode === "desk-key") return readDeskKey(home, ctx, keyFile);
+  if (keyFile?.trim()) {
+    throw new Error(`${home} uses an attester rather than a desk key, so --key-file does not apply here.`);
+  }
   const { idToken } = await proveInBrowser({ home, act });
   return idToken;
 }
@@ -476,26 +534,34 @@ export function registerOperator(program: Command, ctxOf: (cmd: Command) => Prom
     .addHelpText(
       "after",
       `
-An operator act is not a canvas act. It is refused unless a person proves, in
-a browser, that their address is one this home's configuration names — freshly,
-for the act the page shows them before it asks anything. Nothing is stored: no
-token on disk, no standing on any badge, nothing an agent could inherit.
+An operator act is not a canvas act. On a home with an attester, it is refused
+unless a person proves, in a browser, that their address is one this home's
+configuration names — freshly, for the act the page shows them before it asks
+anything. On a self-hosted home with no attester, it is proved with the key
+minted at first boot in that home's desk directory (\`desk/operator.key\`),
+passed via \`--key-file\`, \`ISOCAN_OPERATOR_KEY_FILE\`, or read automatically
+when running on the home's own host. Nothing is stored on any badge, so no
+agent can inherit operator standing.
 
 Every act is written into this home's ledger before it answers, and
 \`isocan operator log\` is how the operator reads it back.`,
     );
 
+  const KEY_FILE_HELP =
+    "desk operator key file for a self-hosted home with no attester (or set ISOCAN_OPERATOR_KEY_FILE)";
+
   operatorCommand
     .command("show <canvas>")
     .description("What this home holds under that id — counts, the maker, and nothing else. Changes nothing")
     .option("--home <url>", "the home to prove at; by default, where that canvas lives")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
-      run(async (canvasId: string, opts: { home?: string }, cmd: Command) => {
+      run(async (canvasId: string, opts: { home?: string; keyFile?: string }, cmd: Command) => {
         refuseInSession();
         const ctx = await ctxOf(cmd);
         const home = await operatorHome(ctx, canvasId, opts.home);
         const client = clientAt(ctx, home);
-        const proof = await operatorProof(client, home, `show ${canvasId}`);
+        const proof = await operatorProof(ctx, client, home, `show ${canvasId}`, opts.keyFile);
         const { reach, takedown } = await client.operatorShow(canvasId, proof);
         if (ctx.json) return printJson({ reach, ...(takedown ? { takedown } : {}) });
         printKeyValues({
@@ -554,13 +620,14 @@ Every act is written into this home's ledger before it answers, and
     )
     .requiredOption("--reason <why>", "why you are looking — it goes in the ledger")
     .option("--home <url>", "the home to prove at; by default, where that canvas lives")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
-      run(async (canvasId: string, opts: { reason: string; home?: string }, cmd: Command) => {
+      run(async (canvasId: string, opts: { reason: string; home?: string; keyFile?: string }, cmd: Command) => {
         refuseInSession();
         const ctx = await ctxOf(cmd);
         const home = await operatorHome(ctx, canvasId, opts.home);
         const client = clientAt(ctx, home);
-        const proof = await operatorProof(client, home, `look at ${canvasId}`);
+        const proof = await operatorProof(ctx, client, home, `look at ${canvasId}`, opts.keyFile);
         const { until, token, reach } = await client.operatorLook(canvasId, proof, {
           reason: opts.reason,
         });
@@ -600,11 +667,12 @@ Every act is written into this home's ledger before it answers, and
     .option("--note <text>", "your own note — recorded, and shown to nobody")
     .option("--lift", "bring back a canvas that was taken down")
     .option("--home <url>", "the home to prove at; by default, where that canvas lives")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
       run(
         async (
           canvasId: string,
-          opts: { reason?: string; note?: string; lift?: boolean; home?: string },
+          opts: { reason?: string; note?: string; lift?: boolean; home?: string; keyFile?: string },
           cmd: Command,
         ) => {
           refuseInSession();
@@ -613,9 +681,11 @@ Every act is written into this home's ledger before it answers, and
           const client = clientAt(ctx, home);
           const lifting = opts.lift === true;
           const proof = await operatorProof(
+            ctx,
             client,
             home,
             lifting ? `lift the takedown on ${canvasId}` : `take down ${canvasId}`,
+            opts.keyFile,
           );
           const answer = await client.operatorTakedown(canvasId, proof, {
             ...(opts.reason ? { reason: opts.reason } : {}),
@@ -671,8 +741,9 @@ Every act is written into this home's ledger before it answers, and
     )
     .option("--force", "say that you mean it — a purge is refused without this")
     .option("--home <url>", "the home to prove at; by default, where that canvas lives")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
-      run(async (canvasId: string, opts: { force?: boolean; home?: string }, cmd: Command) => {
+      run(async (canvasId: string, opts: { force?: boolean; home?: string; keyFile?: string }, cmd: Command) => {
         refuseInSession();
         /**
          * **Refused before a browser opens, and before a ledger row**: a person
@@ -691,7 +762,7 @@ Every act is written into this home's ledger before it answers, and
         const ctx = await ctxOf(cmd);
         const home = await operatorHome(ctx, canvasId, opts.home);
         const client = clientAt(ctx, home);
-        const proof = await operatorProof(client, home, `purge ${canvasId} — erase it`);
+        const proof = await operatorProof(ctx, client, home, `purge ${canvasId} — erase it`, opts.keyFile);
         const answer = await client.operatorPurge(canvasId, proof, { force: true });
         if (ctx.json) return printJson(answer);
         const { erased, survives, takedown } = answer;
@@ -732,18 +803,19 @@ Every act is written into this home's ledger before it answers, and
     )
     .option("--yes", "act without asking (the enrolments are left unless --with-enrolments)")
     .option("--home <url>", "the home to prove at; by default, this machine's")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
       run(
         async (
           target: string,
-          opts: { reason?: string; note?: string; withEnrolments?: boolean; yes?: boolean; home?: string },
+          opts: { reason?: string; note?: string; withEnrolments?: boolean; yes?: boolean; home?: string; keyFile?: string },
           cmd: Command,
         ) => {
           refuseInSession();
           const ctx = await ctxOf(cmd);
           const home = await operatorHome(ctx, null, opts.home);
           const client = clientAt(ctx, home);
-          const proof = await operatorProof(client, home, `end ${target}`);
+          const proof = await operatorProof(ctx, client, home, `end ${target}`, opts.keyFile);
           const request = {
             ...(opts.reason ? { reason: opts.reason } : {}),
             ...(opts.note ? { note: opts.note } : {}),
@@ -827,12 +899,13 @@ Every act is written into this home's ledger before it answers, and
     .option("--note <text>", "your own note — recorded, and shown to nobody")
     .option("--bar", "write a bar too: refused at the door whatever the link allows, until an owner lifts it")
     .option("--home <url>", "the home to prove at; by default, where that canvas lives")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
       run(
         async (
           target: string,
           who: string,
-          opts: { reason?: string; note?: string; bar?: boolean; home?: string },
+          opts: { reason?: string; note?: string; bar?: boolean; home?: string; keyFile?: string },
           cmd: Command,
         ) => {
           refuseInSession();
@@ -844,7 +917,7 @@ Every act is written into this home's ledger before it answers, and
           // as a repo. Groups go by id here — the operator is reading a report,
           // and a name is unique only among one owner's groups.
           const subject = who.trim() === LINK ? LINK : normalizeSubject(grantSubjectOf(who));
-          const proof = await operatorProof(client, home, `turn off ${subject} on ${target}`);
+          const proof = await operatorProof(ctx, client, home, `turn off ${subject} on ${target}`, opts.keyFile);
           const answer = await client.operatorRevoke(target, proof, {
             subject,
             ...(opts.reason ? { reason: opts.reason } : {}),
@@ -888,11 +961,12 @@ Every act is written into this home's ledger before it answers, and
     .option("--for <duration>", "how long, like 10m, 24h or 7d (a network defaults to 24h)")
     .option("--lift", "end a refusal that is in force")
     .option("--home <url>", "the home to prove at; by default, this machine's")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .action(
       run(
         async (
           subject: string,
-          opts: { reason?: string; note?: string; for?: string; lift?: boolean; home?: string },
+          opts: { reason?: string; note?: string; for?: string; lift?: boolean; home?: string; keyFile?: string },
           cmd: Command,
         ) => {
           refuseInSession();
@@ -907,9 +981,11 @@ Every act is written into this home's ledger before it answers, and
           const client = clientAt(ctx, home);
           const lifting = opts.lift === true;
           const proof = await operatorProof(
+            ctx,
             client,
             home,
             lifting ? `lift the refusal on ${subject}` : `refuse ${subject}`,
+            opts.keyFile,
           );
           const answer = await client.operatorRefuse(subject, proof, {
             ...(opts.reason ? { reason: opts.reason } : {}),
@@ -927,18 +1003,21 @@ Every act is written into this home's ledger before it answers, and
     .command("log")
     .description("This home's operator ledger, newest first — every act, with what proved it")
     .option("--home <url>", "the home to prove at; by default, this machine's")
+    .option("--key-file <path>", KEY_FILE_HELP)
     .option("--target <id>", "one canvas, badge, actor or address")
     .option("--limit <n>", "how many rows", "50")
     .action(
-      run(async (opts: { home?: string; target?: string; limit?: string }, cmd: Command) => {
+      run(async (opts: { home?: string; keyFile?: string; target?: string; limit?: string }, cmd: Command) => {
         refuseInSession();
         const ctx = await ctxOf(cmd);
         const home = await operatorHome(ctx, opts.target ?? null, opts.home);
         const client = clientAt(ctx, home);
         const proof = await operatorProof(
+          ctx,
           client,
           home,
           opts.target ? `log for ${opts.target}` : "read the log",
+          opts.keyFile,
         );
         const { acts } = await client.operatorLog(proof, {
           ...(opts.target ? { target: opts.target } : {}),

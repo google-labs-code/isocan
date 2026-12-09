@@ -617,6 +617,12 @@ export interface RouteOptions {
    */
   operators?: readonly string[];
   /**
+   * **The desk operator key for a self-hosted home with no attester** (operator
+   * phase 8), or null/absent. Ignored whenever `auth` or `proxyAuth` is set, so
+   * a home with an attester never falls back to a file on disk.
+   */
+  operatorKey?: string | null;
+  /**
    * **How many sockets are open on a canvas right now**, for the reach
    * `isocan operator show` prints. Absent in a caller that wired the routes
    * without a socket layer, and then the number is simply absent rather than
@@ -816,6 +822,9 @@ export function registerRoutes(
    * would invite somebody to make it a lookup that can fail halfway through
    * an act. */
   const operators = options.operators ?? [];
+  /** Desk operator key, honoured only when this home has borrowed no attester
+   * (operator phase 8). */
+  const operatorKey = !auth && !proxyAuth ? (options.operatorKey ?? null) : null;
   /** The one door registry — takedowns and refusals both (operator phases 2
    * and 6). Private and empty when the caller wired none, the honest answer
    * for a home that has taken nothing down and refused nobody. */
@@ -1313,7 +1322,7 @@ export function registerRoutes(
        * reachable.
        */
       if (pathname.startsWith(OPERATOR_API_PREFIX)) {
-        const absence = operatorAbsence(auth, operators, proxyAuth);
+        const absence = operatorAbsence(auth, operators, proxyAuth, operatorKey);
         if (absence) return reply.status(400).send({ error: absence, code: NO_OPERATOR });
       }
       // The door's test, re-asked. One hook rather than a call in each
@@ -3955,7 +3964,7 @@ export function registerRoutes(
   // In `operator-routes.ts`, registered here so the order of registration is
   // the order it always was (cleanup TS-8, 27 Sep 2026).
   registerOperatorRoutes(app, {
-    engine, store, desk, presence, options, auth, signingKeys, operators, refusals,
+    engine, store, desk, presence, options, auth, signingKeys, operators, operatorKey, refusals,
     wakeWatchers, cdnPurgeFor, sweeps, ownerName, sourceMutation, canvasDiscovery,
     barRow, namesTheCreator, creatorOf,
   });

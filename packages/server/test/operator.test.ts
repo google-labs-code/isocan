@@ -23,11 +23,14 @@ import {
   NO_OPERATOR,
   NO_OPERATOR_PROOF,
   NOT_OPERATOR,
+  OPERATOR_DESK_KEY_ATTRIBUTE,
+  OPERATOR_DESK_KEY_REASON,
   OPERATOR_PROOF_HEADER,
   PROOF_STALE,
   type OperatorAct,
   type OperatorLogResponse,
   type OperatorShowResponse,
+  type OperatorTakedownResponse,
   type GrantsResponse,
   grantsRoute,
   grantRevokeRoute,
@@ -35,6 +38,7 @@ import {
 } from "@isocan/core";
 import { startDaemon, type Daemon } from "../src/daemon.ts";
 import { operatorAbsence, resolveOperators } from "../src/operator.ts";
+import { operatorKeyFile } from "../src/paths.ts";
 import { mintTestBadge, type TestBadge } from "./badge.ts";
 
 /**
@@ -81,13 +85,18 @@ let owner: TestBadge;
 let desk: TestBadge;
 let canvasId: string;
 
-async function boot(options: { attester?: typeof auth | null; operators?: string[] } = {}) {
+async function boot(options: {
+  attester?: typeof auth | null;
+  operators?: string[];
+  operatorKey?: string | null;
+} = {}) {
   daemon = await startDaemon({
     port: 0,
     home,
     birthHome: null,
     auth: options.attester === undefined ? auth : options.attester,
     operators: options.operators ?? [`email:${OLU}`],
+    ...(options.operatorKey !== undefined ? { operatorKey: options.operatorKey } : {}),
     signingKeys: async () => keys,
   });
   const address = daemon.app.server.address();
@@ -223,11 +232,11 @@ describe("a home with nobody to prove to", () => {
     expect(why).not.toMatch(/borrows no attester/);
   });
 
-  it("answers every operator route with it, on a real daemon", async () => {
+  it("answers every operator route with it when neither attester nor desk key exists", async () => {
     // The refusal is on the PREFIX, in the door hook, so a verb added in
-    // phase 2 cannot forget it. Both of phase 1's routes are asked here, and
-    // neither handler is reached.
-    await boot({ attester: null });
+    // phase 2 cannot forget it. Passing `operatorKey: null` stands in for a
+    // cloud-backed home with no attester (no local desk directory to mint a key).
+    await boot({ attester: null, operatorKey: null });
     canvasId = await makeCanvas();
     for (const route of [`/api/operator/canvases/${canvasId}`, "/api/operator/log"]) {
       const res = await act(route, idToken(OLU));
@@ -464,5 +473,112 @@ describe("the ledger — every act writes its row before it answers", () => {
     const res = await act("/api/operator/log", idToken(ANA));
     expect(res.status).toBe(403);
     expect(((await res.json()) as { code: string }).code).toBe(NOT_OPERATOR);
+  });
+});
+
+describe("a self-hosted home with no attester — desk operator key (operator phase 8)", () => {
+  it("recognises a desk key in operatorAbsence when no attester is configured", () => {
+    expect(operatorAbsence(null, [], null, "oprkey_test-desk-key")).toBeNull();
+    expect(operatorAbsence(auth, [], null, "oprkey_test-desk-key")).toMatch(/names nobody as its operator/);
+  });
+
+  it("mints desk/operator.key mode 0600 on first boot and preserves it across restarts", async () => {
+    await boot({ attester: null, operators: [] });
+    const keyPath = operatorKeyFile(home);
+    const stat = await fs.stat(keyPath);
+    expect(stat.mode & 0o777).toBe(0o600);
+    const first = (await fs.readFile(keyPath, "utf8")).trim();
+    expect(first).toMatch(/^oprkey_[A-Za-z0-9_-]{40,}$/);
+
+    await daemon.close();
+    await boot({ attester: null, operators: [] });
+    const second = (await fs.readFile(keyPath, "utf8")).trim();
+    expect(second).toBe(first);
+  });
+
+  it("refuses a badge-only call with reason=desk-key and logs wrong-key attempts as not-operator", async () => {
+    await boot({ attester: null, operators: [] });
+    canvasId = await makeCanvas();
+    const key = (await fs.readFile(operatorKeyFile(home), "utf8")).trim();
+
+    const missing = await act(`/api/operator/canvases/${canvasId}`);
+    expect(missing.status).toBe(403);
+    const missingBody = (await missing.json()) as { code: string; reason?: string; error: string };
+    expect(missingBody.code).toBe(NO_OPERATOR_PROOF);
+    expect(missingBody.reason).toBe(OPERATOR_DESK_KEY_REASON);
+    expect(missingBody.error).toMatch(/desk\/operator\.key/);
+
+    const wrongKey = "oprkey_wrong-guess";
+    const wrong = await act(`/api/operator/canvases/${canvasId}`, wrongKey);
+    expect(wrong.status).toBe(403);
+    expect(((await wrong.json()) as { code: string }).code).toBe(NOT_OPERATOR);
+
+    const logRes = await act("/api/operator/log", key);
+    expect(logRes.status).toBe(200);
+    const { acts } = (await logRes.json()) as OperatorLogResponse;
+    const refused = acts.find((row) => row.act === "show" && row.outcome === NOT_OPERATOR);
+    expect(refused).toBeDefined();
+    expect(refused!.proof.attribute).toBe(OPERATOR_DESK_KEY_ATTRIBUTE);
+    expect(refused!.badgeId).toBe(desk.badgeId);
+    expect(JSON.stringify(acts)).not.toContain(key);
+    expect(JSON.stringify(acts)).not.toContain(wrongKey);
+  });
+
+  it("lets the holder of desk/operator.key show, take down, lift, and log without writing badge standing", async () => {
+    await boot({ attester: null, operators: [] });
+    canvasId = await makeCanvas();
+    await turnTheLinkOff();
+    const key = (await fs.readFile(operatorKeyFile(home), "utf8")).trim();
+
+    expect(
+      (await fetch(`${base}/api/projects/${canvasId}/canvas`, { headers: desk.headers })).status,
+    ).toBe(403);
+
+    const showRes = await act(`/api/operator/canvases/${canvasId}`, key);
+    expect(showRes.status).toBe(200);
+    const { reach } = (await showRes.json()) as OperatorShowResponse;
+    expect(reach.canvasId).toBe(canvasId);
+    expect(reach.madeBy.name).toBe("Priya");
+
+    const downRes = await fetch(`${base}/api/operator/canvases/${canvasId}/takedown`, {
+      method: "POST",
+      headers: { ...desk.headers, "Content-Type": "application/json", [OPERATOR_PROOF_HEADER]: key },
+      body: JSON.stringify({ reason: "spam", note: "self-hosted check" }),
+    });
+    expect(downRes.status).toBe(200);
+    const down = (await downRes.json()) as OperatorTakedownResponse;
+    expect(down.takedown.by).toBe(OPERATOR_DESK_KEY_ATTRIBUTE);
+    expect(down.takedown.reason).toBe("spam");
+
+    const liftRes = await fetch(`${base}/api/operator/canvases/${canvasId}/takedown`, {
+      method: "POST",
+      headers: { ...desk.headers, "Content-Type": "application/json", [OPERATOR_PROOF_HEADER]: key },
+      body: JSON.stringify({ lift: true }),
+    });
+    expect(liftRes.status).toBe(200);
+
+    const logRes = await act(`/api/operator/log?target=${canvasId}`, key);
+    const { acts } = (await logRes.json()) as OperatorLogResponse;
+    expect(acts.map((r) => r.act)).toContain("show");
+    expect(acts.map((r) => r.act)).toContain("takedown");
+    expect(acts.map((r) => r.act)).toContain("lift");
+    expect(acts.every((r) => r.proof.attribute === OPERATOR_DESK_KEY_ATTRIBUTE)).toBe(true);
+    expect(JSON.stringify(acts)).not.toContain(key);
+
+    // Decision D2 still holds: no standing written onto the badge.
+    const offer = await (await fetch(`${base}/api/attest`, { headers: desk.headers })).json();
+    expect((offer as { attestations: unknown[] }).attestations).toEqual([]);
+  });
+
+  it("ignores any desk/operator.key on disk once an attester is configured", async () => {
+    await boot({ attester: null, operators: [] });
+    const key = (await fs.readFile(operatorKeyFile(home), "utf8")).trim();
+    await daemon.close();
+
+    // Later the home borrows an attester: the old desk key must never bypass it.
+    await boot({ attester: auth, operators: [`email:${OLU}`] });
+    canvasId = await makeCanvas();
+    const res = await act(`/api/operator/canvases/${canvasId}`, key);
+    expect(res.status).toBe(400); // not a JWT; rejected by verifyIdTokenClaims
   });
 });

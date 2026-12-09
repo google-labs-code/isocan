@@ -16,14 +16,19 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  OPERATOR_DESK_KEY_ATTRIBUTE,
   OPERATOR_LOOK_MS,
   OPERATOR_PROOF_WINDOW_MS,
   TAKEDOWN_REASONS,
   TAKEN_DOWN,
+  endedSentence,
   inForce,
   isTakedownReason,
   noticeOf,
+  operatorContact,
   operatorLookUrl,
+  refusalSentence,
+  revokedSentence,
   takedownDate,
   takedownDateShort,
   takedownReasonList,
@@ -86,6 +91,43 @@ describe("the sentence the affected person reads", () => {
     // the two fields the design calls innkeeper-private. A type that COULD
     // carry them is a type somebody eventually fills in.
     expect(Object.keys(notice).sort()).toEqual(["at", "by", "canvasId", "reason", "sentence"]);
+  });
+
+  it("says 'Contact the operator of this home.' when acted with a desk key (operator phase 8)", () => {
+    expect(operatorContact("email:olu@example.com")).toBe("Write to olu@example.com.");
+    expect(operatorContact(OPERATOR_DESK_KEY_ATTRIBUTE)).toBe("Contact the operator of this home.");
+
+    const td = takedownSentence({ ...ROW, by: OPERATOR_DESK_KEY_ATTRIBUTE });
+    expect(td).toContain("Contact the operator of this home.");
+    expect(td).not.toContain("Write to");
+    expect(td).not.toContain(OPERATOR_DESK_KEY_ATTRIBUTE);
+
+    const end = endedSentence({
+      at: ROW.at,
+      by: "operator",
+      reason: "harassment",
+      address: OPERATOR_DESK_KEY_ATTRIBUTE,
+    });
+    expect(end).toContain("Contact the operator of this home.");
+    expect(end).not.toContain("Write to");
+
+    const ref = refusalSentence({
+      subject: "actor:usr_sam",
+      kind: "actor",
+      at: ROW.at,
+      reason: "harassment",
+      by: OPERATOR_DESK_KEY_ATTRIBUTE,
+    });
+    expect(ref).toContain("Contact the operator of this home.");
+    expect(ref).not.toContain("Write to");
+
+    const rev = revokedSentence({
+      revokedAt: ROW.at,
+      revokedVia: "operator",
+      revocation: { reason: "spam", by: OPERATOR_DESK_KEY_ATTRIBUTE, actId: "opr_1" },
+    });
+    expect(rev).toContain("Contact the operator of this home.");
+    expect(rev).not.toContain("Write to");
   });
 
   it("dates in UTC, so one act has one date on every surface", () => {

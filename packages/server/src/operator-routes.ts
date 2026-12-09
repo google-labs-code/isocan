@@ -26,6 +26,7 @@ import {
   NET_REFUSAL_DEFAULT_MS,
   newId,
   NO_OPERATOR_PROOF,
+  OPERATOR_DESK_KEY_REASON,
   normalizeAttribute,
   normalizeSubject,
   noticeOf,
@@ -90,7 +91,13 @@ import { endOf } from "./badges.ts";
 import type { BadgeRecord, Desk } from "./desk.ts";
 import { CanvasNotFoundError, type Engine } from "./engine.ts";
 import type { RouteOptions } from "./http.ts";
-import { NO_PROOF_PRESENTED, proveOperator, proveOperatorFromProxy } from "./operator.ts";
+import {
+  NO_DESK_KEY_PRESENTED,
+  NO_PROOF_PRESENTED,
+  proveOperator,
+  proveOperatorFromProxy,
+  proveOperatorWithDeskKey,
+} from "./operator.ts";
 import { mintPass } from "./passes.ts";
 import type { PresenceHub } from "./presence.ts";
 import { liveGrants } from "./route-helpers.ts";
@@ -118,6 +125,8 @@ export interface OperatorRouteScope {
   auth: AuthConfig | null;
   signingKeys: SigningKeys;
   operators: readonly string[];
+  /** Desk operator key for a self-hosted home with no attester (operator phase 8), or null. */
+  operatorKey: string | null;
   refusals: Refusals;
   wakeWatchers: (canvasId: string) => number;
   cdnPurgeFor: (canvasId: string) => CdnPurge | null;
@@ -134,7 +143,7 @@ export interface OperatorRouteScope {
  * paths and the registration order are the ones they had inline. */
 export function registerOperatorRoutes(app: FastifyInstance, scope: OperatorRouteScope): void {
   const {
-    engine, store, desk, presence, options, auth, signingKeys, operators, refusals,
+    engine, store, desk, presence, options, auth, signingKeys, operators, operatorKey, refusals,
     wakeWatchers, cdnPurgeFor, sweeps, ownerName, sourceMutation, canvasDiscovery,
     barRow, namesTheCreator, creatorOf,
   } = scope;
@@ -191,12 +200,28 @@ export function registerOperatorRoutes(app: FastifyInstance, scope: OperatorRout
   ): Promise<OperatorAct | null> => {
     const header = req.headers[OPERATOR_PROOF_HEADER];
     const token = (Array.isArray(header) ? header[0] : header)?.trim() ?? "";
-    const verdict = token
-      ? await proveOperator({ token, auth: auth!, keys: signingKeys, operators })
+    const verdict = auth
+      ? token
+        ? await proveOperator({ token, auth, keys: signingKeys, operators })
+        : options.proxyAuth
+          ? proveOperatorFromProxy({ headers: req.headers, proxyAuth: options.proxyAuth, operators })
+          : null
       : options.proxyAuth
         ? proveOperatorFromProxy({ headers: req.headers, proxyAuth: options.proxyAuth, operators })
-        : null;
+        : operatorKey
+          ? token
+            ? proveOperatorWithDeskKey({ token, operatorKey })
+            : null
+          : null;
     if (!verdict) {
+      if (!auth && !options.proxyAuth && operatorKey) {
+        await reply.status(403).send({
+          error: NO_DESK_KEY_PRESENTED,
+          code: NO_OPERATOR_PROOF,
+          reason: OPERATOR_DESK_KEY_REASON,
+        });
+        return null;
+      }
       await reply.status(403).send({ error: NO_PROOF_PRESENTED, code: NO_OPERATOR_PROOF });
       return null;
     }

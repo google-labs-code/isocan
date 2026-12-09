@@ -14,18 +14,21 @@
  * limitations under the License.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { promises as fs } from "node:fs";
 import type { IncomingHttpHeaders } from "node:http";
 import {
   elapsedLabel,
   normalizeAttribute,
   NOT_OPERATOR,
   NO_OPERATOR,
+  OPERATOR_DESK_KEY_ATTRIBUTE,
   OPERATOR_PROOF_WINDOW_MS,
   PROOF_STALE,
   type OperatorProofRecord,
   type OperatorRefusalCode,
 } from "@isocan/core";
+import * as p from "./paths.ts";
 import {
   attestationFromProxy,
   rawProxyHeader,
@@ -116,8 +119,10 @@ export function operatorAbsence(
   auth: AuthConfig | null,
   operators: readonly string[],
   proxyAuth: ProxyAuthConfig | null = null,
+  operatorKey: string | null = null,
 ): string | null {
   if (!auth && !proxyAuth) {
+    if (operatorKey) return null;
     return (
       "this home borrows no attester, so it has no way to check that anybody is its operator, " +
       "and therefore has no operator. Setting one up takes an identity project to verify " +
@@ -134,6 +139,46 @@ export function operatorAbsence(
     );
   }
   return null;
+}
+
+/**
+ * **Mint or load the desk operator key for a self-hosted home with no attester**
+ * (operator phase 8; journey 11 step 2).
+ *
+ * Written mode `0600` to `<home>/desk/operator.key` on first boot, beside the
+ * desk's ledgers. Whoever already has OS read access to the desk directory can
+ * read every ledger and canvas on disk anyway, so the key grants nothing they
+ * lack while keeping every operator act inside the running daemon (D3) and
+ * recorded on the operator ledger before it answers. Rotating the key is
+ * deleting or replacing the file and restarting the daemon.
+ */
+export async function ensureOperatorKey(home: string): Promise<string> {
+  const file = p.operatorKeyFile(home);
+  const existing = await readOperatorKeyFile(file);
+  if (existing) return existing;
+  await fs.mkdir(p.deskDir(home), { recursive: true });
+  const minted = `oprkey_${randomBytes(32).toString("base64url")}`;
+  try {
+    await fs.writeFile(file, `${minted}\n`, { flag: "wx", mode: 0o600 });
+    await fs.chmod(file, 0o600).catch(() => {});
+    return minted;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      const raced = await readOperatorKeyFile(file);
+      if (raced) return raced;
+    }
+    throw err;
+  }
+}
+
+async function readOperatorKeyFile(file: string): Promise<string | null> {
+  try {
+    const raw = (await fs.readFile(file, "utf8")).trim();
+    return raw || null;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
 }
 
 /**
@@ -268,10 +313,51 @@ export function proveOperatorFromProxy(args: {
   return { ok: true, proof };
 }
 
+/**
+ * **Prove an operator act on a self-hosted home with no attester** (operator
+ * phase 8) by constant-time comparison against its desk operator key.
+ *
+ * The ledger records `desk:operator-key` and the SHA-256 hash of the presented
+ * proof — never the plaintext key — so failed guesses and completed acts are
+ * both auditable without turning the ledger into a credential store.
+ */
+export function proveOperatorWithDeskKey(args: {
+  token: string;
+  operatorKey: string;
+  now?: number;
+}): OperatorVerdict {
+  const now = args.now ?? Date.now();
+  const presentedDigest = createHash("sha256").update(args.token).digest();
+  const expectedDigest = createHash("sha256").update(args.operatorKey).digest();
+  const proof: OperatorProofRecord = {
+    attribute: OPERATOR_DESK_KEY_ATTRIBUTE,
+    authTime: new Date(now).toISOString(),
+    tokenHash: presentedDigest.toString("hex"),
+  };
+  if (!timingSafeEqual(presentedDigest, expectedDigest)) {
+    return {
+      ok: false,
+      code: NOT_OPERATOR,
+      proof,
+      error:
+        "that proof does not match this home's desk operator key — read it from this home's " +
+        "desk/operator.key.",
+    };
+  }
+  return { ok: true, proof };
+}
+
 /** The refusal for a request to an operator route that carried no proof. */
 export const NO_PROOF_PRESENTED =
   "operator acts need the person who runs this home, proving it in a browser now — there is " +
   "no standing to hold and nothing on a badge to borrow. `isocan operator …` opens that page.";
+
+/** The refusal for a request to an operator route on a desk-key home that carried no key. */
+export const NO_DESK_KEY_PRESENTED =
+  "this home borrows no attester, so operator acts are proved with the key in its desk " +
+  "directory (desk/operator.key) — there is no standing to hold and nothing on a badge to " +
+  "borrow. Pass --key-file <path>, set ISOCAN_OPERATOR_KEY_FILE, or run `isocan operator …` " +
+  "on this home's host.";
 
 /** `no-operator`, re-exported so a route imports one module rather than two. */
 export { NO_OPERATOR };

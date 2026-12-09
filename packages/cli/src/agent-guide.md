@@ -4664,7 +4664,9 @@ it, never commit it; `share`'s address is what you hand a person),
 `operator revoke <canvas|space> <subject>`,
 `operator refuse <email:…|repo:…|actor:…|net:…>` — **this one is not yours.**
 `isocan operator` is for the person who runs the home; it needs their sign-in
-in a browser and refuses inside a session — if asked to take something down,
+in a browser (or, on a self-hosted home with no attester, the key in its desk
+directory via `--key-file` / `ISOCAN_OPERATOR_KEY_FILE`) and refuses inside a
+session — if asked to take something down,
 erase it, end somebody's surface, turn off a grant, or refuse an address or a
 network at the door, say so and give the address on /terms. If `isocan share` prints *Turned off by the operator of this
 home*, the owner can turn it back on, and it is theirs to decide. If a wait of yours exits with `ended`, or a command
