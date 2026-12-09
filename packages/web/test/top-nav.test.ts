@@ -260,14 +260,141 @@ describe("TopNav OS1 workspace & canvas switcher pill", () => {
     expect(dialog.querySelector('[role="menuitem"]')).toBeNull();
     expect(dialog.querySelector("button .shell-switcher-fold")).toBeNull();
 
-    const collapseBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Collapse Design"]')!;
-    expect(collapseBtn).not.toBeNull();
-    expect(collapseBtn.getAttribute("aria-expanded")).toBe("true");
+    const expandBtn = dialog.querySelector<HTMLButtonElement>('button[aria-label="Expand Design"]')!;
+    expect(expandBtn).not.toBeNull();
+    expect(expandBtn.getAttribute("aria-expanded")).toBe("false");
     await act(async () => {
-      collapseBtn.click();
+      expandBtn.click();
     });
     expect(selectedSpaces).toEqual([]);
     expect(host.querySelector(".shell-switcher-menu")).not.toBeNull();
+    expect(dialog.querySelector('button[aria-label="Collapse Design"]')?.getAttribute("aria-expanded")).toBe("true");
+  });
+
+  it("shows a virtual Recent section, defaults to only the active workspace expanded, and honors capability=own", async () => {
+    const stitchSpace: Space = {
+      id: "spc_stitch",
+      name: "Stitch Bets",
+      createdBy: "usr_folded_alias",
+      capability: "own",
+      canvasIds: ["prj_stitch_1"],
+      at: "2026-12-07T10:00:00.000Z",
+    };
+    const designSpace: Space = {
+      id: "spc_design",
+      name: "Design",
+      createdBy: "usr_someone_else",
+      capability: "edit",
+      canvasIds: ["prj_design_1"],
+      at: "2026-12-07T10:05:00.000Z",
+    };
+    const items: Canvas[] = [
+      { ...makeCanvas("prj_stitch_1", "Stitch Deck"), updatedAt: "2026-12-09T12:00:00.000Z" },
+      { ...makeCanvas("prj_design_1", "Design Spec"), updatedAt: "2026-12-09T11:00:00.000Z" },
+      { ...makeCanvas("prj_personal_1", "Personal Scratch"), updatedAt: "2026-12-09T10:00:00.000Z" },
+      { ...makeCanvas("prj_personal_2", "Personal Two"), updatedAt: "2026-12-09T09:00:00.000Z" },
+      { ...makeCanvas("prj_personal_3", "Older Canvas"), updatedAt: "2026-12-09T08:00:00.000Z" },
+    ];
+
+    useCanvasStore.setState({
+      record: items[0]!,
+      capability: "own",
+      queue: [],
+      sessions: [],
+    });
+
+    const navigated: string[] = [];
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ["/p/prj_stitch_1"] },
+          h(TopNav, {
+            inline: true,
+            actor,
+            spaces: [stitchSpace, designSpace],
+            canvases: items,
+            onNavigate: (p) => navigated.push(p),
+          }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".shell-switcher-trigger")!.click();
+    });
+
+    const dialog = host.querySelector(".shell-switcher-menu")!;
+    // Virtual Recent section shows top 4 most recent canvases with workspace tags
+    const recentSection = dialog.querySelector('[data-section="recent"]')!;
+    expect(recentSection).not.toBeNull();
+    const recentLabels = [...recentSection.querySelectorAll(".shell-switcher-row-label")].map((el) => el.textContent);
+    expect(recentLabels).toEqual(["Stitch Deck", "Design Spec", "Personal Scratch", "Personal Two"]);
+    expect(recentSection.textContent).toContain("Stitch Bets");
+    expect(recentSection.textContent).toContain("Design");
+
+    // Only the active canvas's workspace (Stitch Bets) starts expanded; Personal & Design start collapsed
+    expect(dialog.querySelector('button[aria-label="Collapse Stitch Bets"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(dialog.querySelector('button[aria-label="Expand Personal"]')?.getAttribute("aria-expanded")).toBe("false");
+    expect(dialog.querySelector('button[aria-label="Expand Design"]')?.getAttribute("aria-expanded")).toBe("false");
+
+    // capability="own" enables + and ··· even when createdBy is a folded/different actor id
+    expect(dialog.querySelector('button[aria-label="New canvas in Stitch Bets"]')).not.toBeNull();
+    expect(dialog.querySelector('button[aria-label="Manage Stitch Bets"]')).not.toBeNull();
+    // capability="edit" keeps + and ··· hidden
+    expect(dialog.querySelector('button[aria-label="New canvas in Design"]')).toBeNull();
+    expect(dialog.querySelector('button[aria-label="Manage Design"]')).toBeNull();
+
+    // Filtering hides Recent and auto-expands matching workspaces
+    const input = dialog.querySelector<HTMLInputElement>(".shell-switcher-input")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "Older");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(dialog.querySelector('[data-section="recent"]')).toBeNull();
+    expect(dialog.textContent).toContain("Older Canvas");
+
+    // Clearing filter brings Recent back; clicking a recent canvas navigates and closes
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const designRecentBtn = [...dialog.querySelectorAll<HTMLButtonElement>('[data-section="recent"] .shell-switcher-row-btn')].find(
+      (b) => b.textContent?.includes("Design Spec"),
+    )!;
+    await act(async () => {
+      designRecentBtn.click();
+    });
+    expect(navigated).toEqual(["/p/prj_design_1"]);
+    expect(host.querySelector(".shell-switcher-menu")).toBeNull();
+  });
+
+  it("expands only the selected workspace on Home when activeSpace is set", async () => {
+    const spaces: Space[] = [
+      { id: "spc_stitch", name: "Stitch Bets", createdBy: actor.id, canvasIds: ["prj_1"], at: "2026-12-07T10:00:00.000Z" },
+      { id: "spc_design", name: "Design", createdBy: actor.id, canvasIds: ["prj_2"], at: "2026-12-07T10:05:00.000Z" },
+    ];
+    const items: Canvas[] = [makeCanvas("prj_1", "Stitch One"), makeCanvas("prj_2", "Design Two")];
+
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ["/"] },
+          h(TopNav, { inline: true, actor, spaces, canvases: items, activeSpace: "spc_stitch", onSelectSpace: vi.fn() }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".shell-switcher-trigger")!.click();
+    });
+
+    const dialog = host.querySelector(".shell-switcher-menu")!;
+    expect(dialog.querySelector('button[aria-label="Collapse Stitch Bets"]')?.getAttribute("aria-expanded")).toBe("true");
+    expect(dialog.querySelector('button[aria-label="Expand Personal"]')?.getAttribute("aria-expanded")).toBe("false");
     expect(dialog.querySelector('button[aria-label="Expand Design"]')?.getAttribute("aria-expanded")).toBe("false");
   });
 
@@ -294,6 +421,9 @@ describe("TopNav OS1 workspace & canvas switcher pill", () => {
 
     await act(async () => {
       host.querySelector<HTMLButtonElement>(".shell-switcher-trigger")!.click();
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Expand Design"]')!.click();
     });
     await act(async () => {
       host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Acme Board"]')!.click();

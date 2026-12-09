@@ -356,9 +356,29 @@
 }
 
 .shell-switcher-row-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.shell-switcher-row-space {
+  flex: none;
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.shell-switcher-divider {
+  height: 1px;
+  background: var(--line-soft);
+  margin: var(--pill-inset) 0;
+  flex: none;
 }
 
 .shell-switcher-icon-btn {

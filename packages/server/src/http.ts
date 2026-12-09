@@ -2876,7 +2876,7 @@ export function registerRoutes(
   ): Promise<{ space: Space } | { refused: FastifyReply }> => {
     const space = await desk.space(spaceId);
     if (!space || !isSpaceLive(space)) return { refused: spaceNotFound(reply, spaceId) };
-    const held = await heldRungOnSpace(desk, space, req.badge!, actorId ?? null);
+    const held = await heldRungOnSpace(desk, space, req.badge!, actorId ?? null, await engine.actorJoins());
     if (held === null) return { refused: spaceNotFound(reply, spaceId) };
     if (!atLeast(held, "own")) {
       return {
@@ -3322,6 +3322,7 @@ export function registerRoutes(
   registerSpaceCoreRoutes(app, {
     desk,
     ...(homes ? { homes } : {}),
+    actorJoins: () => engine.actorJoins(),
     actingActor,
     actorNamed,
     refuseAgentOwner: (reply, what, actorId) => refuseAgentOwner(engine, reply, what, actorId),

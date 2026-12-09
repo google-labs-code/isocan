@@ -25,6 +25,7 @@ import {
   sameSpaceName,
   spaceNameRefusal,
   type Actor,
+  type ActorJoins,
   type CreateSpaceRequest,
   type RenameSpaceRequest,
   type Space,
@@ -42,6 +43,7 @@ import { refuseAmbiguousHome } from "./route-helpers.ts";
 export interface SpaceCoreRouteScope {
   desk: Desk;
   homes?: HomeLinks;
+  actorJoins: () => Promise<ActorJoins>;
   actingActor: (req: FastifyRequest, said: unknown) => Promise<string | undefined>;
   actorNamed: (actorId: string | undefined) => Promise<Actor | undefined>;
   refuseAgentOwner: (reply: FastifyReply, what: "group" | "space", actorId: string | undefined) => Promise<boolean>;
@@ -57,7 +59,7 @@ export interface SpaceCoreRouteScope {
 
 /** Register `GET`, `POST`, `PATCH`, and `DELETE` lifecycle routes on `/api/spaces`. */
 export function registerSpaceCoreRoutes(app: FastifyInstance, scope: SpaceCoreRouteScope): void {
-  const { desk, homes, actingActor, actorNamed, refuseAgentOwner, spaceNotFound, ownedSpace, sweepSpaceCanvases } = scope;
+  const { desk, homes, actorJoins, actingActor, actorNamed, refuseAgentOwner, spaceNotFound, ownedSpace, sweepSpaceCanvases } = scope;
 
   /** The spaces this badge may see, each with its canvases — the canvas
    * list joins these to `GET /api/projects`, which does not change. */
@@ -68,7 +70,8 @@ export function registerSpaceCoreRoutes(app: FastifyInstance, scope: SpaceCoreRo
     if (home) return home.spaces();
     const spaces: Space[] = [];
     for (const space of await desk.spacesFor(req.badge!)) {
-      if ((await heldRungOnSpace(desk, space, req.badge!)) !== null) spaces.push(space);
+      const capability = await heldRungOnSpace(desk, space, req.badge!);
+      if (capability !== null) spaces.push({ ...space, capability });
     }
     return { spaces } satisfies SpacesResponse;
   });
@@ -164,7 +167,7 @@ export function registerSpaceCoreRoutes(app: FastifyInstance, scope: SpaceCoreRo
     const existing = await desk.space(id);
     if (!existing) return spaceNotFound(reply, id);
     if (!isSpaceLive(existing)) {
-      const held = await heldRungOnSpace(desk, existing, req.badge!, actorId ?? null);
+      const held = await heldRungOnSpace(desk, existing, req.badge!, actorId ?? null, await actorJoins());
       if (held === null || !atLeast(held, "own")) return spaceNotFound(reply, id);
       return { space: existing, swept: { expelled: 0, rerooted: 0 }, reached: 0 } satisfies SpaceCanvasResponse;
     }

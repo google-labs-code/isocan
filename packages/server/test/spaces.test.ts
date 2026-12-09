@@ -757,4 +757,22 @@ describe("on a replica", () => {
       await Promise.allSettled([otherDir, rigDir].map((d) => fs.rm(d, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })));
     }
   }, 30_000);
+
+  it("reports held capability on GET /api/spaces for creator, co-owner, and editor", async () => {
+    const space = await makeSpace("Studio");
+    const coOwner = await holderOf(JORDAN);
+    const editor = await holderOf(SAM);
+
+    expect((await post(owner, spaceGrantsRoute(space.id), { subject: JORDAN, capability: "own" })).status).toBe(200);
+    expect((await post(owner, spaceGrantsRoute(space.id), { subject: SAM, capability: "edit" })).status).toBe(200);
+
+    const ownerList = (await (await get(owner, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(ownerList.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+
+    const coOwnerList = (await (await get(coOwner, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(coOwnerList.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+
+    const editorList = (await (await get(editor, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(editorList.spaces.find((s) => s.id === space.id)?.capability).toBe("edit");
+  });
 });
