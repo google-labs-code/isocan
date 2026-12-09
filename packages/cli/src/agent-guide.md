@@ -3328,9 +3328,12 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   the surface stays put, the old slide's pieces poof away (or glide aside, or
   lift off) one after another, and the next slide's pieces arrive the same
   way — a third of a second or so, no 3D. Chrome that sits in the same place
-  on both slides (a footer, a logo) stays pinned, and a big panel the content
-  sits on counts as background. Between two screens they move each piece;
-  for anything else they move the whole slide the same way.
+  on both slides (a footer, a logo) stays pinned automatically, and adding
+  `data-sticky` on any element explicitly flags "don't take this away" — the
+  departing slide keeps it in place while the arriving slide's version settles
+  cleanly on top (even if it uses CSS `transform` or changes its text/width).
+  A big panel the content sits on counts as background. Between two screens
+  they move each piece; for anything else they move the whole slide the same way.
 
 **Speaker notes** are text items that point at their slide, kept under it on
 the canvas where the deck is arranged — so a person reads the slide and what

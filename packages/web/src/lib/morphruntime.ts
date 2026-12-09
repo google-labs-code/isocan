@@ -53,8 +53,9 @@ import { MORPH_MAX_PIECES } from "@isocan/core";
  */
 const RUNTIME = `(function(){
 var MAX=${MORPH_MAX_PIECES};
-var els=[],ground=null,anims=[];
+var els=[],stickies=[],ground=null,anims=[];
 function vis(cs){return cs.display!=="none"&&cs.visibility!=="hidden"&&parseFloat(cs.opacity)>0}
+function hasBg(cs){return (cs.backgroundColor&&cs.backgroundColor!=="transparent"&&!/rgba\\([^)]*,\\s*0\\)$/.test(cs.backgroundColor))||(cs.backgroundImage&&cs.backgroundImage!=="none")}
 var MEDIA=/^(img|svg|video|canvas|picture|iframe|input|button|select|textarea|hr)$/;
 function inl(cs,tag){return (cs.display==="inline"||cs.display==="contents")&&!MEDIA.test(tag)}
 function decorated(cs){
@@ -74,25 +75,38 @@ function textBlock(el){
 }
 function sig(el){var c=(el.getAttribute("class")||"").trim().split(/\\s+/).filter(Boolean).slice(0,4);return c.length?c.join(" "):undefined}
 function scene(){
-  els=[];var out=[],W=innerWidth,H=innerHeight;
+  els=[];stickies=[];var out=[],W=innerWidth,H=innerHeight;
   function walk(el,up){
     var tag=el.tagName.toLowerCase();
     if(/^(script|style|template|noscript|head|meta|link|title)$/.test(tag))return;
     var cs=getComputedStyle(el);if(!vis(cs))return;
     var r=el.getBoundingClientRect();
     var media=MEDIA.test(tag),text=!media&&!inl(cs,tag)&&textBlock(el);
-    var box=!media&&!text&&!inl(cs,tag)&&decorated(cs)&&r.width*r.height<W*H*0.9;
+    var sv=el.getAttribute("data-sticky");
+    var sticky=sv!==null&&sv!=="false"&&sv!=="off";
     var on=r.width>=2&&r.height>=2&&r.bottom>0&&r.right>0&&r.top<H&&r.left<W;
+    if(sticky&&on&&out.length<MAX){
+      var si=out.length;els.push(el);stickies.push(true);
+      out.push({i:si,parent:up,kind:media?"media":text?"text":"box",tag:tag,
+        key:el.getAttribute("data-morph")||(sv&&sv.trim())||el.id||undefined,
+        sticky:true,
+        text:text?(el.textContent||"").replace(/\\s+/g," ").trim().slice(0,160):undefined,
+        src:media?(el.currentSrc||el.getAttribute("src")||undefined):undefined,
+        cls:sig(el),x:r.left,y:r.top,w:r.width,h:r.height});
+      return;
+    }
+    var leafBg=!media&&!text&&!inl(cs,tag)&&decorated(cs)&&!el.firstElementChild&&!(el.textContent||"").trim()&&r.width>=W*0.95&&r.height>=H*0.95;
+    var box=!media&&!text&&!inl(cs,tag)&&decorated(cs)&&(r.width*r.height<W*H*0.9||leafBg);
     var at=up;
     if((media||text||box)&&on&&(cs.transform==="none"||cs.transform==="matrix(1, 0, 0, 1, 0, 0)")&&out.length<MAX){
-      at=out.length;els.push(el);
+      at=out.length;els.push(el);stickies.push(false);
       out.push({i:at,parent:up,kind:media?"media":text?"text":"box",tag:tag,
         key:el.getAttribute("data-morph")||el.id||undefined,
         text:text?(el.textContent||"").replace(/\\s+/g," ").trim().slice(0,160):undefined,
         src:media?(el.currentSrc||el.getAttribute("src")||undefined):undefined,
         cls:sig(el),x:r.left,y:r.top,w:r.width,h:r.height});
     }
-    if(media||text)return;
+    if(media||text||leafBg)return;
     for(var c=el.firstElementChild;c;c=c.nextElementSibling)walk(c,at);
   }
   /* Measured as shown: a twin resting invisible (its pose) has a body at
@@ -111,21 +125,37 @@ function scene(){
    into its own layer, each piece promoted — and looks exactly the same. */
 function prep(){
   if(!ground)lay();
-  els.forEach(function(el){el.style.transformOrigin="0 0";el.style.willChange="transform, opacity"});
+  els.forEach(function(el,idx){
+    if(stickies[idx]){el.style.willChange="opacity";return}
+    el.style.transformOrigin="0 0";el.style.willChange="transform, opacity";
+  });
 }
 function lay(){
   /* The slide's own background becomes a layer of its own, so it can fade
-     while the pieces stand in front of it. */
+     while the pieces stand in front of it. Also lifts a full-viewport slide
+     wrapper's background (e.g. <main class="slide">) so an arriving twin
+     never blankets the departing slide's sticky chrome. */
   var de=document.documentElement,b=document.body,src=getComputedStyle(de);
   var bs=b?getComputedStyle(b):src;
-  var pick=(src.backgroundColor!=="rgba(0, 0, 0, 0)"||src.backgroundImage!=="none")?src:bs;
+  var pick=hasBg(src)?src:bs;
+  var wrap=null,wcs=null;
+  if(b){
+    for(var c=b.firstElementChild;c;c=c.nextElementSibling){
+      var t=c.tagName.toLowerCase();
+      if(/^(script|style|template|noscript)$/.test(t))continue;
+      var cr=c.getBoundingClientRect(),ccs=getComputedStyle(c);
+      if(cr.width>=innerWidth*0.95&&cr.height>=innerHeight*0.95&&hasBg(ccs)){wrap=c;wcs=ccs;break}
+    }
+  }
   ground=document.createElement("div");
   var g=ground.style;g.position="fixed";g.inset="0";g.zIndex="-2147483647";g.pointerEvents="none";g.transformOrigin="0 0";g.willChange="transform, opacity";
-  g.backgroundColor=pick.backgroundColor;g.backgroundImage=pick.backgroundImage;g.backgroundSize=pick.backgroundSize;
-  g.backgroundPosition=pick.backgroundPosition;g.backgroundRepeat=pick.backgroundRepeat;
+  var bgCol=(wcs&&wcs.backgroundColor&&wcs.backgroundColor!=="transparent"&&!/rgba\\([^)]*,\\s*0\\)$/.test(wcs.backgroundColor))?wcs.backgroundColor:pick.backgroundColor;
+  var bgSrc=(wcs&&wcs.backgroundImage&&wcs.backgroundImage!=="none")?wcs:pick;
+  g.backgroundColor=bgCol;g.backgroundImage=bgSrc.backgroundImage;g.backgroundSize=bgSrc.backgroundSize;
+  g.backgroundPosition=bgSrc.backgroundPosition;g.backgroundRepeat=bgSrc.backgroundRepeat;
   /* Nothing painted: the browser's own page colour, which is what the live frame shows. */
-  if(pick.backgroundColor==="rgba(0, 0, 0, 0)"&&pick.backgroundImage==="none")g.backgroundColor="Canvas";
-  de.style.background="transparent";if(b)b.style.background="transparent";
+  if((!bgCol||bgCol==="rgba(0, 0, 0, 0)"||bgCol==="transparent")&&bgSrc.backgroundImage==="none")g.backgroundColor="Canvas";
+  de.style.background="transparent";if(b)b.style.background="transparent";if(wrap)wrap.style.background="transparent";
   (b||de).appendChild(ground);
 }
 function reset(){

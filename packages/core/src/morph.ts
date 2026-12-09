@@ -59,6 +59,8 @@ export interface MorphPiece {
   src?: string | undefined;
   /** A few of its classes, so the same card on two slides can find itself. */
   cls?: string | undefined;
+  /** Opt-in sticky chrome (`data-sticky`): stays put on `out` and settles on top on `in`. */
+  sticky?: boolean | undefined;
   x: number;
   y: number;
   w: number;
@@ -75,7 +77,8 @@ export interface MorphScene {
 /** One sample of a piece's motion, as CSS the runtime can hand to `animate`. */
 interface MorphKeyframe {
   offset: number;
-  transform: string;
+  /** Omitted on sticky tracks so the element's own CSS transform stays untouched. */
+  transform?: string | undefined;
   opacity: number;
 }
 
@@ -273,7 +276,10 @@ export function morphPlan(a: MorphScene, b: MorphScene, dir: "next" | "prev", sa
   const sign: 1 | -1 = dir === "next" ? 1 : -1;
   const w = b.w || a.w;
   const h = b.h || a.h;
-  const pairs = pairPieces(a.pieces, b.pieces);
+  const pairs = pairPieces(
+    a.pieces.filter((p) => !p.sticky),
+    b.pieces.filter((p) => !p.sticky),
+  );
   const back = new Map([...pairs].map(([ia, ib]) => [ib, ia]));
   const za = depthsOf(a.pieces);
   const zb = depthsOf(b.pieces);
@@ -314,7 +320,11 @@ export function morphPlan(a: MorphScene, b: MorphScene, dir: "next" | "prev", sa
     return [rise, clamp01((v - 0.3) / 0.6)];
   };
 
-  const side = (scene: MorphScene, at: (p: MorphPiece, u: number) => [Map2, number]): MorphSide["tracks"] => {
+  const side = (
+    scene: MorphScene,
+    at: (p: MorphPiece, u: number) => [Map2, number],
+    stickyOpacity: (u: number) => number,
+  ): MorphSide["tracks"] => {
     const byI = new Map(scene.pieces.map((p) => [p.i, p]));
     const memo = new Map<string, [Map2, number]>();
     const abs = (p: MorphPiece, n: number): [Map2, number] => {
@@ -324,6 +334,12 @@ export function morphPlan(a: MorphScene, b: MorphScene, dir: "next" | "prev", sa
       return got;
     };
     return scene.pieces.map((p) => {
+      if (p.sticky) {
+        return {
+          i: p.i,
+          frames: offsets.map((offset) => ({ offset, opacity: Math.round(stickyOpacity(offset) * 1000) / 1000 })),
+        };
+      }
       const parent = byI.get(p.parent);
       return {
         i: p.i,
@@ -347,14 +363,16 @@ export function morphPlan(a: MorphScene, b: MorphScene, dir: "next" | "prev", sa
     transform: css(lift(z, w, h, sign), wholePage),
     opacity: Math.round(opacity * 1000) / 1000,
   });
+  const outGroundOpacity = (u: number) => 1 - ramp(u, apart + 0.08, apart + 0.36);
+  const inGroundOpacity = (u: number) => ramp(u, apart + 0.1, across);
   return {
     out: {
-      tracks: side(a, outAt),
-      ground: offsets.map((offset) => groundAt(SINK * ramp(offset, 0, apart), 1 - ramp(offset, apart + 0.08, apart + 0.36), offset)),
+      tracks: side(a, outAt, outGroundOpacity),
+      ground: offsets.map((offset) => groundAt(SINK * ramp(offset, 0, apart), outGroundOpacity(offset), offset)),
     },
     in: {
-      tracks: side(b, inAt),
-      ground: offsets.map((offset) => groundAt(SINK * (1 - ramp(offset, across, 1)), ramp(offset, apart + 0.1, across), offset)),
+      tracks: side(b, inAt, inGroundOpacity),
+      ground: offsets.map((offset) => groundAt(SINK * (1 - ramp(offset, across, 1)), inGroundOpacity(offset), offset)),
     },
     scene: offsets.map((offset) => {
       const t = tilt(offset);
@@ -451,6 +469,8 @@ export function pieceSwapPlan(
   const rootsA = swapRoots(a);
   const rootsB = swapRoots(b);
   const anchored = anchoredSets(rootsA, rootsB);
+  const stickyA = new Set(rootsA.filter((p) => p.sticky).map((p) => p.i));
+  const stickyB = new Set(rootsB.filter((p) => p.sticky).map((p) => p.i));
 
   // Visual stagger order: reading order (rows top-to-bottom, left-to-right),
   // reversed along the travel axis when stepping backward.
@@ -461,11 +481,16 @@ export function pieceSwapPlan(
       return kind === "rise" ? sign * (row || p.x - q.x) : row || p.x - q.x;
     });
 
-  const outDur = Math.round(totalMs * 0.36);
-  const outSpread = Math.min(Math.round(totalMs * 0.16), Math.max(0, rootsA.length - 1) * 12);
-  const inBase = Math.round(totalMs * 0.3);
-  const inDur = Math.round(totalMs * 0.48);
-  const inSpread = Math.min(totalMs - inBase - inDur, Math.max(0, rootsB.length - 1) * 16);
+  const movingA = order(rootsA.filter((p) => !anchored.a.has(p.i) && !stickyA.has(p.i)));
+  const movingB = order(rootsB.filter((p) => !anchored.b.has(p.i) && !stickyB.has(p.i)));
+
+  // Departing pieces clear before arriving pieces enter so old and new copy
+  // never collide on screen; sticky/anchored chrome bridges the handoff.
+  const outDur = Math.round(totalMs * 0.28);
+  const outSpread = Math.min(Math.round(totalMs * 0.12), Math.max(0, movingA.length - 1) * 10);
+  const inBase = Math.round(totalMs * 0.42);
+  const inDur = Math.round(totalMs * 0.42);
+  const inSpread = Math.min(totalMs - inBase - inDur, Math.max(0, movingB.length - 1) * 14);
 
   const outEase = "cubic-bezier(0.4, 0, 1, 1)";
   const inEase = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -484,20 +509,23 @@ export function pieceSwapPlan(
         ? `translate3d(${sign * 36}px,0px,0) scale(1)`
         : `translate3d(0px,${sign * 22}px,0) scale(1)`;
 
-  const movingA = order(rootsA.filter((p) => !anchored.a.has(p.i)));
-  const movingB = order(rootsB.filter((p) => !anchored.b.has(p.i)));
   const stepA = movingA.length > 1 ? outSpread / (movingA.length - 1) : 0;
   const stepB = movingB.length > 1 ? inSpread / (movingB.length - 1) : 0;
 
   const outTracks: MorphTrack[] = [
     ...rootsA
-      .filter((p) => anchored.a.has(p.i))
+      .filter((p) => stickyA.has(p.i) || anchored.a.has(p.i))
       .map((p) => ({
         i: p.i,
-        frames: [
-          { offset: 0, transform: IDENTITY_TRANSFORM, opacity: 1 },
-          { offset: 1, transform: IDENTITY_TRANSFORM, opacity: 1 },
-        ],
+        frames: stickyA.has(p.i)
+          ? [
+              { offset: 0, opacity: 1 },
+              { offset: 1, opacity: 1 },
+            ]
+          : [
+              { offset: 0, transform: IDENTITY_TRANSFORM, opacity: 1 },
+              { offset: 1, transform: IDENTITY_TRANSFORM, opacity: 1 },
+            ],
       })),
     ...movingA.map((p, idx) => ({
       i: p.i,
@@ -529,11 +557,13 @@ export function pieceSwapPlan(
         frames: inGround.map((f) => ({ ...f, transform: IDENTITY_TRANSFORM })),
       })),
     ...rootsB
-      .filter((p) => anchored.b.has(p.i))
+      .filter((p) => stickyB.has(p.i) || anchored.b.has(p.i))
       .map((p) => ({
         i: p.i,
         easing: "ease-in-out",
-        frames: inGround.map((f) => ({ ...f, transform: IDENTITY_TRANSFORM })),
+        frames: stickyB.has(p.i)
+          ? inGround.map(({ offset, opacity }) => ({ offset, opacity }))
+          : inGround.map((f) => ({ ...f, transform: IDENTITY_TRANSFORM })),
       })),
     ...movingB.map((p, idx) => ({
       i: p.i,
@@ -600,6 +630,7 @@ export function sceneFromMessage(data: unknown): MorphScene | null {
       text: str(r.text, 160),
       src: str(r.src, 400),
       cls: str(r.cls, 160),
+      sticky: r.sticky === true ? true : undefined,
       x,
       y,
       w: pw,
