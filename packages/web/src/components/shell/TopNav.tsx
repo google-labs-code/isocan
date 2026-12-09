@@ -532,9 +532,35 @@ export function TopNav({
     setBusy(true);
     setErrMsg(null);
     try {
-      const { addToSpace, removeFromSpace } = await import("../../lib/api-access.ts");
-      if (current) await removeFromSpace(current.id, canvasId, actor.id);
-      if (targetSpaceId) await addToSpace(targetSpaceId, canvasId, actor.id);
+      const [{ addToSpace, removeFromSpace }, { moveCanvasBetweenSpaces }] = await Promise.all([
+        import("../../lib/api-access.ts"),
+        import("../../lib/spacemove.ts"),
+      ]);
+      const outcome = await moveCanvasBetweenSpaces({
+        canvasId,
+        actorId: actor.id,
+        from: current,
+        toId: targetSpaceId,
+        removeFromSpace,
+        addToSpace,
+      });
+      if (!outcome.ok) {
+        const reason = errorMessage(outcome.err, "Could not move canvas.");
+        if (outcome.rolledBack && current) {
+          setErrMsg(`Could not move canvas (${reason}); put it back in ${current.name}.`);
+        } else if (outcome.orphanedFrom) {
+          setFetchedSpaces((prev) =>
+            prev.map((s) => ({ ...s, canvasIds: s.canvasIds.filter((id) => id !== canvasId) })),
+          );
+          setErrMsg(
+            `Could not move canvas (${reason}), and restoring it to ${outcome.orphanedFrom} failed — it is now in ${PERSONAL_LABEL}.`,
+          );
+        } else {
+          setErrMsg(reason);
+        }
+        onSpacesChanged?.();
+        return;
+      }
       setFetchedSpaces((prev) =>
         prev.map((s) => {
           const without = s.canvasIds.filter((id) => id !== canvasId);

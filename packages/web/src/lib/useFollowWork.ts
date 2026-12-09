@@ -31,7 +31,7 @@ import { useUiStore } from "../stores/uiStore.ts";
 import { useViewportStore } from "../stores/viewportStore.ts";
 import { listBadges } from "./api.ts";
 import { useRcPolicies } from "./answerable.ts";
-import { GLIDE_MS, glideToBox } from "./zoomactions.ts";
+import { glideToBox } from "./zoomactions.ts";
 
 /** Local storage key for the OS1 "Follow the work" toggle (default ON). */
 export const FOLLOW_WORK_STORAGE_KEY = "isocan.followWork.v1";
@@ -63,6 +63,31 @@ interface WorldBox {
 }
 
 const EXCLUDED_KINDS = new Set(["ink", "stroke"]);
+
+const MODIFIER_KEYS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock"]);
+
+function isStageTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".canvas-viewport") !== null;
+}
+
+function isEditableOrZoomTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const tag = target.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if ((target as HTMLElement).isContentEditable || target.closest("[contenteditable=''], [contenteditable='true']")) {
+    return true;
+  }
+  return target.closest(".zoom-controls") !== null;
+}
+
+function sameIds(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 const BADGE_RETRY_COOLDOWN_MS = 30_000;
 
@@ -111,8 +136,10 @@ function itemWorldBox(item: Item): WorldBox | null {
 
 /**
  * Wires `@isocan/core/safe-viewport` Follow-the-work to live agent item
- * insertions on the active canvas. Manual pan/wheel pauses following for
- * `FOLLOW_WORK_RESUME_MS` (8s) without turning off the toggle.
+ * insertions on the active canvas. Stage pan/wheel, canvas keystrokes, and
+ * selection changes pause following for `FOLLOW_WORK_RESUME_MS` (8s) without
+ * turning off the toggle; programmatic glides, window resizes, and zoom
+ * button presses do not.
  */
 export function useFollowWork(canvasId: string, actor: Actor): {
   enabled: boolean;
@@ -127,7 +154,6 @@ export function useFollowWork(canvasId: string, actor: Actor): {
   const stateRef = useRef<FollowWorkState>(createFollowWorkState());
   const seenIdsRef = useRef<Set<string> | null>(null);
   const lastCanvasRef = useRef<string>(canvasId);
-  const selfGlidingUntilRef = useRef<number>(0);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const toggle = () => {
@@ -222,7 +248,6 @@ export function useFollowWork(canvasId: string, actor: Actor): {
         height: typeof window !== "undefined" ? window.innerHeight : 800,
       };
       if (shouldPreserveZoomOnFrame(viewport, view, target)) return;
-      selfGlidingUntilRef.current = now + GLIDE_MS + 150;
       glideToBox({
         minX: target.x,
         minY: target.y,
@@ -303,18 +328,58 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       flushTimerRef.current = setTimeout(tryFlush, 160);
     });
 
-    const unsubViewport = useViewportStore.subscribe((cur, prev) => {
-      if (cur.viewport === prev.viewport) return;
-      const now = Date.now();
-      if (now < selfGlidingUntilRef.current) return;
-      stateRef.current = pauseFollowWork(stateRef.current, now, FOLLOW_WORK_RESUME_MS);
+    const pauseNow = () => {
+      stateRef.current = pauseFollowWork(stateRef.current, Date.now(), FOLLOW_WORK_RESUME_MS);
+    };
+
+    let stagePointerDown = false;
+    const onWheel = (e: WheelEvent) => {
+      if (isStageTarget(e.target)) pauseNow();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!isStageTarget(e.target)) return;
+      stagePointerDown = true;
+      pauseNow();
+    };
+    const onPointerEnd = () => {
+      if (!stagePointerDown) return;
+      stagePointerDown = false;
+      pauseNow();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (MODIFIER_KEYS.has(e.key)) return;
+      if (isEditableOrZoomTarget(e.target)) return;
+      pauseNow();
+    };
+
+    if (typeof document !== "undefined") {
+      document.addEventListener("wheel", onWheel, { capture: true, passive: true });
+      document.addEventListener("pointerdown", onPointerDown, { capture: true, passive: true });
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("pointerup", onPointerEnd, { capture: true, passive: true });
+      window.addEventListener("pointercancel", onPointerEnd, { capture: true, passive: true });
+      window.addEventListener("keydown", onKeyDown, true);
+    }
+
+    const unsubUi = useUiStore.subscribe((cur, prev) => {
+      if (!sameIds(cur.selectedItemIds, prev.selectedItemIds)) pauseNow();
     });
 
     return () => {
       live = false;
       clearFlush();
       unsubCanvas();
-      unsubViewport();
+      unsubUi();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("wheel", onWheel, true);
+        document.removeEventListener("pointerdown", onPointerDown, true);
+      }
+      if (typeof window !== "undefined") {
+        window.removeEventListener("pointerup", onPointerEnd, true);
+        window.removeEventListener("pointercancel", onPointerEnd, true);
+        window.removeEventListener("keydown", onKeyDown, true);
+      }
     };
   }, [canvasId, actor.id, enabled]);
 

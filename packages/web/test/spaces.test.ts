@@ -120,7 +120,7 @@ describe("the canvas list", () => {
     expect(page).toContain("Move to workspace…");
     expect(page).toMatch(/onDrop=\{dropOn\(space\)\}/);
     expect(page).toMatch(/dataTransfer\.setData\("text\/isocan-canvas", canvas\.id\)/);
-    expect(page).toMatch(/if \(from\) await removeFromSpace\(from\.id, canvas\.id, actor\.id\);\s*if \(to\) await addToSpace\(to\.id, canvas\.id, actor\.id\);/);
+    expect(page).toMatch(/moveCanvasBetweenSpaces\(\{[\s\S]*?removeFromSpace,[\s\S]*?addToSpace,/);
   });
 
   it("opens the space's Share from its heading, supports inline rename, and gates controls on ownership", () => {

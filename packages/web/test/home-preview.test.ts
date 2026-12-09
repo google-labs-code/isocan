@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CanvasContents, Item } from "@isocan/core";
 
 const mocks = vi.hoisted(() => ({
+  getCanvasThumb: vi.fn(),
   getSnapshot: vi.fn(),
   peekCanvasPreview: vi.fn(),
   readCanvasPreview: vi.fn(),
@@ -31,6 +32,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../src/lib/api.ts", () => ({
   blobUrl: (canvasId: string, hash: string) => `/api/canvases/${canvasId}/blobs/${hash}`,
+  getCanvasThumb: (...args: unknown[]) => mocks.getCanvasThumb(...args),
   getSnapshot: (...args: unknown[]) => mocks.getSnapshot(...args),
 }));
 
@@ -112,6 +114,7 @@ describe("homepreview & HomeCanvasThumb", () => {
   beforeEach(() => {
     localStorage.clear();
     document.documentElement.dataset.theme = "light";
+    mocks.getCanvasThumb.mockReset();
     mocks.getSnapshot.mockReset();
     mocks.peekCanvasPreview.mockReset().mockReturnValue(null);
     mocks.readCanvasPreview.mockReset().mockResolvedValue(null);
@@ -152,7 +155,7 @@ describe("homepreview & HomeCanvasThumb", () => {
     expect(ordered[1]?.id).toBe("it-screen");
   });
 
-  it("renders a visited-canvas raster preview and skips getSnapshot on exact match", async () => {
+  it("renders a visited-canvas raster preview and skips getCanvasThumb on exact match", async () => {
     mocks.peekCanvasPreview.mockReturnValue("blob:https://test.invalid/preview-1");
     await act(async () => {
       root.render(
@@ -166,19 +169,18 @@ describe("homepreview & HomeCanvasThumb", () => {
     const img = host.querySelector<HTMLImageElement>("img.home-thumb-preview");
     expect(img).not.toBeNull();
     expect(img?.getAttribute("src")).toBe("blob:https://test.invalid/preview-1");
+    expect(mocks.getCanvasThumb).not.toHaveBeenCalled();
     expect(mocks.getSnapshot).not.toHaveBeenCalled();
   });
 
   it("falls back to wireframe blocks with screen and paper classes when unvisited", async () => {
-    const screen = makeItem({ id: "it-screen", title: "Acme App", mimeType: "text/html" });
-    const note = makeItem({
-      id: "it-note",
-      title: "Acme Note",
-      mimeType: "text/markdown",
-      x: 460,
-      properties: { paper: "yellow" },
+    mocks.getCanvasThumb.mockResolvedValue({
+      lastSeq: 2,
+      blocks: [
+        { id: "it-screen", kind: "screen", leftPct: 8, topPct: 12, widthPct: 38, heightPct: 48, title: "Acme App", blobHash: null, paper: null },
+        { id: "it-note", kind: "document", leftPct: 52, topPct: 12, widthPct: 36, heightPct: 42, title: "Acme Note", blobHash: null, paper: "yellow" },
+      ],
     });
-    mocks.getSnapshot.mockResolvedValue({ canvas: makeCanvas([screen, note]) });
 
     await act(async () => {
       root.render(
@@ -190,7 +192,8 @@ describe("homepreview & HomeCanvasThumb", () => {
       );
     });
 
-    expect(mocks.getSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.getCanvasThumb).toHaveBeenCalledTimes(1);
+    expect(mocks.getSnapshot).not.toHaveBeenCalled();
     expect(host.querySelector("img.home-thumb-preview")).toBeNull();
     expect(host.querySelector(".home-thumb-block.kind-screen")).not.toBeNull();
     expect(host.querySelector(".home-thumb-block.paper-yellow")).not.toBeNull();
@@ -200,7 +203,12 @@ describe("homepreview & HomeCanvasThumb", () => {
     mocks.peekCanvasPreview.mockImplementation((_id: string, _ts: string, theme: string) =>
       theme === "light" ? "blob:https://test.invalid/light" : null,
     );
-    mocks.getSnapshot.mockResolvedValue({ canvas: makeCanvas([makeItem()]) });
+    mocks.getCanvasThumb.mockResolvedValue({
+      lastSeq: 1,
+      blocks: [
+        { id: "it-1", kind: "screen", leftPct: 10, topPct: 10, widthPct: 40, heightPct: 40, title: "Acme Screen", blobHash: null, paper: null },
+      ],
+    });
 
     await act(async () => {
       root.render(
@@ -220,7 +228,7 @@ describe("homepreview & HomeCanvasThumb", () => {
       await Promise.resolve();
     });
     expect(host.querySelector("img.home-thumb-preview")).toBeNull();
-    expect(mocks.getSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.getCanvasThumb).toHaveBeenCalledTimes(1);
   });
 
   it("returns false / null gracefully when IndexedDB is unavailable", async () => {
@@ -236,7 +244,12 @@ describe("homepreview & HomeCanvasThumb", () => {
 
   it("falls back to wireframe blocks if the cached preview image fails to load", async () => {
     mocks.peekCanvasPreview.mockReturnValue("blob:https://test.invalid/broken");
-    mocks.getSnapshot.mockResolvedValue({ canvas: makeCanvas([makeItem()]) });
+    mocks.getCanvasThumb.mockResolvedValue({
+      lastSeq: 1,
+      blocks: [
+        { id: "it-1", kind: "screen", leftPct: 10, topPct: 10, widthPct: 40, heightPct: 40, title: "Acme Screen", blobHash: null, paper: null },
+      ],
+    });
     await act(async () => {
       root.render(
         createElement(HomeCanvasThumb, {
@@ -253,14 +266,19 @@ describe("homepreview & HomeCanvasThumb", () => {
       await Promise.resolve();
     });
     expect(host.querySelector("img.home-thumb-preview")).toBeNull();
-    expect(mocks.getSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.getCanvasThumb).toHaveBeenCalledTimes(1);
   });
 
   it("recovers to wireframe fallback when readCanvasPreview rejects", async () => {
     const origIdb = globalThis.indexedDB;
     Object.defineProperty(globalThis, "indexedDB", { value: {}, configurable: true });
     mocks.readCanvasPreview.mockRejectedValue(new Error("idb failed"));
-    mocks.getSnapshot.mockResolvedValue({ canvas: makeCanvas([makeItem()]) });
+    mocks.getCanvasThumb.mockResolvedValue({
+      lastSeq: 1,
+      blocks: [
+        { id: "it-1", kind: "screen", leftPct: 10, topPct: 10, widthPct: 40, heightPct: 40, title: "Acme Screen", blobHash: null, paper: null },
+      ],
+    });
     try {
       await act(async () => {
         root.render(
@@ -274,7 +292,7 @@ describe("homepreview & HomeCanvasThumb", () => {
         await Promise.resolve();
       });
       expect(host.querySelector("img.home-thumb-preview")).toBeNull();
-      expect(mocks.getSnapshot).toHaveBeenCalledTimes(1);
+      expect(mocks.getCanvasThumb).toHaveBeenCalledTimes(1);
     } finally {
       Object.defineProperty(globalThis, "indexedDB", { value: origIdb, configurable: true });
     }

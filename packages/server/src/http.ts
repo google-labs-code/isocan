@@ -34,6 +34,7 @@ import type { JobManager } from "./jobs.ts";
 import { registerModelRoutes } from "./model-routes.ts";
 import { registerKeyRoutes, type KeyRouteOptions } from "./key-routes.ts";
 import { registerSpaceCoreRoutes } from "./space-routes.ts";
+import { registerThumbRoutes } from "./thumb-routes.ts";
 import type { UserKeyStore } from "./user-keys.ts";
 import type { UserModelSettingsStore } from "./user-model-settings.ts";
 import { judgeWorkerPolicy, registerModelFileRoutes } from "./model-files.ts";
@@ -1367,16 +1368,18 @@ export function registerRoutes(
           if (homes?.for(canvasId)) return;
         }
         const recap = RECAP_HEAD_ROUTE.test(pathname);
-        if (recap && await store.canvasLifecycle(canvasId) !== "live") throw new CanvasNotFoundError(canvasId);
-        await admit(req, canvasId, false, recap);
+        const thumb = req.method === "GET" && /^\/api\/projects\/[^/]+\/thumb$/.test(pathname);
+        const metadataOnly = recap || thumb;
+        if (metadataOnly && await store.canvasLifecycle(canvasId) !== "live") throw new CanvasNotFoundError(canvasId);
+        await admit(req, canvasId, false, metadataOnly);
         if (recap && !atLeast(capabilityIn(req.badge, canvasId) ?? "edit", "read")) throw new ViewOnlyError(canvasId);
-        // Blob renderers do not carry reducer state. Every other canvas
-        // route is gated, including newly added mutation routes.
-        if (!pathname.includes("/blobs") && !supportsCanvasGroups(req.headers[CLIENT_FEATURES_HEADER])) {
+        // Blob and thumbnail renderers do not carry reducer state. Every other
+        // canvas route is gated, including newly added mutation routes.
+        if (!thumb && !pathname.includes("/blobs") && !supportsCanvasGroups(req.headers[CLIENT_FEATURES_HEADER])) {
           const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
           if (snapshot) requireGroupClient(req.headers[CLIENT_FEATURES_HEADER], snapshot.project);
         }
-        if (!sourceContext && !recap && !pathname.includes("/blobs") && (!supportsQuestionnaires(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignRequests(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignDecisions(req.headers[CLIENT_FEATURES_HEADER]))) {
+        if (!sourceContext && !metadataOnly && !pathname.includes("/blobs") && (!supportsQuestionnaires(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignRequests(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignDecisions(req.headers[CLIENT_FEATURES_HEADER]))) {
           const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
           if (snapshot) requireQuestionnaireClient(req.headers[CLIENT_FEATURES_HEADER], snapshot.canvas);
         }
@@ -4030,6 +4033,8 @@ export function registerRoutes(
 
   // In `forget-routes.ts`; it reads the home links and the local door only.
   registerForgetRoutes(app, { engine, options, admit });
+
+  registerThumbRoutes(app, engine, store);
 
   app.get("/api/projects/:id/canvas", async (req) => {
     const { id } = req.params as { id: string };

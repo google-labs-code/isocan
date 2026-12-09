@@ -578,6 +578,10 @@ export function deskConformance(
         // the no-fallback rule: a backing that scanned would answer with all
         // three, and a stranger would learn what surrounds a canvas.
         expect(await desk.spacesFor((await desk.badge("bdg_nobody"))!)).toEqual([]);
+        // `spacesCreatedBy` returns only live spaces made by that actor, independent of any badge.
+        expect((await desk.spacesCreatedBy("usr_priya")).map((s) => s.id)).toEqual(["spc_design"]);
+        expect((await desk.spacesCreatedBy("usr_sam")).map((s) => s.id)).toEqual(["spc_other"]);
+        expect(await desk.spacesCreatedBy("usr_jordan")).toEqual([]);
       }),
     );
 

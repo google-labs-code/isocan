@@ -44,6 +44,7 @@ import type {
   Operation,
   PresenceSession,
   Canvas,
+  CanvasContents,
   CanvasState,
   ServerMessage,
   SlashCommand,
@@ -589,6 +590,16 @@ export class Engine {
       names: await this.actorNames(),
       joined: await this.actorJoins(),
     };
+  }
+
+  /**
+   * Return already-warm canvas contents without loading from storage or adding
+   * a runtime to `this.canvases` — used by `GET /api/projects/:id/thumb`.
+   */
+  peekCanvas(canvasId: string): { canvas: CanvasContents; lastSeq: number } | null {
+    const cached = this.canvases.get(canvasId);
+    if (!cached) return null;
+    return { canvas: cached.state.canvas, lastSeq: cached.lastSeq };
   }
 
   /** Chosen identity colors, actor id → hex. Everything absent is derived

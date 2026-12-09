@@ -94,7 +94,7 @@ export function registerSpaceCoreRoutes(app: FastifyInstance, scope: SpaceCoreRo
         code: BAD_SPACE,
       });
     }
-    const mine = (await desk.spacesFor(req.badge!)).filter((space) => space.createdBy === actorId);
+    const mine = await desk.spacesCreatedBy(actorId);
     const taken = mine.find((space) => sameSpaceName(space.name, name));
     if (taken) {
       return reply.status(409).send({
@@ -129,17 +129,20 @@ export function registerSpaceCoreRoutes(app: FastifyInstance, scope: SpaceCoreRo
     const owned = await ownedSpace(req, reply, id, actorId);
     if ("refused" in owned) return owned.refused;
     if (owned.space.name === name) return { space: owned.space } satisfies SpaceResponse;
-    const visible = await desk.spacesFor(req.badge!);
-    const taken = visible.find(
-      (space) =>
-        space.id !== owned.space.id &&
-        isSpaceLive(space) &&
-        (space.createdBy === owned.space.createdBy || (actorId !== undefined && space.createdBy === actorId)) &&
-        sameSpaceName(space.name, name),
+    const ownerSpaces = await desk.spacesCreatedBy(owned.space.createdBy);
+    const actorSpaces =
+      actorId !== undefined && actorId !== owned.space.createdBy
+        ? await desk.spacesCreatedBy(actorId)
+        : [];
+    const taken = [...ownerSpaces, ...actorSpaces].find(
+      (space) => space.id !== owned.space.id && isSpaceLive(space) && sameSpaceName(space.name, name),
     );
     if (taken) {
+      const canSee = (await heldRungOnSpace(desk, taken, req.badge!)) !== null;
       return reply.status(409).send({
-        error: `you already have a space called ${taken.name} (${taken.id}) — names are unique among the spaces you own`,
+        error: canSee
+          ? `you already have a space called ${taken.name} (${taken.id}) — names are unique among the spaces you own`
+          : "that name is already used by another space owned by this space's owner — names are unique among the spaces an owner holds",
         code: SPACE_NAME_TAKEN,
       });
     }

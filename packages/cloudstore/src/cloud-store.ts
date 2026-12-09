@@ -23,6 +23,7 @@ import type {
   ActorRegistry,
   LogEntry,
   Canvas,
+  CanvasContents,
   CanvasState,
   SlashCommand,
   UploadTicket,
@@ -418,6 +419,29 @@ export class CloudStore implements Store {
     }
     if (recoveredSeqs.length > 0) await this.writeSnapshot(id, state, lastSeq);
     return { state, lastSeq, entries, recoveredSeqs };
+  }
+
+  async readCanvasSnapshot(id: string): Promise<{ canvas: CanvasContents; lastSeq: number } | null> {
+    const canvas = await this.db.doc(canvasDoc(id)).get();
+    if (!canvas.exists) return null;
+    const data = canvas.data()!;
+    if (data["deleted"] === true) return null;
+    if (typeof data["takenDownAt"] === "string") return null;
+    if (typeof data["purgedAt"] === "string") return null;
+    if (!data["project"]) return null;
+    const snapshot = await this.readSnapshot(id);
+    return {
+      canvas: snapshot
+        ? {
+            items: snapshot.items,
+            threads: {},
+            trash: [],
+            agents: {},
+            ...(snapshot.groupCohorts ? { groupCohorts: snapshot.groupCohorts } : {}),
+          }
+        : emptyCanvas(),
+      lastSeq: snapshot?.lastSeq ?? 0,
+    };
   }
 
   async saveCanvas(canvas: Canvas): Promise<void> {

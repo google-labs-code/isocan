@@ -33,6 +33,8 @@ const mocks = vi.hoisted(() => ({
   presence: { where: [] as Array<{ canvasId: string; actorId: string; kind?: string; status?: string }> },
   sendOp: vi.fn(),
   renameSpace: vi.fn(),
+  addToSpace: vi.fn(),
+  removeFromSpace: vi.fn(),
 }));
 
 const never = <T,>() => new Promise<T>(() => {});
@@ -50,6 +52,8 @@ vi.mock("../src/lib/api-access.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lib/api-access.ts")>()),
   listSpaces: () => (mocks.listSpaces ? mocks.listSpaces() : Promise.resolve(mocks.spaces)),
   renameSpace: (...args: unknown[]) => mocks.renameSpace(...args),
+  addToSpace: (...args: unknown[]) => mocks.addToSpace(...args),
+  removeFromSpace: (...args: unknown[]) => mocks.removeFromSpace(...args),
 }));
 
 vi.mock("../src/components/PublicCatalogue.tsx", () => ({ PublicCatalogue: () => null }));
@@ -111,6 +115,8 @@ beforeEach(() => {
   mocks.renameSpace.mockReset().mockResolvedValue(undefined);
   mocks.listCanvases = null;
   mocks.listSpaces = null;
+  mocks.addToSpace.mockReset().mockResolvedValue(undefined);
+  mocks.removeFromSpace.mockReset().mockResolvedValue(undefined);
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -381,5 +387,47 @@ describe("OS1 Home view", () => {
 
     expect(localStorage.getItem(`isocan.home.cache.v1:${acme.id}`)).toBeNull();
     expect(host.textContent).not.toContain("Cached Board");
+  });
+
+  it("rolls a canvas back into its original workspace and reports it when addToSpace fails", async () => {
+    mocks.spaces = {
+      spaces: [
+        {
+          id: "spc_design",
+          name: "Acme Workspace",
+          createdBy: acme.id,
+          canvasIds: ["cnv_one"],
+          createdAt: "2026-12-07T18:00:00.000Z",
+        },
+        {
+          id: "spc_target",
+          name: "Test Studio",
+          createdBy: acme.id,
+          canvasIds: [],
+          createdAt: "2026-12-07T18:05:00.000Z",
+        },
+      ],
+    } as unknown as SpacesResponse;
+    mocks.addToSpace
+      .mockRejectedValueOnce(new Error("target gone"))
+      .mockResolvedValueOnce(undefined);
+    await renderPage();
+
+    const menuBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Acme roadmap"]')!;
+    await act(async () => menuBtn.click());
+    const moveBtn = [...host.querySelectorAll<HTMLButtonElement>(".home-card-menu button")].find((b) =>
+      b.textContent?.includes("Move to workspace"),
+    )!;
+    await act(async () => moveBtn.click());
+    const targetBtn = [...host.querySelectorAll<HTMLButtonElement>(".home-card-move-list button")].find(
+      (b) => b.textContent?.trim() === "Test Studio",
+    )!;
+    await act(async () => targetBtn.click());
+    await flush();
+
+    expect(mocks.removeFromSpace).toHaveBeenCalledWith("spc_design", "cnv_one", acme.id);
+    expect(mocks.addToSpace).toHaveBeenNthCalledWith(1, "spc_target", "cnv_one", acme.id);
+    expect(mocks.addToSpace).toHaveBeenNthCalledWith(2, "spc_design", "cnv_one", acme.id);
+    expect(host.querySelector(".canvases-error")?.textContent).toContain("put it back in Acme Workspace");
   });
 });

@@ -19,7 +19,7 @@ import { createReadStream, promises as fs } from "node:fs";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import type { Readable } from "node:stream";
-import type { ActorRegistry, LogEntry, Canvas, CanvasState, SlashCommand } from "@isocan/core";
+import type { ActorRegistry, LogEntry, Canvas, CanvasContents, CanvasState, SlashCommand } from "@isocan/core";
 import type { SummaryEntry } from "@isocan/core/semantic-zoom";
 import {
   applyActorColor,
@@ -257,6 +257,26 @@ export class FileStore implements Store {
       await this.saveSnapshot(id, state, lastSeq);
     }
     return { state, lastSeq, entries, recoveredSeqs };
+  }
+
+  async readCanvasSnapshot(id: string): Promise<{ canvas: CanvasContents; lastSeq: number } | null> {
+    if ((await this.takenDownAt(id)) !== null) return null;
+    if ((await this.purgedAt(id)) !== null) return null;
+    const record = await readJson<Canvas>(p.canvasMetaFile(this.home, id));
+    if (!record) return null;
+    const snapshot = await readJson<CanvasSnapshotFile>(p.canvasFile(this.home, id));
+    return {
+      canvas: snapshot
+        ? {
+            items: snapshot.items,
+            threads: {},
+            trash: [],
+            agents: {},
+            ...(snapshot.groupCohorts ? { groupCohorts: snapshot.groupCohorts } : {}),
+          }
+        : emptyCanvas(),
+      lastSeq: snapshot?.lastSeq ?? 0,
+    };
   }
 
   /**
