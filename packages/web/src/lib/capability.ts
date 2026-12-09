@@ -69,6 +69,11 @@ export const HIDDEN_WRITES: readonly { what: string; file: string; gate: string 
     gate: "{canEdit && <CanvasTools",
   },
   {
+    what: "inviting an agent from the facepile",
+    file: "components/Presence.tsx",
+    gate: "const showAgentSlot = canEdit && Boolean(canvasId);",
+  },
+  {
     what: "renaming the canvas from its title",
     file: "components/CanvasCrumb.tsx",
     gate: "disabled={!canvas || !canEdit}",
