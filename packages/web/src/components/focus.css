@@ -97,8 +97,16 @@
 }
 
 .focus-header[data-density="tight"] .focus-back-label,
-.focus-header[data-density="tight"] .share-label {
+.focus-header[data-density="tight"] .share-label,
+.focus-header[data-density="tight"] .face-agent-add-glyph,
+.focus-header[data-density="tight"] .face-agent-add-label {
   display: none;
+}
+
+.focus-header[data-density="tight"] .face-agent-add {
+  width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0;
+  gap: 0;
 }
 
 .focus-deck-more {

@@ -25,6 +25,9 @@ import { Presence } from "./Presence.tsx";
 const CanvasEditor = lazy(() => import("./CanvasEditor.tsx").then((m) => ({ default: m.CanvasEditor })));
 /** Opened from a click, so it arrives on the click (#195's budget). */
 const IdentityMenu = lazy(() => import("./IdentityMenu.tsx").then((m) => ({ default: m.IdentityMenu })));
+const AgentInviteMenu = lazy(() =>
+  import("./AgentInviteMenu.tsx").then((m) => ({ default: m.AgentInviteMenu })),
+);
 /**
  * Loaded when Share is clicked, not when the canvas is. The dialog is the
  * largest component in the app after `ItemView`, it is a modal most sessions
@@ -142,15 +145,19 @@ export function CanvasPresence({
   const canvas = useCanvasStore((s) => s.record);
   const connection = useCanvasStore((s) => s.connection);
   const identityOpen = useUiStore((s) => s.identityOpen);
-  const identityRef = useDismissOnOutside<HTMLDivElement>(identityOpen, () =>
-    useUiStore.getState().setIdentityOpen(false),
-  );
+  const agentInviteOpen = useUiStore((s) => s.agentInviteOpen);
+  const activePopover = identityOpen ? "identity" : agentInviteOpen ? "agent" : null;
+  const identityRef = useDismissOnOutside<HTMLDivElement>(activePopover !== null, () => {
+    const ui = useUiStore.getState();
+    ui.setIdentityOpen(false);
+    ui.setAgentInviteOpen(false);
+  });
   const float = useFloatingBox<HTMLDivElement>({ minWidth: 240, minHeight: 160 });
   const resetFloat = float.reset;
 
   useEffect(() => {
-    if (!identityOpen) resetFloat();
-  }, [identityOpen, resetFloat]);
+    resetFloat();
+  }, [activePopover, resetFloat]);
 
   const connectionIssue = connection !== "live" && connection !== "connecting";
 
@@ -174,6 +181,18 @@ export function CanvasPresence({
               onIdentity={onIdentity}
               onClose={() => useUiStore.getState().setIdentityOpen(false)}
             />
+            </Suspense>
+          </div>
+        )}
+        {agentInviteOpen && canvas && (
+          <div ref={float.ref} className="identity-popover agent-invite-popover" style={float.style}>
+            <FloatingHandles box={float} />
+            <Suspense fallback={null}>
+              <AgentInviteMenu
+                actor={actor}
+                canvasId={canvas.id}
+                onClose={() => useUiStore.getState().setAgentInviteOpen(false)}
+              />
             </Suspense>
           </div>
         )}

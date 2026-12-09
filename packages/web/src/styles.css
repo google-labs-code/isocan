@@ -755,6 +755,7 @@ img { height: auto; }
    means (the dialog replaces the menu as the popover's one child), and
    because `oneblock.test.ts` reads a class chained onto another as a STATE
    class — `:has(.terminal-menu)` would look to it like a stranded `.away`. */
+.agent-invite-popover { width: 292px; }
 .identity-popover:has(> .terminal-menu) { width: 360px; }
 /* **On a phone it is a sheet, inside the screen** (2 Oct 2026). Pinned to the
    right edge of the button that opened it, a 260px popover hangs off the LEFT
@@ -2462,6 +2463,52 @@ img { height: auto; }
   flex: none; align-self: center;
   width: 1px; height: 16px; margin: 0 8px;
   background: var(--line);
+}
+/* Adaptive facepile agent-invite slot: labelled `+ Agent` pill on a standalone
+   canvas with no reachable agent; compact dashed `+` disc when embedded in a
+   host pane (`?embed=1`) or once any agent is already present. */
+.face-agent-add {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  color: var(--ink-muted);
+  font-size: var(--chrome-text); font-weight: 500; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.face-agent-add.compact {
+  width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0; gap: 0;
+}
+.face-agent-add:hover,
+.face-agent-add.active {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-wash);
+}
+.face-agent-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.face-agent-add-glyph {
+  display: inline-flex; align-items: center; justify-content: center; line-height: 0;
+}
+.face-agent-add-plus {
+  font-size: 14px; font-weight: 500; line-height: 1;
+}
+.face + .face-agent-add { margin-left: 5px; }
+.face-agent-add + .face { margin-left: 5px; }
+@media (max-width: 560px) {
+  .face-agent-add {
+    width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+    padding: 0; gap: 0;
+  }
+  .face-agent-add-glyph,
+  .face-agent-add-label { display: none; }
 }
 /* max-height comes from the placement hook: the popover is clamped to the
    window and the comment list — not the reply box — takes the scroll. */

@@ -3,6 +3,7 @@
   .toolbar { flex-wrap: wrap; height: auto; gap: 6px; }
   .toolbar[data-sticky="true"] { height: auto; min-height: 44px; padding-block: var(--pill-inset); }
   .toolbar > .spacer { display: none; }
+  .toolbar > .presence-cluster { margin-left: auto; }
   .rail-strip { top: 132px; }
   .tool-rail { max-height: calc(100dvh - 180px); }
   .tool-rail.tools-expanded { overflow-y: auto; }

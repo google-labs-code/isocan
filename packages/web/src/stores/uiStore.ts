@@ -232,6 +232,8 @@ interface UiStore {
   identityOpen: boolean;
   /** The Share dialog, beside the pile — who may be here, next to who is. */
   shareOpen: boolean;
+  /** The facepile agent-invite popover — active agents and invite doors. */
+  agentInviteOpen: boolean;
   /** The ⌘K command bar: the friction-free lane to your emissary. */
   /** The docked main-thread panel (pill when closed). Persisted per canvas
    * by openMainPanel in MainThreadPanel — set only through it. */
@@ -440,6 +442,7 @@ interface UiStore {
   setTrashOpen: (open: boolean) => void;
   setIdentityOpen: (open: boolean) => void;
   setShareOpen: (open: boolean) => void;
+  setAgentInviteOpen: (open: boolean) => void;
   setMainPanelOpen: (open: boolean) => void;
   /** A person folding or unfolding the map. Written to storage only on a
    *  wide window; on a narrow one it holds for this visit. */
@@ -767,6 +770,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     trashOpen: false,
     identityOpen: false,
     shareOpen: false,
+    agentInviteOpen: false,
     mainPanelOpen: false,
     chatAt: readChatAt(),
     chatBarOpen: false,
@@ -911,10 +915,14 @@ export const useUiStore = create<UiStore>((set, get) => {
         activeTool: commentMode ? "comment" : s.activeTool === "comment" ? "select" : s.activeTool,
       })),
     setTrashOpen: (trashOpen) => set({ trashOpen }),
-    // The two popovers hang off the same corner and would overlap. Opening
-    // one closes the other rather than letting them stack.
-    setIdentityOpen: (identityOpen) => set({ identityOpen, ...(identityOpen ? { shareOpen: false } : {}) }),
-    setShareOpen: (shareOpen) => set({ shareOpen, ...(shareOpen ? { identityOpen: false } : {}) }),
+    // The top-right popovers hang off the same corner and would overlap.
+    // Opening one closes the others rather than letting them stack.
+    setIdentityOpen: (identityOpen) =>
+      set({ identityOpen, ...(identityOpen ? { shareOpen: false, agentInviteOpen: false } : {}) }),
+    setShareOpen: (shareOpen) =>
+      set({ shareOpen, ...(shareOpen ? { identityOpen: false, agentInviteOpen: false } : {}) }),
+    setAgentInviteOpen: (agentInviteOpen) =>
+      set({ agentInviteOpen, ...(agentInviteOpen ? { identityOpen: false, shareOpen: false } : {}) }),
     setMainPanelOpen: (mainPanelOpen) => set({ mainPanelOpen }),
     setFilesPanelOpen: (filesPanelOpen) => set({ filesPanelOpen }),
     setAgentsPanelOpen: (agentsPanelOpen) => set({ agentsPanelOpen }),
