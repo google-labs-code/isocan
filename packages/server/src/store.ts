@@ -18,6 +18,7 @@ import type {
   ActorRegistry,
   LogEntry,
   Canvas,
+  CanvasContents,
   CanvasState,
   PurgeCounts,
   PurgeHorizon,
@@ -134,6 +135,14 @@ export interface Store {
   canvasExists(id: string): Promise<boolean>;
 
   load(id: string): Promise<LoadedCanvas | null>;
+
+  /**
+   * Read only the derived canvas snapshot without reading or replaying the
+   * oplog (and without populating threads, trash, or agents in the returned
+   * `CanvasContents`), so Home thumbnails never hydrate a full runtime.
+   * Returns `null` when absent, deleted, taken down, or purged.
+   */
+  readCanvasSnapshot(id: string): Promise<{ canvas: CanvasContents; lastSeq: number } | null>;
 
   saveCanvas(canvas: Canvas): Promise<void>;
   /**

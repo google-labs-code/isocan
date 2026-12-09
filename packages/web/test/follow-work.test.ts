@@ -92,7 +92,7 @@ beforeEach(() => {
     ],
   });
   useViewportStore.setState({ viewport: { tx: 0, ty: 0, scale: 1 } });
-  useUiStore.setState({ followSessionId: null, hiddenChrome: ["zoom.undo"] });
+  useUiStore.setState({ followSessionId: null, hiddenChrome: ["zoom.undo"], selectedItemIds: [] });
   useCanvasStore.setState({
     canvasId: "prj_acme",
     canvas: {
@@ -220,10 +220,27 @@ describe("ZoomControls vertical OS1 rail & Follow the work", () => {
     expect(glideToBox).toHaveBeenCalledTimes(1);
     expect(glideToBox).toHaveBeenCalledWith({ minX: 2600, minY: 1900, maxX: 2920, maxY: 2100 });
 
-    // Advance past self-glide window (GLIDE_MS + 150ms), then simulate manual pan -> pauses for 8s.
-    vi.advanceTimersByTime(700);
+    // Resize, Fit view, and programmatic viewport changes do NOT pause following.
+    const stage = document.createElement("div");
+    stage.className = "canvas-viewport";
+    host.appendChild(stage);
     act(() => {
+      window.dispatchEvent(new Event("resize"));
       useViewportStore.setState({ viewport: { tx: -100, ty: -50, scale: 1 } });
+      host.querySelector<HTMLButtonElement>('button[aria-label="Fit view"]')!.click();
+    });
+    act(() => {
+      const cur = useCanvasStore.getState().canvas!;
+      useCanvasStore.setState({
+        canvas: { ...cur, items: { ...cur.items, itm_bot_after_fit: makeItem("itm_bot_after_fit", agent, 3100, 2000) } },
+      });
+    });
+    vi.advanceTimersByTime(200);
+    expect(glideToBox).toHaveBeenCalledTimes(2);
+
+    // Wheel on the stage pauses following for 8s.
+    act(() => {
+      stage.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
     });
     act(() => {
       const cur = useCanvasStore.getState().canvas!;
@@ -232,10 +249,82 @@ describe("ZoomControls vertical OS1 rail & Follow the work", () => {
       });
     });
     vi.advanceTimersByTime(500);
-    expect(glideToBox).toHaveBeenCalledTimes(1);
+    expect(glideToBox).toHaveBeenCalledTimes(2);
 
     vi.advanceTimersByTime(8_000);
-    expect(glideToBox).toHaveBeenCalledTimes(2);
+    expect(glideToBox).toHaveBeenCalledTimes(3);
+  });
+
+  it("pauses 8s on stage pointer interaction, canvas keystrokes outside inputs, and selection changes", async () => {
+    await act(async () => {
+      root.render(h(ZoomControls, { canvasId: "prj_acme", actor }));
+    });
+    const stage = document.createElement("div");
+    stage.className = "canvas-viewport";
+    document.body.appendChild(stage);
+    const input = document.createElement("input");
+    document.body.appendChild(input);
+    try {
+      const addAgentItem = (id: string, x: number) => {
+        act(() => {
+          const cur = useCanvasStore.getState().canvas!;
+          useCanvasStore.setState({
+            canvas: { ...cur, items: { ...cur.items, [id]: makeItem(id, agent, x, 1900) } },
+          });
+        });
+      };
+
+      // Typing inside an input does NOT pause follow.
+      act(() => {
+        input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+      });
+      addAgentItem("itm_after_input", 2600);
+      vi.advanceTimersByTime(200);
+      expect(glideToBox).toHaveBeenCalledTimes(1);
+
+      // Pressing Enter on Fit view does NOT pause follow.
+      const fitBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Fit view"]')!;
+      act(() => {
+        fitBtn.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      });
+      addAgentItem("itm_after_fit_key", 2900);
+      vi.advanceTimersByTime(200);
+      expect(glideToBox).toHaveBeenCalledTimes(2);
+
+      // Stage pointerdown pauses for 8s.
+      act(() => {
+        stage.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+        window.dispatchEvent(new Event("pointerup", { bubbles: true }));
+      });
+      addAgentItem("itm_after_drag", 3200);
+      vi.advanceTimersByTime(500);
+      expect(glideToBox).toHaveBeenCalledTimes(2);
+      vi.advanceTimersByTime(8_000);
+      expect(glideToBox).toHaveBeenCalledTimes(3);
+
+      // Canvas keystroke outside inputs pauses for 8s.
+      act(() => {
+        stage.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+      });
+      addAgentItem("itm_after_key", 3500);
+      vi.advanceTimersByTime(500);
+      expect(glideToBox).toHaveBeenCalledTimes(3);
+      vi.advanceTimersByTime(8_000);
+      expect(glideToBox).toHaveBeenCalledTimes(4);
+
+      // Selection change pauses for 8s.
+      act(() => {
+        useUiStore.setState({ selectedItemIds: ["itm_seed"] });
+      });
+      addAgentItem("itm_after_select", 3800);
+      vi.advanceTimersByTime(500);
+      expect(glideToBox).toHaveBeenCalledTimes(4);
+      vi.advanceTimersByTime(8_000);
+      expect(glideToBox).toHaveBeenCalledTimes(5);
+    } finally {
+      stage.remove();
+      input.remove();
+    }
   });
 
   it("follows an un-enrolled CLI agent claimed on the viewer's own surface badge, not another account's badge", async () => {

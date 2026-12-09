@@ -748,8 +748,7 @@ export class CloudDesk implements Desk {
       if (isSpaceLive(space) && !seen.has(space.id)) seen.set(space.id, space);
     };
     for (const actorId of unique(badge.claims.map((claim) => claim.actorId))) {
-      const found = await this.db.collection(SPACES).where("createdBy", "==", actorId).get();
-      for (const doc of found.docs) keep(toSpace(doc.data()));
+      for (const space of await this.spacesCreatedBy(actorId)) keep(space);
     }
     const named = new Set<string>();
     const attributes = unique((badge.attestations ?? []).map((row) => row.attribute));
@@ -774,6 +773,17 @@ export class CloudDesk implements Desk {
       if (space) keep(space);
     }
     return [...seen.values()];
+  }
+
+  /** One `createdBy` equality query; tombstones dropped from that bounded list. */
+  async spacesCreatedBy(actorId: string): Promise<Space[]> {
+    const found = await this.db.collection(SPACES).where("createdBy", "==", actorId).get();
+    const out: Space[] = [];
+    for (const doc of found.docs) {
+      const space = toSpace(doc.data());
+      if (isSpaceLive(space)) out.push(space);
+    }
+    return out;
   }
 
   // ---- groups (roles phase 5) ----

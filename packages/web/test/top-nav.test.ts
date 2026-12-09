@@ -18,13 +18,24 @@
 import { act, createElement as h } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Actor, Canvas, Space } from "@isocan/core";
 import { buildHomeInbox, type InlineReplyPayload } from "@isocan/core/inbox-model";
-import { TopNav } from "../src/components/shell/TopNav.tsx";
-import { HomeInbox } from "../src/components/shell/HomeInbox.tsx";
-import { useCanvasStore } from "../src/stores/canvasStore.ts";
-import { useUiStore } from "../src/stores/uiStore.ts";
+
+const spaceMocks = vi.hoisted(() => ({
+  addToSpace: vi.fn(),
+  removeFromSpace: vi.fn(),
+}));
+vi.mock("../src/lib/api-access.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../src/lib/api-access.ts")>()),
+  addToSpace: (...args: unknown[]) => spaceMocks.addToSpace(...args),
+  removeFromSpace: (...args: unknown[]) => spaceMocks.removeFromSpace(...args),
+}));
+
+const { TopNav } = await import("../src/components/shell/TopNav.tsx");
+const { HomeInbox } = await import("../src/components/shell/HomeInbox.tsx");
+const { useCanvasStore } = await import("../src/stores/canvasStore.ts");
+const { useUiStore } = await import("../src/stores/uiStore.ts");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -48,6 +59,8 @@ let root: Root;
 
 beforeEach(() => {
   localStorage.clear();
+  spaceMocks.addToSpace.mockReset().mockResolvedValue(undefined);
+  spaceMocks.removeFromSpace.mockReset().mockResolvedValue(undefined);
   useUiStore.setState({ uiHidden: false, settingsOpen: false });
   useCanvasStore.setState({ record: null, queue: [], sessions: [], capability: "edit" });
   host = document.createElement("div");
@@ -256,6 +269,59 @@ describe("TopNav OS1 workspace & canvas switcher pill", () => {
     expect(selectedSpaces).toEqual([]);
     expect(host.querySelector(".shell-switcher-menu")).not.toBeNull();
     expect(dialog.querySelector('button[aria-label="Expand Design"]')?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("rolls back a switcher canvas move and notes it when addToSpace rejects", async () => {
+    const twoSpaces: Space[] = [
+      { id: "spc_design", name: "Design", createdBy: actor.id, canvasIds: ["prj_1"], at: "2026-12-07T10:00:00.000Z" },
+      { id: "spc_studio", name: "Studio", createdBy: actor.id, canvasIds: [], at: "2026-12-07T10:05:00.000Z" },
+    ];
+    const items: Canvas[] = [makeCanvas("prj_1", "Acme Board")];
+    const onSpacesChanged = vi.fn();
+    spaceMocks.addToSpace
+      .mockRejectedValueOnce(new Error("space missing"))
+      .mockResolvedValueOnce(undefined);
+
+    await act(async () => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ["/"] },
+          h(TopNav, { inline: true, actor, spaces: twoSpaces, canvases: items, onSpacesChanged }),
+        ),
+      );
+    });
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>(".shell-switcher-trigger")!.click();
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Acme Board"]')!.click();
+    });
+    const moveBtn = [...host.querySelectorAll<HTMLButtonElement>(".shell-switcher-actions button")].find(
+      (b) => b.textContent?.trim() === "Move",
+    )!;
+    await act(async () => {
+      moveBtn.click();
+    });
+    const studioBtn = [...host.querySelectorAll<HTMLButtonElement>(".shell-switcher-actions button")].find(
+      (b) => b.textContent?.trim() === "Studio",
+    )!;
+    await act(async () => {
+      studioBtn.click();
+      await vi.dynamicImportSettled();
+    });
+    for (let i = 0; i < 6; i += 1) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+
+    expect(spaceMocks.removeFromSpace).toHaveBeenCalledWith("spc_design", "prj_1", actor.id);
+    expect(spaceMocks.addToSpace).toHaveBeenNthCalledWith(1, "spc_studio", "prj_1", actor.id);
+    expect(spaceMocks.addToSpace).toHaveBeenNthCalledWith(2, "spc_design", "prj_1", actor.id);
+    expect(host.querySelector(".shell-switcher-error")?.textContent).toContain("put it back in Design");
+    expect(onSpacesChanged).toHaveBeenCalledTimes(1);
   });
 });
 

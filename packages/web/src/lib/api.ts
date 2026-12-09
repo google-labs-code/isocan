@@ -15,7 +15,7 @@
  */
 
 import type { TextPictures } from "@isocan/core/text";
-import { inboxRoute, type InboxResponse } from "@isocan/core";
+import { canvasThumbRoute, inboxRoute, type CanvasThumbResponse, type InboxResponse } from "@isocan/core";
 import { rcAnsweringRoute, rcAskRoute } from "@isocan/core";
 import type {
   CanvasGroupMigrationPreview,
@@ -648,6 +648,11 @@ export function askEnrolAgent(canvasId: string, body: RcAskRequest): Promise<RcA
 
 export function getSnapshot(canvasId: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<CanvasSnapshotResponse> {
   return request("GET", `/api/projects/${encodeURIComponent(canvasId)}/canvas`, undefined, signal, "identity", headers);
+}
+
+/** Fetch lightweight normalized miniature preview blocks without hydrating the full canvas runtime. */
+export function getCanvasThumb(canvasId: string, signal?: AbortSignal): Promise<CanvasThumbResponse> {
+  return request("GET", canvasThumbRoute(canvasId), undefined, signal, "identity");
 }
 
 /**

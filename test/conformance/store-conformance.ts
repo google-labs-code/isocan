@@ -96,6 +96,27 @@ export function storeConformance(
       }),
     );
 
+    test(
+      "readCanvasSnapshot reads only the derived snapshot for live canvases and returns null when absent, taken down, or purged",
+      withStore(async ({ store }) => {
+        expect(await store.readCanvasSnapshot("prj_missing")).toBeNull();
+        const state = await seed(store);
+        const snap = await store.readCanvasSnapshot("prj_1");
+        expect(snap).not.toBeNull();
+        expect(snap!.lastSeq).toBe(3);
+        expect(snap!.canvas.items).toEqual(state.canvas.items);
+        expect(snap!.canvas.threads).toEqual({});
+        expect(snap!.canvas.trash).toEqual([]);
+        await store.setTakenDown("prj_1", "2026-12-08T01:00:00Z");
+        expect(await store.readCanvasSnapshot("prj_1")).toBeNull();
+        await store.setTakenDown("prj_1", null);
+        expect(await store.readCanvasSnapshot("prj_1")).not.toBeNull();
+        await store.setTakenDown("prj_1", "2026-12-08T02:00:00Z");
+        await store.purgeCanvas("prj_1");
+        expect(await store.readCanvasSnapshot("prj_1")).toBeNull();
+      }),
+    );
+
     test("reads only current live canvas metadata for catalogue candidates", withStore(async ({ store }) => {
       expect(await store.canvasRecord("prj_missing")).toBeNull();
       const state = await seed(store);

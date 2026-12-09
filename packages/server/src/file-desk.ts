@@ -707,6 +707,16 @@ export class FileDesk implements Desk {
     return [...seen.values()];
   }
 
+  async spacesCreatedBy(actorId: string): Promise<Space[]> {
+    const out: Space[] = [];
+    for (const space of Object.values(this.spaces())) {
+      if (isSpaceLive(space) && space.createdBy === actorId) {
+        out.push({ ...space, canvasIds: [...space.canvasIds] });
+      }
+    }
+    return out;
+  }
+
   /** The spaces ledger, which a desk from before roles phase 4 lacks. */
   private spaces(): Record<string, Space> {
     return (this.state.spaces ??= {});

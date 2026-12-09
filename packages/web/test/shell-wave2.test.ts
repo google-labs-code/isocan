@@ -234,6 +234,81 @@ describe("PromptPill (OS1 ADR 0214)", () => {
 
     expect(submitted).toEqual([{ body: "Review visible stage", attachedIds: ["itm_visible"] }]);
   });
+
+  it("skips unselected groups, ranks visible items by stage-center proximity, caps at 12, and shows overflow notice", async () => {
+    const submitted: Array<{ body: string; attachedIds: string[] }> = [];
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1200 });
+    Object.defineProperty(window, "innerHeight", { configurable: true, value: 800 });
+    useViewportStore.setState({ viewport: { tx: 0, ty: 0, scale: 1 } });
+    useUiStore.setState({ mainPanelOpen: false, selectedItemIds: [] });
+    const make = (id: string, x: number, y: number, kind?: string) => ({
+      id,
+      title: id,
+      description: "",
+      x,
+      y,
+      width: 40,
+      height: 40,
+      properties: kind ? { kind } : {},
+      versions: [],
+      currentVersionId: "",
+      createdAt: "2026-12-08T00:00:00.000Z",
+      createdBy: actor,
+      updatedAt: "2026-12-08T00:00:00.000Z",
+      updatedBy: actor,
+    });
+    const items: Record<string, ReturnType<typeof make>> = {
+      itm_group: make("itm_group", 580, 380, "group"),
+      itm_far_a: make("itm_far_a", 120, 140),
+      itm_far_b: make("itm_far_b", 1020, 140),
+      itm_far_c: make("itm_far_c", 120, 620),
+    };
+    for (let i = 0; i < 12; i += 1) {
+      items[`itm_near_${i}`] = make(`itm_near_${i}`, 560 + (i % 4) * 20, 360 + Math.floor(i / 4) * 20);
+    }
+    useCanvasStore.setState({
+      canvas: {
+        items,
+        threads: {},
+        trash: [],
+      } as unknown as NonNullable<ReturnType<typeof useCanvasStore.getState>["canvas"]>,
+    });
+
+    await act(async () => {
+      root.render(
+        h(PromptPill, {
+          canvasId: "prj_acme",
+          actor,
+          initialFolded: false,
+          onSubmit: (payload) => {
+            submitted.push({ body: payload.body, attachedIds: payload.attachedIds });
+          },
+        }),
+      );
+    });
+
+    const eyeBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Attach visible items in viewport"]')!;
+    await act(async () => eyeBtn.click());
+    expect(host.querySelector(".shell-prompt-notice")?.textContent).toContain("+3 more not attached");
+
+    const input = host.querySelector<HTMLTextAreaElement>(".shell-prompt-input")!;
+    const form = host.querySelector<HTMLFormElement>(".shell-prompt-form")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      setter.call(input, "Focus center");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]!.attachedIds).toHaveLength(12);
+    expect(submitted[0]!.attachedIds).not.toContain("itm_group");
+    expect(submitted[0]!.attachedIds).not.toContain("itm_far_a");
+    expect(submitted[0]!.attachedIds).not.toContain("itm_far_b");
+    expect(submitted[0]!.attachedIds).not.toContain("itm_far_c");
+  });
 });
 
 describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {

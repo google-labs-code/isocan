@@ -73,6 +73,7 @@ import {
   removeFromSpace,
   renameSpace,
 } from "../lib/api-access.ts";
+import { moveCanvasBetweenSpaces } from "../lib/spacemove.ts";
 import { GroupsPanel } from "../components/GroupsPanel.tsx";
 import { HomeCanvasThumb } from "../components/HomeCanvasThumb.tsx";
 import { CanvasEditor } from "../components/CanvasEditor.tsx";
@@ -587,11 +588,26 @@ export function CanvasListPage({
     setMenuCanvasId(null);
     setSpaceNote(null);
     if ((from?.id ?? null) === (to?.id ?? null)) return;
-    try {
-      if (from) await removeFromSpace(from.id, canvas.id, actor.id);
-      if (to) await addToSpace(to.id, canvas.id, actor.id);
-    } catch (err) {
-      setSpaceNote(err instanceof ApiError ? err.message : "that canvas could not be moved");
+    const outcome = await moveCanvasBetweenSpaces({
+      canvasId: canvas.id,
+      actorId: actor.id,
+      from,
+      toId: to?.id ?? null,
+      removeFromSpace,
+      addToSpace,
+    });
+    if (!outcome.ok) {
+      const reason = outcome.err instanceof ApiError ? outcome.err.message : "that canvas could not be moved";
+      const label = canvas.title || "Untitled";
+      if (outcome.rolledBack && from) {
+        setSpaceNote(`Could not move ${label} (${reason}); put it back in ${from.name}.`);
+      } else if (outcome.orphanedFrom) {
+        setSpaceNote(
+          `Could not move ${label} (${reason}), and restoring it to ${outcome.orphanedFrom} failed — it is now in ${PERSONAL_LABEL}.`,
+        );
+      } else {
+        setSpaceNote(reason);
+      }
     }
     await refresh();
   }
@@ -739,20 +755,32 @@ export function CanvasListPage({
     );
     const failed = new Set<string>();
     let done = 0;
+    let restored = 0;
+    let orphaned = 0;
     try {
       for (const c of targets) {
         const from = spaceOf.get(c.id) ?? null;
-        try {
-          if (from) await removeFromSpace(from.id, c.id, actor.id);
-          if (target) await addToSpace(target.id, c.id, actor.id);
+        const outcome = await moveCanvasBetweenSpaces({
+          canvasId: c.id,
+          actorId: actor.id,
+          from,
+          toId: target?.id ?? null,
+          removeFromSpace,
+          addToSpace,
+        });
+        if (outcome.ok) {
           done += 1;
-        } catch {
+        } else {
           failed.add(c.id);
+          if (outcome.rolledBack) restored += 1;
+          else if (outcome.orphanedFrom) orphaned += 1;
         }
       }
       if (failed.size > 0 || skipped > 0) {
         const parts: string[] = [];
         if (failed.size > 0) parts.push(`Moved ${done} of ${targets.length} canvases (${failed.size} failed)`);
+        if (restored > 0) parts.push(`put ${restored} back in their original workspace`);
+        if (orphaned > 0) parts.push(`${orphaned} could not be restored and are now in ${PERSONAL_LABEL}`);
         if (skipped > 0) parts.push(`skipped ${skipped} you do not own`);
         setSpaceNote(parts.join("; "));
       }

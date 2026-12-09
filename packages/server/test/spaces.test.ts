@@ -334,6 +334,21 @@ describe("what a space holds", () => {
     expect(updated.canvasIds).toEqual([canvasId]);
     expect(product.id).not.toBe(design.id);
   });
+
+  it("refuses a co-owner rename colliding with a hidden space of the creator without leaking its id", async () => {
+    const shared = await makeSpace("Shared");
+    const secret = await makeSpace("Secret Vault");
+    expect((await inviteOnSpace(shared.id, JORDAN, "own")).status).toBe(200);
+    const coOwner = await holderOf(JORDAN);
+    await coOwner.speakAs(jordan);
+
+    const collide = await patch(coOwner, spaceRoute(shared.id), { name: "secret vault" });
+    expect(collide.status).toBe(409);
+    const why = await body(collide);
+    expect(why.code).toBe("space-name-taken");
+    expect(why.error).not.toContain(secret.id);
+    expect(why.error).not.toContain("Secret Vault");
+  });
 });
 
 describe("the merged door", () => {

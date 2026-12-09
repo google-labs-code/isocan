@@ -3258,6 +3258,7 @@ img { height: auto; }
   margin: auto 0; height: fit-content; z-index: var(--z-float);
   display: flex; flex-direction: column; gap: 4px; padding: 6px;
   border-radius: 999px;
+  user-select: none; -webkit-user-select: none;
 }
 .tool-btn {
   position: relative; /* the tip hangs off the button, not the rail */

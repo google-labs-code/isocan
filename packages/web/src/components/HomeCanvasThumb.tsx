@@ -15,21 +15,11 @@
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import {
-  automaticCanvasTarget,
-  isArea,
-  isGroupItem,
-  itemKind,
-  sourceOf,
-  type CanvasContents,
-  type Item,
-} from "@isocan/core";
-import { blobUrl, getSnapshot } from "../lib/api.ts";
+import type { CanvasThumbBlock } from "@isocan/core";
+import { blobUrl, getCanvasThumb } from "../lib/api.ts";
 import {
   currentPreviewTheme,
-  itemPaperTint,
   normalizePaperTint,
-  orderPreviewItems,
   peekCanvasPreview,
   readCanvasPreview,
   subscribePreviewTheme,
@@ -39,6 +29,11 @@ const MAX_CACHE = 60;
 const MAX_PERSISTED = 40;
 const MAX_IN_FLIGHT = 3;
 const THUMB_STORAGE_KEY = "isocan.home.thumbs.v1";
+const SAFE_KIND = /^[a-z0-9-]+$/;
+
+function normalizeKind(raw: string): string {
+  return SAFE_KIND.test(raw) ? raw : "item";
+}
 
 interface StoredBlock {
   id: string;
@@ -71,7 +66,7 @@ function hydrateBlock(canvasId: string, raw: StoredBlock): MiniBlock {
   const paper = normalizePaperTint(raw.paper);
   return {
     id: raw.id,
-    kind: raw.kind,
+    kind: normalizeKind(raw.kind),
     leftPct: raw.leftPct,
     topPct: raw.topPct,
     widthPct: raw.widthPct,
@@ -202,49 +197,19 @@ function rememberThumb(key: string, canvasId: string, blocks: readonly MiniBlock
   schedulePersistToStorage();
 }
 
-function buildMiniBlocks(canvasId: string, canvas: CanvasContents): readonly MiniBlock[] {
-  const items: Item[] = Object.values(canvas.items);
-  if (items.length === 0) return [];
-  const minX = Math.min(...items.map((one) => one.x));
-  const minY = Math.min(...items.map((one) => one.y));
-  const maxX = Math.max(...items.map((one) => one.x + one.width));
-  const maxY = Math.max(...items.map((one) => one.y + one.height));
-  const spanX = Math.max(1, maxX - minX);
-  const spanY = Math.max(1, maxY - minY);
-  // Fit world bounds into a 16:10 normalized box with gentle padding.
-  const padX = 8;
-  const padY = 10;
-  const availW = 100 - padX * 2;
-  const availH = 100 - padY * 2;
-  const aspect = 16 / 10;
-  const normSpanX = spanX;
-  const normSpanY = spanY * aspect;
-  const scale = Math.min(availW / normSpanX, availH / normSpanY);
-  const drawW = normSpanX * scale;
-  const drawH = normSpanY * scale;
-  const offX = padX + (availW - drawW) / 2;
-  const offY = padY + (availH - drawH) / 2;
-
-  const ordered = orderPreviewItems(canvas, items);
-
-  return ordered.map((one) => {
-    const kind = isArea(one) || isGroupItem(one) ? "area" : itemKind(one);
-    const current = one.versions.find((v) => v.id === one.currentVersionId) ?? one.versions[0];
-    const isImage =
-      automaticCanvasTarget(one.properties.canvas ?? null, sourceOf(one)).kind === "none" &&
-      kind === "image" &&
-      Boolean(current?.blobHash);
-    const blobHash = isImage && current ? current.blobHash : null;
+function toMiniBlocks(canvasId: string, blocks: readonly CanvasThumbBlock[]): readonly MiniBlock[] {
+  return blocks.map((b) => {
+    const blobHash = typeof b.blobHash === "string" && b.blobHash.length > 0 ? b.blobHash : null;
     return {
-      id: one.id,
-      kind,
-      leftPct: round1(offX + (one.x - minX) * scale),
-      topPct: round1(offY + (one.y - minY) * aspect * scale),
-      widthPct: round1(Math.max(2, one.width * scale)),
-      heightPct: round1(Math.max(2.5, one.height * aspect * scale)),
-      title: (one.title || "").slice(0, 40),
+      id: b.id,
+      kind: normalizeKind(b.kind),
+      leftPct: round1(b.leftPct),
+      topPct: round1(b.topPct),
+      widthPct: round1(b.widthPct),
+      heightPct: round1(b.heightPct),
+      title: (b.title || "").slice(0, 40),
       blobHash,
-      paper: itemPaperTint(one),
+      paper: normalizePaperTint(b.paper),
       imageUrl: blobHash ? blobUrl(canvasId, blobHash) : null,
     };
   });
@@ -364,9 +329,9 @@ export function HomeCanvasThumb({
     void acquireSlot().then(async () => {
       try {
         if (!alive || ac.signal.aborted) return;
-        const snap = await getSnapshot(canvasId, ac.signal);
+        const thumb = await getCanvasThumb(canvasId, ac.signal);
         if (!alive || ac.signal.aborted) return;
-        const next = buildMiniBlocks(canvasId, snap.canvas);
+        const next = toMiniBlocks(canvasId, thumb.blocks);
         rememberThumb(cacheKey, canvasId, next);
         setBlocks(next);
       } catch {

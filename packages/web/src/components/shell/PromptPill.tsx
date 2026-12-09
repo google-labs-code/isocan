@@ -28,7 +28,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { isArea, isDrawingItem, type Actor } from "@isocan/core";
+import { isArea, isDrawingItem, isGroupItem, type Actor, type Item } from "@isocan/core";
 import { describeGcertStatus, type GcertStatusInput } from "@isocan/core/failures";
 import { useCommands } from "../../lib/commands.ts";
 import { useDismissOnOutside } from "../../lib/dismiss.ts";
@@ -62,6 +62,60 @@ export const PROMPT_EXPANDED_WIDTHS = { compact: 480, wide: 640 } as const;
 
 /** Default OS1 placeholder revealed when the compact pill unfolds on hover or focus. */
 const DEFAULT_PLACEHOLDER = "Ask, brainstorm, or describe what to make";
+
+const MAX_VIEWPORT_ATTACH = 12;
+
+function collectViewportAttachments(
+  explicitIds: readonly string[],
+  items: Readonly<Record<string, Item>> | undefined,
+  vp: { tx: number; ty: number; scale: number } | null,
+): { attachedIds: string[]; overflow: number } {
+  const ids = new Set(explicitIds);
+  if (!items || !vp || vp.scale <= 0 || typeof window === "undefined") {
+    return { attachedIds: [...ids], overflow: 0 };
+  }
+  const rect = stageRect();
+  const minX = (rect.x - vp.tx) / vp.scale;
+  const minY = (rect.y - vp.ty) / vp.scale;
+  const maxX = (rect.x + rect.width - vp.tx) / vp.scale;
+  const maxY = (rect.y + rect.height - vp.ty) / vp.scale;
+  const centerX = (minX + maxX) / 2;
+  const centerY = (minY + maxY) / 2;
+  const candidates: Array<{ id: string; distSq: number; visibleRatio: number }> = [];
+  for (const item of Object.values(items)) {
+    if (ids.has(item.id)) continue;
+    if (isDrawingItem(item) || isArea(item) || isGroupItem(item)) continue;
+    if (
+      item.x + item.width < minX ||
+      item.x > maxX ||
+      item.y + item.height < minY ||
+      item.y > maxY
+    ) {
+      continue;
+    }
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    const distSq = (cx - centerX) ** 2 + (cy - centerY) ** 2;
+    const overlapW = Math.max(0, Math.min(item.x + item.width, maxX) - Math.max(item.x, minX));
+    const overlapH = Math.max(0, Math.min(item.y + item.height, maxY) - Math.max(item.y, minY));
+    const visibleRatio = (overlapW * overlapH) / Math.max(1, item.width * item.height);
+    candidates.push({ id: item.id, distSq, visibleRatio });
+  }
+  candidates.sort(
+    (a, b) =>
+      a.distSq - b.distSq ||
+      b.visibleRatio - a.visibleRatio ||
+      a.id.localeCompare(b.id),
+  );
+  const room = Math.max(0, MAX_VIEWPORT_ATTACH - ids.size);
+  for (let i = 0; i < Math.min(room, candidates.length); i += 1) {
+    ids.add(candidates[i]!.id);
+  }
+  return {
+    attachedIds: [...ids],
+    overflow: Math.max(0, candidates.length - room),
+  };
+}
 
 export interface PromptSelectionChip {
   id: string;
@@ -418,6 +472,13 @@ export function PromptPill({
     }
   }, []);
 
+  const shareItems = useCanvasStore((s) => (shareView ? s.canvas?.items : undefined));
+  const shareViewport = useViewportStore((s) => (shareView ? s.viewport : null));
+  const viewportOverflow = useMemo(() => {
+    if (!shareView) return 0;
+    return collectViewportAttachments(chips.map((c) => c.id), shareItems, shareViewport).overflow;
+  }, [shareView, chips, shareItems, shareViewport]);
+
   const effectiveSize: "compact" | "wide" =
     body.includes("\n") || body.length > 72 || chips.length >= 3 ? "wide" : "compact";
 
@@ -438,33 +499,14 @@ export function PromptPill({
     const baseBody = activeSlash
       ? `${activeSlash}${trimmed ? ` ${trimmed}` : ""}`
       : trimmed;
-    const attachedIds = (() => {
-      const ids = new Set(chips.map((c) => c.id));
-      if (shareView) {
-        const items = useCanvasStore.getState().canvas?.items;
-        const vp = useViewportStore.getState().viewport;
-        if (items && vp.scale > 0 && typeof window !== "undefined") {
-          const rect = stageRect();
-          const minX = (rect.x - vp.tx) / vp.scale;
-          const minY = (rect.y - vp.ty) / vp.scale;
-          const maxX = (rect.x + rect.width - vp.tx) / vp.scale;
-          const maxY = (rect.y + rect.height - vp.ty) / vp.scale;
-          for (const item of Object.values(items)) {
-            if (ids.size >= 12) break;
-            if (isDrawingItem(item) || isArea(item)) continue;
-            if (
-              item.x + item.width >= minX &&
-              item.x <= maxX &&
-              item.y + item.height >= minY &&
-              item.y <= maxY
-            ) {
-              ids.add(item.id);
-            }
-          }
-        }
-      }
-      return [...ids];
-    })();
+    const explicitIds = chips.map((c) => c.id);
+    const { attachedIds, overflow } = shareView
+      ? collectViewportAttachments(
+          explicitIds,
+          useCanvasStore.getState().canvas?.items,
+          useViewportStore.getState().viewport,
+        )
+      : { attachedIds: explicitIds, overflow: 0 };
     if (!onSubmit && runLocalCommand(baseBody, canonicalCommands, { canvasId, actor })) {
       setBody("");
       setActiveSlash(null);
@@ -494,6 +536,7 @@ export function PromptPill({
       }
       setBody("");
       setActiveSlash(null);
+      setSlashNotice(overflow > 0 ? `+${overflow} more not attached` : null);
       setFocused(false);
       setHovered(false);
       inputRef.current?.blur();
@@ -776,11 +819,15 @@ export function PromptPill({
                 ))}
               </div>
             )}
-            {slashNotice && (
+            {slashNotice ? (
               <div role="alert" className="shell-prompt-notice">
                 {slashNotice}
               </div>
-            )}
+            ) : viewportOverflow > 0 ? (
+              <div role="status" className="shell-prompt-notice">
+                +{viewportOverflow} more not attached
+              </div>
+            ) : null}
           </form>
         )}
 
