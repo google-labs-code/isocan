@@ -1,11 +1,13 @@
 # Phase 113 evidence — 23 October 2026
 
-Implementation is in an isolated worktree from
+Implementation landed from an isolated worktree based on
 `e59d061a02ae44bf02a45a02a3e47095ab2688f7`. A first integrated checkpoint passed;
 independent source review then required an output-error cleanup correction.
 Corrected local gates and independent source review passed at `b81481fe4`.
-Hosted verification and parent approval remain pending. No speed improvement
-or complete hosted gate is claimed.
+PR #514 then passed hosted PR CI (`39888839301`), was merged by Dion Almaer
+(`58f0f5434`, 23 October 2026), and passed hosted release CI (`39892476821`).
+No speed improvement is claimed; see [Hosted proof and closure](#hosted-proof-and-closure-9-december-2026)
+below.
 
 ## Inputs and dependency inventory
 
@@ -168,3 +170,38 @@ separates requested-input eligibility from verifying the actual rerun and all
 mandatory outcomes. Hosted retry execution and comparable cold/warm install
 timings have not been measured. No merge, deployment, security permission,
 schedule or gate policy was changed.
+
+## Hosted proof and closure (9 December 2026)
+
+- **Hosted PR #514 proof (`d40888dec6263631c349c8dad3d2e5ff0069c32b`):** Workflow
+  `pr.yml` run `39888839301` (2026-10-23T02:18Z–02:23Z) passed all five jobs:
+  `checks`, `suite (1)`, `suite (2)`, `suite (3)`, and `suite (4)`.
+- **Owner acceptance and merge:** Dion Almaer (`dalmaer`) merged PR #514 to
+  `main` at `58f0f543459ef7fc19b54434b6bebea73dd31e16` (2026-10-23T02:58:29Z).
+- **Hosted release proof on merge (`58f0f5434`):** Workflow `release.yml` run
+  `39892476821` (2026-10-23T02:58Z–03:04Z) passed all four `suite` shards,
+  `checks` (`typecheck`, `grade.mjs --selftest`, `measure.mjs --selftest`,
+  `roadmap.mjs --check`), and `publish` (advancing `green` and `release`).
+- **Live hosted artifact verification (`1c38d391a7af6e3f7fe00a342f51b0a1480a2ea0`):**
+  Workflow `release.yml` run `48251060293` (2026-12-09T07:19Z–07:27Z) passed
+  and retained all five `install-48251060293-1-*` artifacts (`checks` and
+  `suite-1`..`suite-4`). Inspecting `install-48251060293-1-checks-checks`
+  confirmed `schema: 1`, `status: "success"`, `wrapperExitCode: 0`,
+  `deadlineMs: 300000`, `elapsedMs: 18074`, exact immutable digests
+  (`head`/`tree`/`lock`/`setup`/`manifest`), observed runner runtime
+  (`v24.22.1` / `npm 11.19.1` / `linux` `x64`), and no environment dump or
+  output leakage.
+- **Re-verified local gates (9 December 2026, pinned Node `v24.22.1`):**
+  - `node --test scripts/install-watchdog.test.mjs`: 22/22 passed with real
+    process snapshots (10.3 s).
+  - Focused workflow/convention tests (`test/install-watchdog.test.ts`,
+    `test/workflows.test.ts`, `test/switches.test.ts`, `test/sharding.test.ts`,
+    `test/records.test.ts`, `packages/core/test/docstatus.test.ts`): 68/68
+    passed across 6 files.
+  - `node --test tests/loop.test.mjs`: 2/2 passed.
+  - `npm run lint`: exited 0.
+  - `node scripts/roadmap.mjs --check` and `.claude/skills/spin/status.sh validation-efficiency`: clean.
+  - `node scripts/grade.mjs --selftest`: exited 0 (`all 7 checks fire`).
+  - `npm run typecheck`: exited 0 across all workspaces and `tsconfig.test.json`.
+  - `npm run test:deep`: exited 0 — 974 files passed, 11 skipped (985);
+    10,109 tests passed, 116 skipped (10,225) in 561.84 s.
