@@ -328,6 +328,7 @@ export function morphPlan(a: MorphScene, b: MorphScene, dir: "next" | "prev", sa
     const byI = new Map(scene.pieces.map((p) => [p.i, p]));
     const memo = new Map<string, [Map2, number]>();
     const abs = (p: MorphPiece, n: number): [Map2, number] => {
+      if (p.sticky) return [ID, stickyOpacity(offsets[n]!)];
       const key = `${p.i}:${n}`;
       let got = memo.get(key);
       if (!got) memo.set(key, (got = at(p, offsets[n]!)));
@@ -390,7 +391,7 @@ export type PieceSwapKind = "poof" | "drift" | "rise";
  *  of the surface, not content: it stays put with the ground while the pieces
  *  on it leave and join. */
 function isBackdrop(p: MorphPiece, scene: MorphScene): boolean {
-  return p.kind === "box" && p.w * p.h > 0.45 * scene.w * scene.h;
+  return !p.sticky && p.kind === "box" && p.w * p.h > 0.45 * scene.w * scene.h;
 }
 
 /** The pieces a content swap moves: every piece that is not surface and has

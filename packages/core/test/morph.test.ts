@@ -279,6 +279,53 @@ describe("pieceSwapPlan", () => {
     }
   });
 
+  it("keeps large (>45% viewport) data-sticky boxes sticky without clobbering transform", () => {
+    const sA = scene([
+      piece({ kind: "box", tag: "div", key: "frame", sticky: true, x: 20, y: 20, w: 1000, h: 700 }),
+      piece({ text: "Slide A", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const sB = scene([
+      piece({ kind: "box", tag: "div", key: "frame", sticky: true, x: 20, y: 20, w: 1000, h: 700 }),
+      piece({ text: "Slide B", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const plan = pieceSwapPlan("rise", sA, sB, "next", 460);
+    const outFrame = plan.out.tracks.find((t) => t.i === 0)!;
+    const inFrame = plan.in.tracks.find((t) => t.i === 0)!;
+    expect(outFrame.frames).toEqual([
+      { offset: 0, opacity: 1 },
+      { offset: 1, opacity: 1 },
+    ]);
+    expect(inFrame.frames.every((f) => f.transform === undefined)).toBe(true);
+    expect(inFrame.frames.map((f) => f.opacity)).toEqual(plan.in.ground.map((f) => f.opacity));
+  });
+
+  it("morphPlan keeps sticky pieces unpaired and transform-free, including synthetic children", () => {
+    const sA = scene([
+      piece({ kind: "box", tag: "nav", key: "rail", sticky: true, x: 24, y: 120, w: 64, h: 480 }),
+      piece({ parent: 0, text: "Badge", x: 30, y: 130, w: 40, h: 20 }),
+      piece({ text: "Title", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const sB = scene([
+      piece({ kind: "box", tag: "nav", key: "rail", sticky: true, x: 24, y: 120, w: 64, h: 480 }),
+      // Non-sticky box sharing the same key must not pair with slide A's sticky nav.
+      piece({ kind: "box", tag: "nav", key: "rail", x: 900, y: 120, w: 64, h: 480 }),
+      piece({ text: "Title", x: 400, y: 300, w: 400, h: 60 }),
+    ]);
+    const plan = morphPlan(sA, sB, "next");
+    const outSticky = plan.out.tracks.find((t) => t.i === 0)!;
+    const inSticky = plan.in.tracks.find((t) => t.i === 0)!;
+    expect(outSticky.frames.every((f) => f.transform === undefined)).toBe(true);
+    expect(inSticky.frames.every((f) => f.transform === undefined)).toBe(true);
+    expect(outSticky.frames.map((f) => f.opacity)).toEqual(plan.out.ground.map((f) => f.opacity));
+    expect(inSticky.frames.map((f) => f.opacity)).toEqual(plan.in.ground.map((f) => f.opacity));
+    // Unpaired non-sticky box on slide B arrives at opacity 0 rather than morphing from sticky nav.
+    const inOtherBox = plan.in.tracks.find((t) => t.i === 1)!;
+    expect(inOtherBox.frames[0]!.opacity).toBe(0);
+    // Synthetic child of a sticky parent still gets finite opacity and a valid transform.
+    const syntheticChild = plan.out.tracks.find((t) => t.i === 1)!;
+    expect(syntheticChild.frames.every((f) => Number.isFinite(f.opacity) && typeof f.transform === "string")).toBe(true);
+  });
+
   it("sceneFromMessage preserves boolean sticky flags and drops non-boolean values", () => {
     const parsed = sceneFromMessage({
       type: "isocan:morph:scene",
