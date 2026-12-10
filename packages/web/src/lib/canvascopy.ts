@@ -31,7 +31,14 @@ async function digest(bytes: Uint8Array): Promise<string> {
 /** Browser transport adapter for `@isocan/api/canvas-copy`. */
 export const webCanvasCopyPort: CanvasCopyPort = {
   snapshot: (canvasId, signal) => getSnapshot(canvasId, signal),
-  sourceHome: (canvasId, signal) => authoritativeHome(canvasId, signal).catch(() => null),
+  sourceHome: async (canvasId, signal) => {
+    try {
+      return await authoritativeHome(canvasId, signal);
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) throw err;
+      return null;
+    }
+  },
   classifySource: personalApi.classifySource,
   sourceSnapshot,
   downloadBlob: async (canvasId, blobHash, signal) => {

@@ -32,6 +32,7 @@ import {
   type CanvasState,
   type Item,
 } from "../src/index.ts";
+import { resolveStandalonePrototypeTarget } from "../src/careful.ts";
 
 const actor: Actor = { id: "act_1", name: "Ada" };
 const hash = (ch: string) => ch.repeat(64);
@@ -382,5 +383,14 @@ describe("canvas-copy helpers", () => {
         groundSkipped: true,
       }),
     ).toBe("Copied “Copy of Acme” (1 item) — 1 skipped — custom background unavailable");
+  });
+
+  it("rejects backslash and encoded protocol-relative bypasses in resolveStandalonePrototypeTarget", () => {
+    const evilBackslash = makeItem({ id: "itm_s1", properties: { kind: "site", "site.url": "/\\evil.com" } });
+    const evilEncoded = makeItem({ id: "itm_s2", properties: { kind: "site", "site.url": "/%2fevil.com" } });
+    const safeRelative = makeItem({ id: "itm_s3", properties: { kind: "site", "site.url": "/site/demo_1" } });
+    expect(resolveStandalonePrototypeTarget(evilBackslash)).toBeNull();
+    expect(resolveStandalonePrototypeTarget(evilEncoded)).toBeNull();
+    expect(resolveStandalonePrototypeTarget(safeRelative)).toEqual({ kind: "live-embed", url: "/site/demo_1" });
   });
 });

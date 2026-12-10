@@ -649,6 +649,7 @@ export function sanitizeLiveToolResponse<T extends { scheduling?: unknown }>(
   return rest as T;
 }
 
+/** Non-realtime Live WebSocket payload lane, used to pace and debounce sends independently. */
 export type LiveSendCategory =
   | "context_update"
   | "screen_image"
@@ -656,6 +657,7 @@ export type LiveSendCategory =
   | "periodic_capture"
   | "deferred_tool_response";
 
+/** Per-category minimum interval (ms) between consecutive Live sends so noisy frames do not flood the socket. */
 export const LIVE_SEND_DEBOUNCE_MS: Readonly<Record<LiveSendCategory, number>> = {
   annotation: 3000,
   periodic_capture: 1500,
@@ -664,6 +666,7 @@ export const LIVE_SEND_DEBOUNCE_MS: Readonly<Record<LiveSendCategory, number>> =
   deferred_tool_response: 0,
 };
 
+/** Default inter-send spacing (ms) across categories to prevent 1008 WebSocket disconnects on bursty frames. */
 export const LIVE_SEND_GAP_MS = 150;
 
 /**

@@ -18,7 +18,7 @@ import { selectCreatedItems } from "./groupplacement.ts";
 import type { Actor, CanvasCursor, CanvasTheme, DeckTransition, Item, ModuleMark, ThemeAnchor } from "@isocan/core";
 import { DECK_TRANSITIONS, deckTransitionLabel, isDeckTransition3d } from "@isocan/core";
 import { markOffered, moduleMarkIntent, moduleMarkPatch, moduleMarks } from "@isocan/core";
-import { canvasScopes, isDesignSystem, parentOf } from "@isocan/core";
+import { canvasScopes, isDesignSystem, ownsCanvas, parentOf } from "@isocan/core";
 import { isDesignFile } from "@isocan/core/design-use";
 import { resolveStandalonePrototypeTarget } from "@isocan/core/careful";
 import {
@@ -515,7 +515,16 @@ function oneItemParts(
         }]
       : []),
   ];
-  const standaloneTarget = resolveStandalonePrototypeTarget(one, { canvasId: ctx.canvasId });
+  const liveStore = useCanvasStore.getState();
+  const isSharedCanvas = Boolean(
+    liveStore.record &&
+      (!ownsCanvas(liveStore.record, ctx.actor.id) ||
+        liveStore.sessions.some((session) => session.actor.id !== ctx.actor.id)),
+  );
+  const standaloneTarget = resolveStandalonePrototypeTarget(one, {
+    canvasId: ctx.canvasId,
+    isSharedCanvas,
+  });
   const hasWorkspaceSource = Boolean(one.properties?.["workspace.url"]);
   const shareEntries: MenuEntry[] = [
     ...(standaloneTarget
@@ -633,9 +642,12 @@ function contextEntries(item: Item, ctx: MenuContext): MenuEntry[] {
     const canvas = useCanvasStore.getState().canvas;
     if (!canvas) return;
     const plan = planPinRoleUpdate(canvas, item.id, role);
-    for (const op of plan.ops) {
-      void sendEchoed(ctx.canvasId, ctx.actor, op);
-    }
+    const group = plan.ops.length > 1 ? newGroupId() : undefined;
+    void (async () => {
+      for (const op of plan.ops) {
+        await sendEchoed(ctx.canvasId, ctx.actor, op, group);
+      }
+    })();
     flashNotice(plan.note ?? `Pinned "${item.title}" as ${pinRoleLabel(role, kind)} — ${pinRoleMeaning(role, kind)}`);
   };
   const roleRow = (role: string): MenuEntry => ({

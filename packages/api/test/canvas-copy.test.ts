@@ -265,6 +265,66 @@ describe("copyCanvas portable workflow", () => {
     expect(destBlobs.has(ok.hash)).toBe(true);
     expect(destBlobs.has(shared.hash)).toBe(true);
   });
+
+  it("fails closed on linked canvas cards when sourceHome is unavailable and catches kind-spoofed canvas links", async () => {
+    const home = "https://acme.test";
+    const ok = makeItem("<h1>Normal</h1>", { id: "itm_ok", title: "Normal", x: 0, y: 0 });
+    const spoofed = makeItem("<h1>Spoof</h1>", {
+      id: "itm_spoof",
+      title: "Spoofed site",
+      properties: { kind: "site", source: `${home}/p/prj_secret` },
+      x: 400,
+      y: 0,
+    });
+    const sourceState: CanvasState = {
+      project: {
+        id: "prj_src",
+        groupMode: "groups",
+        title: "Source",
+        description: "",
+        properties: { ground: ok.hash },
+        createdAt: "2026-12-01T00:00:00.000Z",
+        createdBy: actor,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        updatedBy: actor,
+      },
+      canvas: { ...emptyCanvas(), items: { itm_ok: ok.item, itm_spoof: spoofed.item } },
+    };
+    const port: CanvasCopyPort = {
+      snapshot: async () => ({
+        project: sourceState.project,
+        canvas: sourceState.canvas,
+        lastSeq: 2,
+        names: {},
+        colors: {},
+        marks: {},
+        kinds: {},
+      }),
+      sourceHome: async () => null,
+      classifySource: async () => ({ kind: "ordinary" }),
+      sourceSnapshot: async () => {
+        throw new Error("should not be reached when sourceHome is null");
+      },
+      downloadBlob: async () => ({ bytes: ok.bytes }),
+      uploadBlob: async (_id, bytes) => ({ blobHash: sha(bytes) }),
+      digest: async (bytes) => sha(bytes),
+      createCanvas: async () => {},
+      submitGroupCopy: async () => {},
+      submitLegacyAdd: async () => {},
+    };
+
+    const preview = await copyCanvas(port, {
+      sourceCanvasId: "prj_src",
+      title: "Fail Closed",
+      actor,
+      dryRun: true,
+    });
+    expect(preview.copiedCount).toBe(1);
+    expect(preview.blobCount).toBe(1);
+    expect(preview.skipped).toEqual([
+      expect.objectContaining({ itemId: "itm_spoof", reason: "inaccessible-linked-canvas" }),
+    ]);
+  });
 });
 
 describe("copyCanvasWithCtx against a live daemon", () => {

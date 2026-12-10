@@ -24,7 +24,14 @@ import { copyCanvas, type CanvasCopyPort, type CopyCanvasRequest, type CopyCanva
 export function nodeCanvasCopyPort(ctx: Ctx, options: { clientId?: string } = {}): CanvasCopyPort {
   return {
     snapshot: (canvasId, signal) => ctx.client.snapshot(canvasId, signal),
-    sourceHome: (canvasId) => contextHome(ctx, canvasId).catch(() => null),
+    sourceHome: async (canvasId, signal) => {
+      try {
+        return await contextHome(ctx, canvasId);
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) throw err;
+        return null;
+      }
+    },
     classifySource: (request, signal) => ctx.client.classifySource(request, signal),
     sourceSnapshot: (source, signal) =>
       automaticSourceClient(ctx, source.expectedHome, signal).snapshot(source.canvasId, signal),

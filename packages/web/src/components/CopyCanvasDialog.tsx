@@ -175,6 +175,7 @@ export function CopyCanvasDialog({
         onProgress: setProgress,
       });
       abortRef.current = null;
+      if (controller.signal.aborted) return;
       if (result.skipped.length > 0 || result.groundSkipped) {
         flashNotice(formatCanvasCopySummary(result), 6000);
       } else {

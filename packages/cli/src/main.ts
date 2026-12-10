@@ -10664,8 +10664,9 @@ function markVerb(name: "pin" | "exclude" | "unmark", mark: "pinned" | "excluded
           const plan = planPinRoleUpdate(snapshot.canvas, item.id, opts.role ?? "context", {
             ...(opts.notes !== undefined ? { notes: opts.notes } : {}),
           });
+          const group = plan.ops.length > 1 ? newGroupId() : undefined;
           for (const op of plan.ops) {
-            await sendOp(ctx, p.id, op);
+            await sendOp(ctx, p.id, op, group);
           }
           const label = pinRoleLabel(plan.role);
           console.log(

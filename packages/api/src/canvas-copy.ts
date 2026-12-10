@@ -15,14 +15,15 @@
  */
 
 import {
+  automaticCanvasTarget,
   buildCanvasCopyGroupAction,
   buildCanvasCopyLegacyItems,
+  CANVAS_PROP,
   canvasCopyBlobs,
-  canvasIdOf,
   copyCanvasProperties,
-  isCanvasItem,
   itemCopyBlobRefs,
   MEMORY_PERSONAL,
+  MEMORY_PROP,
   memoryOf,
   newCanvasId,
   newGroupId,
@@ -192,63 +193,86 @@ export async function copyCanvas(
 
   const extraSkipped = new Map<string, { reason: SkippedCopyReason; detail: string }>();
 
-  // Check embedded canvas cards on the same home so inaccessible or personal
-  // canvases are left out rather than copied as broken/unauthorized cards.
-  if (port.classifySource && port.sourceSnapshot && port.sourceHome) {
-    const linkedCards = Object.values(source.canvas.items).filter(
-      (item) => isCanvasItem(item) && memoryOf(item) !== MEMORY_PERSONAL && canvasIdOf(item) !== null,
-    );
-    if (linkedCards.length > 0) {
-      const home = await port.sourceHome(request.sourceCanvasId, signal).catch((err) => {
-        if (isAbortError(err, signal)) throw err;
-        return null;
+  // Inspect every non-personal item for declared or URL-derived canvas targets
+  // (using `automaticCanvasTarget` so spoofing `kind` cannot bypass access checks).
+  // Fail closed when the source home cannot be resolved.
+  const candidateTargets: Array<{
+    itemId: string;
+    target: ReturnType<typeof automaticCanvasTarget>;
+  }> = [];
+  for (const item of Object.values(source.canvas.items)) {
+    if (memoryOf(item) === MEMORY_PERSONAL || item.properties?.[MEMORY_PROP] === MEMORY_PERSONAL) continue;
+    const target = automaticCanvasTarget(item.properties?.[CANVAS_PROP] ?? null, sourceOf(item));
+    if (target.kind === "none") continue;
+    if (target.kind === "unavailable") {
+      extraSkipped.set(item.id, {
+        reason: "inaccessible-linked-canvas",
+        detail: target.refused,
       });
-      if (home) {
-        const normalizedHome = normalizeHomeUrl(home);
-        const linkedAccessCache = new Map<string, { reason: SkippedCopyReason; detail: string } | null>();
-        for (const item of linkedCards) {
-          signal?.throwIfAborted();
-          const linkedId = canvasIdOf(item)!;
-          const src = sourceOf(item);
-          // A bookmark pointing to a different home cannot be checked here; keep it as a link card.
-          if (src) {
-            let parsedOrigin: string | null = null;
-            try {
-              const parsed = parseCanvasAddress(src);
-              parsedOrigin = parsed ? normalizeHomeUrl(parsed.origin) : null;
-            } catch {
-              parsedOrigin = null;
-            }
-            if (parsedOrigin && parsedOrigin !== normalizedHome) continue;
+      continue;
+    }
+    candidateTargets.push({ itemId: item.id, target });
+  }
+
+  if (candidateTargets.length > 0 && port.classifySource && port.sourceSnapshot && port.sourceHome) {
+    const home = await port.sourceHome(request.sourceCanvasId, signal).catch((err) => {
+      if (isAbortError(err, signal)) throw err;
+      return null;
+    });
+    signal?.throwIfAborted();
+    if (!home) {
+      for (const { itemId } of candidateTargets) {
+        extraSkipped.set(itemId, {
+          reason: "inaccessible-linked-canvas",
+          detail: "The source canvas's authoritative home could not be verified.",
+        });
+      }
+    } else {
+      const normalizedHome = normalizeHomeUrl(home);
+      const linkedAccessCache = new Map<string, { reason: SkippedCopyReason; detail: string } | null>();
+      for (const { itemId, target } of candidateTargets) {
+        signal?.throwIfAborted();
+        if (target.kind !== "canvas") continue;
+        const linkedId = target.canvasId;
+        const src = target.source;
+        // A bookmark pointing to a different home cannot be checked here; keep it as a link card.
+        if (src) {
+          let parsedOrigin: string | null = null;
+          try {
+            const parsed = parseCanvasAddress(src);
+            parsedOrigin = parsed ? normalizeHomeUrl(parsed.origin) : null;
+          } catch {
+            parsedOrigin = null;
           }
-          const cacheKey = `${linkedId}|${src ?? ""}`;
-          let verdict = linkedAccessCache.get(cacheKey);
-          if (verdict === undefined) {
-            const access = await classifyAutomaticSource(
-              { classifySource: port.classifySource },
-              { canvasId: linkedId, home, source: src },
-              signal,
-            );
-            if (access.kind === "ordinary") {
-              try {
-                await port.sourceSnapshot({ canvasId: linkedId, expectedHome: access.expectedHome }, signal);
-                verdict = null;
-              } catch (err) {
-                if (isAbortError(err, signal)) throw err;
-                verdict = {
-                  reason: "inaccessible-linked-canvas",
-                  detail: "You do not have access to this linked canvas.",
-                };
-              }
-            } else if (access.kind === "personal") {
-              verdict = { reason: "personal-link", detail: access.refused };
-            } else {
-              verdict = { reason: "inaccessible-linked-canvas", detail: access.refused };
-            }
-            linkedAccessCache.set(cacheKey, verdict);
-          }
-          if (verdict) extraSkipped.set(item.id, verdict);
+          if (parsedOrigin && parsedOrigin !== normalizedHome) continue;
         }
+        const cacheKey = `${linkedId}|${src ?? ""}`;
+        let verdict = linkedAccessCache.get(cacheKey);
+        if (verdict === undefined) {
+          const access = await classifyAutomaticSource(
+            { classifySource: port.classifySource },
+            { canvasId: linkedId, home, source: src },
+            signal,
+          );
+          if (access.kind === "ordinary") {
+            try {
+              await port.sourceSnapshot({ canvasId: linkedId, expectedHome: access.expectedHome }, signal);
+              verdict = null;
+            } catch (err) {
+              if (isAbortError(err, signal)) throw err;
+              verdict = {
+                reason: "inaccessible-linked-canvas",
+                detail: "You do not have access to this linked canvas.",
+              };
+            }
+          } else if (access.kind === "personal") {
+            verdict = { reason: "personal-link", detail: access.refused };
+          } else {
+            verdict = { reason: "inaccessible-linked-canvas", detail: access.refused };
+          }
+          linkedAccessCache.set(cacheKey, verdict);
+        }
+        if (verdict) extraSkipped.set(itemId, verdict);
       }
     }
   }
@@ -259,6 +283,10 @@ export async function copyCanvas(
   if (request.dryRun) {
     const targetGroupMode: "groups" | "legacy" =
       source.project.groupMode === "groups" || plan.items.length === 0 ? "groups" : "legacy";
+    const uniqueBlobCount = new Set([
+      ...initialBlobs.itemBlobs.map((b) => b.blobHash),
+      ...(initialBlobs.groundHash ? [initialBlobs.groundHash] : []),
+    ]).size;
     return {
       sourceCanvasId: request.sourceCanvasId,
       canvasId: request.destinationCanvasId ?? newCanvasId(),
@@ -266,7 +294,7 @@ export async function copyCanvas(
       groupMode: targetGroupMode,
       spaceId: request.spaceId ?? null,
       copiedCount: plan.items.length,
-      blobCount: initialBlobs.itemBlobs.length + (initialBlobs.groundHash ? 1 : 0),
+      blobCount: uniqueBlobCount,
       skipped: plan.skipped,
       groundCopied: initialBlobs.groundHash !== null,
       groundSkipped: false,
@@ -349,6 +377,7 @@ export async function copyCanvas(
   const description = request.description !== undefined ? request.description : source.project.description;
   const properties = copyCanvasProperties(source.project.properties, { dropGround: groundSkipped });
 
+  signal?.throwIfAborted();
   request.onProgress?.({ phase: "creating", done: 0, total: 1 });
   await port.createCanvas(
     {
@@ -361,6 +390,7 @@ export async function copyCanvas(
     },
     { actor: request.ownerActor ?? request.actor, spaceId: request.spaceId, signal },
   );
+  signal?.throwIfAborted();
   request.onProgress?.({ phase: "creating", done: 1, total: 1 });
 
   let uploadDone = 0;
@@ -380,6 +410,7 @@ export async function copyCanvas(
     request.onProgress?.({ phase: "uploading", done: uploadDone, total: blobsToUpload.length });
   });
 
+  signal?.throwIfAborted();
   request.onProgress?.({ phase: "writing", done: 0, total: plan.items.length });
   if (plan.items.length > 0) {
     if (targetGroupMode === "groups") {
@@ -388,7 +419,9 @@ export async function copyCanvas(
         newVersionId,
       });
       if (action) {
+        signal?.throwIfAborted();
         await port.submitGroupCopy(destinationCanvasId, request.actor, action, "groups", signal);
+        signal?.throwIfAborted();
       }
     } else {
       const group = newGroupId();
@@ -396,6 +429,7 @@ export async function copyCanvas(
       for (let i = 0; i < ops.length; i++) {
         signal?.throwIfAborted();
         await port.submitLegacyAdd(destinationCanvasId, request.actor, ops[i]!, group, signal);
+        signal?.throwIfAborted();
         request.onProgress?.({ phase: "writing", done: i + 1, total: ops.length });
       }
     }

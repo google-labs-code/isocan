@@ -724,7 +724,12 @@ export interface StandalonePrototypeTarget {
 function isSafeHttpOrRelativeUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\") || /^\/%(?:2f|5c)/i.test(trimmed)) {
+      return false;
+    }
+    return true;
+  }
   try {
     const parsed = new URL(trimmed);
     return parsed.protocol === "https:" || parsed.protocol === "http:";
