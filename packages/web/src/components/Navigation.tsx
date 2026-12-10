@@ -27,6 +27,7 @@ import { Inbox } from "./Inbox.tsx";
 import { usePhone } from "../lib/phone.ts";
 
 const CommandPalette = lazy(() => import("./CommandPalette.tsx").then((m) => ({ default: m.CommandPalette })));
+const CopyCanvasHost = lazy(() => import("./CopyCanvasDialog.tsx").then((m) => ({ default: m.CopyCanvasHost })));
 const TopNav = lazy(() => import("./shell/TopNav.tsx"));
 
 /** A single owner across the home, lens, and canvas. The palette stays lazy;
@@ -57,6 +58,7 @@ export function Navigation({ actor }: { actor: Actor }) {
    * without a reload.
    */
   const inboxOn = useUiStore((s) => s.experiments.includes("inbox"));
+  const copyCanvasOpen = useUiStore((s) => s.copyCanvasTarget !== null);
   useEffect(() => {
     if (!inboxOn) return;
     let live = true;
@@ -96,7 +98,7 @@ export function Navigation({ actor }: { actor: Actor }) {
         return;
       }
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (ui.contextMenu || ui.groupDialog) return;
+      if (ui.contextMenu || ui.groupDialog || ui.copyCanvasTarget) return;
       if (e.key.toLowerCase() === "k") {
         e.preventDefault(); ui.setPaletteOpen(ui.paletteOpen ? null : "commands");
       } else if (e.key.toLowerCase() === "o") {
@@ -160,5 +162,6 @@ export function Navigation({ actor }: { actor: Actor }) {
     </button>}
     {inboxOn && open && <div className={`navigation-inbox-panel${canvasId ? " on-canvas" : ""}`} role="dialog" aria-label="Your inbox"><button className="btn quiet inbox-close" onClick={() => setOpen(false)}>Close inbox</button><Inbox actor={actor} /></div>}
     {mode && <Suspense fallback={null}><CommandPalette canvasId={actionCanvasId} actor={actor} mode={mode} onMode={setMode} onClose={() => setMode(null)} /></Suspense>}
+    {copyCanvasOpen && <Suspense fallback={null}><CopyCanvasHost actor={actor} /></Suspense>}
   </>;
 }

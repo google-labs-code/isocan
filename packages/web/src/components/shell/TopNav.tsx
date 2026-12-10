@@ -96,6 +96,8 @@ export interface TopNavProps {
   onCanvasesChanged?: () => void;
   /** Optional handler to open the share popover for a workspace. */
   onShareSpace?: (space: Space) => void;
+  /** Optional handler to open the copy dialog for a canvas. */
+  onCopyCanvas?: (target: { canvasId: string; title: string; sourceSpaceId?: string | null }) => void;
 }
 
 const FOLDER_ICON = (
@@ -164,6 +166,7 @@ export function TopNav({
   onSpacesChanged,
   onCanvasesChanged,
   onShareSpace,
+  onCopyCanvas,
 }: TopNavProps) {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -1068,36 +1071,52 @@ export function TopNav({
                                     {label}
                                   </span>
                                 </button>
-                                {(isOwner || (isActive && atLeast(capability, "edit"))) && (
-                                  <button
-                                    type="button"
-                                    className="shell-switcher-icon-btn"
-                                    title={`Actions for ${label}`}
-                                    aria-label={`Actions for ${label}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setMenuCanvasId((prev) => (prev === c.id ? null : c.id));
-                                      setConfirmDeleteCanvasId(null);
-                                      setMovingCanvasId(null);
-                                    }}
-                                  >
-                                    ···
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  className="shell-switcher-icon-btn"
+                                  title={`Actions for ${label}`}
+                                  aria-label={`Actions for ${label}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setMenuCanvasId((prev) => (prev === c.id ? null : c.id));
+                                    setConfirmDeleteCanvasId(null);
+                                    setMovingCanvasId(null);
+                                  }}
+                                >
+                                  ···
+                                </button>
                               </div>
                             )}
 
                             {menuCanvasId === c.id && renamingCanvasId !== c.id && (
                               <div className="shell-switcher-actions">
+                                {(isOwner || (isActive && atLeast(capability, "edit"))) && (
+                                  <button
+                                    type="button"
+                                    className="shell-switcher-mini-btn"
+                                    onClick={() => {
+                                      setRenamingCanvasId(c.id);
+                                      setCanvasDraft(label);
+                                    }}
+                                  >
+                                    Rename
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="shell-switcher-mini-btn"
                                   onClick={() => {
-                                    setRenamingCanvasId(c.id);
-                                    setCanvasDraft(label);
+                                    const target = {
+                                      canvasId: c.id,
+                                      title: c.title,
+                                      sourceSpaceId: spaceByCanvasId.get(c.id)?.id ?? null,
+                                    };
+                                    closeDropdown();
+                                    if (onCopyCanvas) onCopyCanvas(target);
+                                    else useUiStore.getState().setCopyCanvasTarget(target);
                                   }}
                                 >
-                                  Rename
+                                  Copy
                                 </button>
                                 {isOwner && ownedSpaces.length > 0 && (
                                   <button

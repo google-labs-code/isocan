@@ -63,6 +63,8 @@ const ALLOWED: Record<string, string> = {
     "creates a brand-new canvas (project.create) before navigating to it",
   "packages/web/src/components/shell/welcomeSeed.ts":
     "seeds starter items onto a newly created canvas before it is opened",
+  "packages/web/src/lib/canvascopy.ts":
+    "creates and populates a brand-new copied canvas (project.create, group.change, item.add) before navigating to it — never writes to the canvas this tab has open",
 };
 
 describe("writes to the open canvas", () => {

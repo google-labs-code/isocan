@@ -15,7 +15,8 @@
  */
 
 import { classifyAutomaticSource } from "@isocan/api/context";
-import { contextPinPort, pinFromSource } from "@isocan/api";
+import { clearPinPatch, pinRoleLabel, planPinRoleUpdate } from "@isocan/core/pin-roles";
+import { contextPinPort, copyCanvasWithCtx, pinFromSource } from "@isocan/api";
 import { registerPersonalContext } from "./personal-context.ts";
 import { noteOnBench, registerBench } from "./bench.ts";
 import { summaryColumn, summaryReport, summaryStatsReport } from "./summary.ts";
@@ -80,7 +81,9 @@ import type {
   SweepReport,
 } from "@isocan/core";
 import {
+  defaultCanvasCopyTitle,
   fitMoves,
+  formatCanvasCopySummary,
   groupChildren,
   groupDescendants,
   groupSelectionRoots,
@@ -5324,6 +5327,55 @@ canvas
         console.log(`(set as default canvas)`);
       }
     }),
+  );
+
+canvas
+  .command("copy [title]")
+  .description("Copy a canvas into a new one with its accessible items, groups, and background")
+  .option("--from <ref>", "source canvas ID or title prefix (default: this directory's canvas)")
+  .option("--space <name-or-id>", "create the copy in this space, inheriting its access; requires an owner")
+  .option("-d, --description <text>", "override the copied description")
+  .option("--dry-run", "preview what would be copied and skipped without creating a canvas")
+  .action(
+    run(
+      async (
+        title: string | undefined,
+        opts: { from?: string; space?: string; description?: string; dryRun?: boolean },
+        cmd: Command,
+      ) => {
+        const ctx = await ctxOf(cmd);
+        if (opts.from !== undefined) ctx.canvasRef = opts.from;
+        const source = await resolveCanvas(ctx);
+        const space = opts.space === undefined ? null : await resolveSpace(ctx, opts.space);
+        const writeCtx = opts.dryRun ? ctx : await ownerCtx(ctx);
+        const targetTitle =
+          title !== undefined && title.trim() !== "" ? title.trim() : defaultCanvasCopyTitle(source.title);
+        const result = await copyCanvasWithCtx(ctx, {
+          sourceCanvasId: source.id,
+          title: targetTitle,
+          ...(opts.description !== undefined ? { description: opts.description } : {}),
+          ownerActor: writeCtx.actor,
+          ...(space ? { spaceId: space.id } : {}),
+          dryRun: opts.dryRun === true,
+        });
+        if (ctx.json) return printJson(result);
+        if (result.dryRun) {
+          console.log(
+            `would copy "${source.title}" (${source.id}) as "${result.title}" — ` +
+              `${result.copiedCount} ${result.copiedCount === 1 ? "item" : "items"}, ` +
+              `${result.blobCount} ${result.blobCount === 1 ? "file" : "files"}` +
+              (space ? ` in ${space.name}` : ""),
+          );
+        } else {
+          console.log(
+            `${formatCanvasCopySummary(result)} → ${result.canvasId}${space ? ` in ${space.name}` : ""}`,
+          );
+        }
+        for (const item of result.skipped) {
+          console.log(`  skipped "${item.title}" (${item.itemId}): ${item.detail}`);
+        }
+      },
+    ),
   );
 
 canvas
@@ -10594,15 +10646,36 @@ function markVerb(name: "pin" | "exclude" | "unmark", mark: "pinned" | "excluded
    * and one act because a copy whose pin arrived in a second write would undo
    * in two steps and leave an unpinned orphan in between.
    */
-  if (name === "pin") verb.option("--from <canvas>", "copy this piece from a visible inherited source and pin the copy here");
+  if (name === "pin") {
+    verb
+      .option("--from <canvas>", "copy this piece from a visible inherited source and pin the copy here")
+      .option("--role <role>", "canonical reference role (e.g. design_reference, main, style, layout, context)")
+      .option("--notes <text>", "short guidance note attached to the canonical pin");
+  }
   verb
     .action(
-      run(async (itemRef: string, opts: { canvas?: string; from?: string }, cmd: Command) => {
+      run(async (itemRef: string, opts: { canvas?: string; from?: string; role?: string; notes?: string }, cmd: Command) => {
         const ctx = await ctxOf(cmd);
         if (opts.canvas) ctx.canvasRef = opts.canvas;
         if (opts.from) return pinFromInheritedSource(ctx, itemRef, opts.from);
         const { canvas: p, snapshot } = await canvasAndSnapshot(ctx);
         const item = resolveItem(snapshot, itemRef);
+        if (name === "pin" && (opts.role || opts.notes)) {
+          const plan = planPinRoleUpdate(snapshot.canvas, item.id, opts.role ?? "context", {
+            ...(opts.notes !== undefined ? { notes: opts.notes } : {}),
+          });
+          const group = plan.ops.length > 1 ? newGroupId() : undefined;
+          for (const op of plan.ops) {
+            await sendOp(ctx, p.id, op, group);
+          }
+          const label = pinRoleLabel(plan.role);
+          console.log(
+            plan.note
+              ? `${plan.note} (${label})`
+              : `"${item.title}" is pinned as ${label}`,
+          );
+          return;
+        }
         const was = contextMark(item);
         if (was === mark) {
           return console.log(
@@ -10614,7 +10687,7 @@ function markVerb(name: "pin" | "exclude" | "unmark", mark: "pinned" | "excluded
         await sendOp(ctx, p.id, {
           type: "item.update",
           itemId: item.id,
-          patch: markPatch(mark),
+          patch: mark === null ? clearPinPatch() : markPatch(mark),
         });
         console.log(
           mark === null

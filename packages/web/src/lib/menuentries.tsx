@@ -18,9 +18,19 @@ import { selectCreatedItems } from "./groupplacement.ts";
 import type { Actor, CanvasCursor, CanvasTheme, DeckTransition, Item, ModuleMark, ThemeAnchor } from "@isocan/core";
 import { DECK_TRANSITIONS, deckTransitionLabel, isDeckTransition3d } from "@isocan/core";
 import { markOffered, moduleMarkIntent, moduleMarkPatch, moduleMarks } from "@isocan/core";
-import { canvasScopes, isDesignSystem, parentOf } from "@isocan/core";
+import { canvasScopes, isDesignSystem, ownsCanvas, parentOf } from "@isocan/core";
 import { isDesignFile } from "@isocan/core/design-use";
-import { CURSORS, cursorLabel, contextMark, isGroupItem, isNote, isSlide, itemPath, markPatch, newGroupId, nodeCapabilitiesFor, noteFor, THEMES, themeLabel, ALIGN_EDGES, alignLabel, slideIntent, slidePatch, workbenchItemPath, keyFor, SLIDE_EMOJI, sprintState } from "@isocan/core";
+import { resolveStandalonePrototypeTarget } from "@isocan/core/careful";
+import {
+  allowedPinRolesFor,
+  clearPinPatch,
+  pinRoleGroup,
+  pinRoleLabel,
+  pinRoleMeaning,
+  planPinRoleUpdate,
+  readPinRole,
+} from "@isocan/core/pin-roles";
+import { CURSORS, cursorLabel, contextMark, isGroupItem, isNote, isSlide, itemKind, itemPath, markPatch, newGroupId, nodeCapabilitiesFor, noteFor, THEMES, themeLabel, ALIGN_EDGES, alignLabel, slideIntent, slidePatch, workbenchItemPath, keyFor, SLIDE_EMOJI, sprintState } from "@isocan/core";
 import type { ReactNode } from "react";
 import type { MenuEntry } from "../components/ContextMenu.tsx";
 import {
@@ -40,6 +50,7 @@ import { captureClipboard } from "./clipboard.ts";
 import { alignItems, distributeGroupItems, tidyItems } from "./actions.ts";
 import { browserClipboard, copyToClipboard, type CopyState } from "./copy.ts";
 import { flashNotice, sendEchoed, setNotice, useCanvasStore } from "../stores/canvasStore.ts";
+import { syncWorkspaceItem } from "./api.ts";
 import { fetchBlobText } from "./blobtext.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { type Panel, chatHiddenNow, extensionPanelKey, openPanel } from "./panels.ts";
@@ -504,7 +515,41 @@ function oneItemParts(
         }]
       : []),
   ];
+  const liveStore = useCanvasStore.getState();
+  const isSharedCanvas = Boolean(
+    liveStore.record &&
+      (!ownsCanvas(liveStore.record, ctx.actor.id) ||
+        liveStore.sessions.some((session) => session.actor.id !== ctx.actor.id)),
+  );
+  const standaloneTarget = resolveStandalonePrototypeTarget(one, {
+    canvasId: ctx.canvasId,
+    isSharedCanvas,
+  });
+  const hasWorkspaceSource = Boolean(one.properties?.["workspace.url"]);
   const shareEntries: MenuEntry[] = [
+    ...(standaloneTarget
+      ? [{
+          label: "Open in new tab",
+          run: () => {
+            const win = window.open(standaloneTarget.url, "_blank", "noopener,noreferrer");
+            if (win) win.opener = null;
+          },
+        }]
+      : []),
+    ...(hasWorkspaceSource
+      ? [{
+          label: "Refresh text",
+          writes: true,
+          run: () => {
+            void syncWorkspaceItem(ctx.canvasId, one.id, ctx.actor)
+              .then(() => flashNotice(`Refreshed "${one.title}"`))
+              .catch((err: unknown) => {
+                const status = err && typeof err === "object" && "status" in err ? ` (${(err as { status: number }).status})` : "";
+                setNotice(`Could not refresh "${one.title}"${status}.`);
+              });
+          },
+        }]
+      : []),
     {
       label: "Copy link",
       run: () => {
@@ -564,9 +609,18 @@ function oneItemParts(
  */
 function contextEntries(item: Item, ctx: MenuContext): MenuEntry[] {
   const now = contextMark(item);
+  const currentPin = readPinRole(item);
+  const kind = itemKind(item);
+  const roles = allowedPinRolesFor(kind);
+  const followRoles = roles.filter((r) => pinRoleGroup(r) === "follow");
+  const workRoles = roles.filter((r) => pinRoleGroup(r) === "work");
   const toggle = (mark: "pinned" | "excluded") => {
     const next = now === mark ? null : mark;
-    void sendEchoed(ctx.canvasId, ctx.actor, { type: "item.update", itemId: item.id, patch: markPatch(next) });
+    void sendEchoed(ctx.canvasId, ctx.actor, {
+      type: "item.update",
+      itemId: item.id,
+      patch: next === null ? clearPinPatch() : markPatch(next),
+    });
     // Excluded is not deleted: the item stays, its versions stay, its
     // comments stay. Only what a reader assembling context is told changes.
     flashNotice(
@@ -575,9 +629,44 @@ function contextEntries(item: Item, ctx: MenuContext): MenuEntry[] {
         : next ? `Agents skip "${item.title}" — it is still on the canvas` : `Agents no longer skip "${item.title}"`,
     );
   };
+  const applyPinRole = (role: string) => {
+    if (currentPin?.role === role) {
+      void sendEchoed(ctx.canvasId, ctx.actor, {
+        type: "item.update",
+        itemId: item.id,
+        patch: clearPinPatch(),
+      });
+      flashNotice(`Unpinned "${item.title}"`);
+      return;
+    }
+    const canvas = useCanvasStore.getState().canvas;
+    if (!canvas) return;
+    const plan = planPinRoleUpdate(canvas, item.id, role);
+    const group = plan.ops.length > 1 ? newGroupId() : undefined;
+    void (async () => {
+      for (const op of plan.ops) {
+        await sendEchoed(ctx.canvasId, ctx.actor, op, group);
+      }
+    })();
+    flashNotice(plan.note ?? `Pinned "${item.title}" as ${pinRoleLabel(role, kind)} — ${pinRoleMeaning(role, kind)}`);
+  };
+  const roleRow = (role: string): MenuEntry => ({
+    label: pinRoleLabel(role, kind),
+    value: pinRoleMeaning(role, kind),
+    checked: currentPin?.role === role,
+    writes: true,
+    run: () => applyPinRole(role),
+  });
+  const pinSubmenu: MenuEntry[] = [
+    ...(followRoles.length > 0 && workRoles.length > 0 ? [{ separator: "Follow" }] : []),
+    ...followRoles.map(roleRow),
+    ...(followRoles.length > 0 && workRoles.length > 0 ? [{ separator: "Work" }] : []),
+    ...workRoles.map(roleRow),
+  ];
   return [
     { separator: "For agents" },
     { label: "Agents always read this", checked: now === "pinned", writes: true, run: () => toggle("pinned") },
+    { label: "Pin as", ...(currentPin ? { value: currentPin.label } : {}), writes: true, submenu: pinSubmenu, run: () => {} },
     { label: "Agents skip this", checked: now === "excluded", writes: true, run: () => toggle("excluded") },
   ];
 }
@@ -852,6 +941,8 @@ export function chromeMenu(ctx: {
   setDeckTransition?: (transition: DeckTransition) => void | Promise<void>;
   /** Open the switcher — the same face ⌘O opens. */
   openSwitcher: () => void;
+  /** Open the Copy Canvas dialog for this canvas. Available to readers as well as editors. */
+  copyCanvas?: () => void;
   /** Whether the ground travels with the canvas or stays behind the glass. */
   anchor: ThemeAnchor;
   toggleAnchor: () => void | Promise<void>;
@@ -967,6 +1058,14 @@ export function chromeMenu(ctx: {
       shortcutFor: "Switch canvas",
       run: () => ctx.openSwitcher(),
     },
+    ...(ctx.copyCanvas
+      ? [
+          {
+            label: "Copy canvas…",
+            run: () => ctx.copyCanvas?.(),
+          },
+        ]
+      : []),
     { separator: "" },
     {
       label: ctx.historyOpen ? "Hide history timeline" : "History timeline",

@@ -136,6 +136,21 @@ export const ACTIONS: readonly Action[] = [
     // dialog, and the dialog reads what you give it.
     run: () => useUiStore.getState().setAdding("any"),
   },
+  {
+    id: "copy-canvas",
+    name: "Copy canvas…",
+    hint: "make your own copy of this canvas with a new name",
+    group: "Canvas",
+    available: onCanvas,
+    run: (ctx) => {
+      if (!ctx.canvasId) return;
+      const record = useCanvasStore.getState().record;
+      useUiStore.getState().setCopyCanvasTarget({
+        canvasId: ctx.canvasId,
+        title: record?.title ?? "Untitled",
+      });
+    },
+  },
   // ---- View ----
   {
     id: "fit",

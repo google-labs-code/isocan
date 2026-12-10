@@ -124,7 +124,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `gdoc auth|sync` — Google Docs kept current; `shortcuts` — the keys a person has
 
 **Canvases** (`items`, `homes`)
-- `canvas new|ls|show|edit|background|archive|place|shot|rm` (rm ⚠), `use` — make, find, bind
+- `canvas new|copy|ls|show|edit|background|archive|place|shot|rm` (rm ⚠), `use` — make, copy, find, bind
 - `home`, `direct`, `setup`, `clone`, `open` — where canvases live, readying a directory
 - `teleport`, `export`, `import`, `blobs` — move, back up, restore, send missing bytes
 - `keys ls|set|rm|test|share|agents` — model keys on this machine; never shown, env wins
@@ -1337,6 +1337,11 @@ intentional compatibility fixtures; it does not opt out of migration rules.
 grant; access comes from the space. The acting person must own the space.
 Omitting `--space` keeps the usual canvas birth. `space ls` shows the names
 and ids, and an ambiguous name must be given by id.
+`canvas copy [title] [--from <ref>] [--space <name-or-id>] [-d <text>] [--dry-run]`
+copies a canvas you can read into a new canvas (defaulting to `Copy of <title>`),
+carrying over accessible items, group layouts, internal references, and visual
+background while skipping personal links and inaccessible sources; comments,
+trash, and sharing grants stay on the original.
 Top-level `group` continues to manage people and sharing; an undo-group label
 continues to join log entries for undo. Neither establishes canvas membership.
 
@@ -2490,8 +2495,12 @@ The same list is a panel on the canvas, so the person can see what you see.
 `isocan context` lists what an agent reads before it starts. Two verbs manage
 it:
 
-- `isocan context pin <item>` — read this first. Use it for the brief, the
-  spec, the one screen everything else answers to.
+- `isocan context pin <item> [--role <role>] [--notes <text>]` — mark this item
+  as a canonical reference. Optional `--role` picks a role (`design_reference`,
+  `main`, `chosen`, `style`, `layout`, `palette`, `typography`, `character`,
+  `object`, `world`, `design_system`, `constraint`, `context`); pinning a new
+  `main` atomically moves `"Main version"` off any prior `main` of the same item
+  kind. Use it for the brief, the spec, or the screen everything else follows.
 - `isocan context exclude <item>` — skip this. **It is not a delete**: the item
   stays on the canvas with its versions and its comments, and only what a
   reader assembling context is told changes.
@@ -4535,7 +4544,7 @@ isocan taste '"the thumb button" means the main action, within thumb reach'
 `isocan --help` covers everything; the commands you'll live in:
 `comment ls|add|reply|edit|anchor|main|rm`,
 `session start|on|work|say|signal|point|select|end|move`,
-`canvas new|ls|show|edit|archive|forget|rm` (rm needs `--force` and is
+`canvas new|copy|ls|show|edit|archive|forget|rm` (rm needs `--force` and is
 NOT undoable — confirm on the thread first, and never delete a canvas you did
 not make). **`canvas archive` is the one to reach for instead**: it takes a
 canvas out of the list and changes nothing else — the address, the history,
