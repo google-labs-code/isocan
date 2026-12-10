@@ -15,8 +15,9 @@
  */
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readSync, realpathSync, rmSync } from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 
 /**
@@ -48,14 +49,13 @@ import path from "node:path";
 export const SKIP_REASON_ENV = "ISOCAN_EMULATOR_SKIP_REASON";
 
 /**
- * The emulator's floor. It was 17 until recently and the tooling notes that
- * say so are wrong: the current component refuses with "The java executable
- * on your PATH is not a Java 21+ JRE". Worth being explicit about, because
- * the machine this was built on has 17 on `PATH` and 21 installed keg-only
- * beside it — which is the normal state of any machine that runs more than
- * one JVM thing.
+ * The emulator's floor. It moved from 17 to 21 and then to 25 on 2026-12-10 —
+ * the current component refuses anything lower with "The java executable on
+ * your PATH is not a Java 25+ JRE". Worth being explicit about, because a
+ * developer machine often has an older LTS on `PATH` and a newer JDK installed
+ * keg-only beside it.
  */
-const MIN_JAVA = 21;
+const MIN_JAVA = 25;
 
 let child: ChildProcess | null = null;
 
@@ -78,19 +78,27 @@ export async function setup(): Promise<void> {
 
   const port = await freePort();
   const host = `127.0.0.1:${port}`;
-  child = spawn(gcloud, ["emulators", "firestore", "start", `--host-port=${host}`], {
-    // The JRE goes in FRONT of whatever is on PATH rather than replacing it:
-    // `gcloud` is a Python program that shells out to `java`, and it needs the
-    // rest of the environment intact. Sanitizing PATH here would break gcloud
-    // itself, and pointing it at a 17 that happens to be first would break the
-    // emulator — hence in front, not instead.
-    env: { ...process.env, PATH: `${path.dirname(java)}${path.delimiter}${process.env.PATH ?? ""}` },
-    // Its own process group, so the kill below takes the JVM with it. Killing
-    // the gcloud wrapper alone leaves a java process holding the port, which
-    // is exactly the orphan `test/setup.ts` exists to complain about.
-    detached: true,
-    stdio: "ignore",
-  });
+  const logDir = mkdtempSync(path.join(os.tmpdir(), "isocan-firestore-emulator-"));
+  const logFd = openSync(path.join(logDir, "stderr.log"), "w+", 0o600);
+  try {
+    child = spawn(gcloud, ["emulators", "firestore", "start", `--host-port=${host}`], {
+      // The JRE goes in FRONT of whatever is on PATH rather than replacing it:
+      // `gcloud` is a Python program that shells out to `java`, and it needs the
+      // rest of the environment intact. Sanitizing PATH here would break gcloud
+      // itself, and pointing it at an older JDK first on PATH would break the
+      // emulator — hence in front, not instead.
+      env: { ...process.env, PATH: `${path.dirname(java)}${path.delimiter}${process.env.PATH ?? ""}` },
+      // Its own process group, so the kill below takes the JVM with it. Killing
+      // the gcloud wrapper alone leaves a java process holding the port, which
+      // is exactly the orphan `test/setup.ts` exists to complain about.
+      detached: true,
+      stdio: ["ignore", "ignore", logFd],
+    });
+  } catch (err) {
+    closeSync(logFd);
+    rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    throw err;
+  }
   child.unref();
   // A launcher that dies on the spot — a busy port, a JRE it rejects after
   // all — should not cost thirty seconds of polling before we say so.
@@ -101,12 +109,26 @@ export async function setup(): Promise<void> {
 
   if (!(await waitUntilReady(port, 30_000, () => died !== null))) {
     stop();
+    let detail = "";
+    try {
+      const buf = Buffer.alloc(4096);
+      const bytes = readSync(logFd, buf, 0, buf.length, 0);
+      detail = buf.subarray(0, bytes).toString("utf8").trim().split(/\r?\n/).slice(-8).join(" | ");
+    } catch {
+      // ignore unreadable startup log
+    } finally {
+      closeSync(logFd);
+      rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+    const suffix = detail ? `: ${detail}` : "";
     return skip(
       died !== null
-        ? `the Firestore emulator exited immediately (status ${died})`
-        : `the Firestore emulator did not come up on ${host} within 30s`,
+        ? `the Firestore emulator exited immediately (status ${died})${suffix}`
+        : `the Firestore emulator did not come up on ${host} within 30s${suffix}`,
     );
   }
+  closeSync(logFd);
+  rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   // Belt to `teardown`'s braces. Vitest calls teardown on a clean finish and
   // on Ctrl+C; an unhandled throw somewhere in the runner is the case it does
   // not cover, and the thing left behind would be a JVM holding a port. Only a
