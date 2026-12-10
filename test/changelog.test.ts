@@ -17,6 +17,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { promises as fs } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -75,6 +76,63 @@ describe("the changelog", () => {
     });
     expect(said).toContain("nothing landed");
     expect(await entries()).not.toContain("2001-01-01.md");
+  });
+
+  // The day is the Pacific day whatever TZ the runner is in. Found when the
+  // UTC runner put 718a76a (2026-12-03T00:01Z, 2 Dec 16:01 PST) on the 3 Dec
+  // page: git read the bare `--since` in the runner's zone.
+  it("puts a commit on the Pacific day it was made, whatever the runner's TZ", async () => {
+    const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "changelog-day-"));
+    try {
+      // A git hook running this suite sets GIT_DIR, which would point every
+      // command below back at the real repo.
+      const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, ...base } = process.env;
+      const run = ([file, ...args]: [string, ...string[]], env: Record<string, string> = {}) =>
+        execFileSync(file, args, {
+          cwd: scratch,
+          encoding: "utf8",
+          timeout: 60_000,
+          env: { ...base, ...env },
+        }).trim();
+      run(["git", "init", "-q"]);
+      const commit = (iso: string, subject: string) => {
+        const env = {
+          GIT_AUTHOR_DATE: iso,
+          GIT_COMMITTER_DATE: iso,
+          GIT_AUTHOR_NAME: "Test",
+          GIT_AUTHOR_EMAIL: "test@example.com",
+          GIT_COMMITTER_NAME: "Test",
+          GIT_COMMITTER_EMAIL: "test@example.com",
+        };
+        run(
+          ["git", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "--no-verify", "-m", subject],
+          env,
+        );
+        return run(["git", "rev-parse", "HEAD"]);
+      };
+      // 1 Dec PST evening — 2 Dec in UTC.
+      const lateFirst = commit("2026-12-02T07:30:00Z", "late on the first");
+      // 2 Dec PST, both just after its midnight and just before its end.
+      const earlySecond = commit("2026-12-02T08:05:00Z", "early on the second");
+      const lateSecond = commit("2026-12-03T00:01:31Z", "16:01 PST on the second");
+      // 3 Dec PST, just after midnight.
+      commit("2026-12-03T08:00:30Z", "early on the third");
+
+      const script = path.join(repo, "scripts/changelog-day.mjs");
+      const list = (day: string, tz: string) =>
+        run(["node", script, day, "--list"], { TZ: tz, CHANGELOG_TZ: "America/Los_Angeles" })
+          .split("\n")
+          .filter(Boolean)
+          .sort();
+
+      const second = [earlySecond, lateSecond].sort();
+      expect(list("2026-12-02", "UTC")).toEqual(second);
+      expect(list("2026-12-02", "America/Los_Angeles")).toEqual(second);
+      expect(list("2026-12-02", "Asia/Tokyo")).toEqual(second);
+      expect(list("2026-12-01", "UTC")).toEqual([lateFirst]);
+    } finally {
+      await fs.rm(scratch, { recursive: true, force: true });
+    }
   });
 
   it("runs after midnight where the people are, not where the runner is", async () => {

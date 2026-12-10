@@ -16,6 +16,7 @@
  *
  *   node scripts/changelog-day.mjs            # yesterday, in ZONE
  *   node scripts/changelog-day.mjs 2026-08-19 # a specific day
+ *   node scripts/changelog-day.mjs 2026-08-19 --list # that day's SHAs, nothing written
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -49,19 +50,54 @@ const report = (value) => {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `day=${value}\n`);
 };
 
-const day = (process.argv[2] || "").trim() || yesterdayIn(ZONE);
+const [arg = ""] = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+const day = arg.trim() || yesterdayIn(ZONE);
 if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
   console.error(`not a date: ${day}`);
   process.exit(2);
 }
 
+/** `-08:00` for ZONE at the instant `ms`, read from Intl so DST is its problem. */
+function offsetAt(zone, ms) {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: "longOffset" })
+    .formatToParts(new Date(ms))
+    .find((part) => part.type === "timeZoneName").value;
+  // "GMT-08:00", or a bare "GMT" for a zone sitting on UTC.
+  return name === "GMT" ? "+00:00" : name.slice(3);
+}
+
+/**
+ * Wall-clock `day time` in ZONE, written with its offset. The offset is looked
+ * up at that wall time, not at noon, because the two ends of a DST day differ.
+ */
+function stamp(day, time, zone) {
+  const naive = Date.parse(`${day}T${time}Z`);
+  const minutes = (offset) => {
+    const [, sign, h, m] = /([+-])(\d\d):(\d\d)/.exec(offset);
+    return (sign === "-" ? -1 : 1) * (+h * 60 + +m);
+  };
+  // Two passes: guess with the offset at the naive instant, then correct with
+  // the offset at the instant that guess lands on.
+  let offset = offsetAt(zone, naive);
+  offset = offsetAt(zone, naive - minutes(offset) * 60_000);
+  return `${day}T${time}${offset}`;
+}
+
 // --since/--until with a timezone offset is the only honest way to ask git for
-// "that day where the people were", rather than that day in UTC.
-const since = `${day} 00:00`;
-const until = `${day} 23:59:59`;
+// "that day where the people were". Without one git reads the bounds in the
+// runner's TZ, and the nightly runner is UTC — so a 16:01 PST commit went to
+// tomorrow's page.
+const since = stamp(day, "00:00:00", ZONE);
+const until = stamp(day, "23:59:59", ZONE);
 const range = ["--since", since, "--until", until, "--no-merges", "--date=short"];
 
 const shas = git("log", ...range, "--format=%H").split("\n").filter(Boolean);
+// `--list` is the query on its own: which commits are that day's, and nothing
+// written. It is what a test can compare across runner time zones.
+if (process.argv.includes("--list")) {
+  if (shas.length) console.log(shas.join("\n"));
+  process.exit(0);
+}
 if (shas.length === 0) {
   console.log(`${day}: nothing landed`);
   report("");
