@@ -26,7 +26,7 @@ import { adoptIdentity, enterFromAttestOffer, knownIdentities, readIdentity } fr
 import { noteClaimed, useSelf } from "./lib/names.ts";
 import type { Arrival, ArrivalRefused } from "./lib/arrival.ts";
 import { attesterOffer, type SignIn, type SignInLanding } from "./lib/signin.ts";
-import { faceFor, isSsoHome, PUBLIC_PATH } from "./lib/faces.ts";
+import { faceFor, homeNoticeBanner, isSsoHome, PUBLIC_PATH } from "./lib/faces.ts";
 import { IdentityDialog } from "./components/IdentityDialog.tsx";
 import { CanvasPage } from "./pages/CanvasPage.tsx";
 import { FrontPage } from "./pages/FrontPage.tsx";
@@ -174,8 +174,14 @@ export function App({ arrival, signIn }: { arrival: Arrival; signIn: SignIn }) {
   // language, for the fraction of a second a redemption takes.
   if (redeeming) return <div className="page-note">Letting you in…</div>;
 
+  const notice = homeNoticeBanner();
   return (
     <BrowserRouter>
+      {notice && (
+        <div className="home-notice-banner" role="note">
+          {notice}
+        </div>
+      )}
       <Doorway actor={actor} onIdentity={setActor}>
         {(who) => (
           <>

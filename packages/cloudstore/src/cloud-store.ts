@@ -339,7 +339,55 @@ export class CloudStore implements Store {
     if ((await this.purgedAt(id)) === null) {
       await ref.set({ purgedAt: new Date().toISOString() }, { merge: true });
     }
+    return this.eraseCanvasBytesAndSubcollections(id);
+  }
 
+  async listSoftDeletedCanvases(): Promise<Array<{ id: string; deletedAt: string }>> {
+    const found = await this.db.collection(CANVASES).where("deleted", "==", true).get();
+    const out: Array<{ id: string; deletedAt: string }> = [];
+    for (const doc of found.docs) {
+      const data = doc.data();
+      if (typeof data["purgedAt"] === "string") continue;
+      const deletedAt = data["deletedAt"];
+      if (typeof deletedAt === "string") out.push({ id: doc.id, deletedAt });
+    }
+    return out;
+  }
+
+  async lastActivityAt(id: string): Promise<string | null> {
+    const newest = await this.db
+      .collection(opsCollection(id))
+      .orderBy("seq", "desc")
+      .limit(1)
+      .get();
+    const ts = newest.docs[0]?.data()["ts"];
+    return typeof ts === "string" ? ts : null;
+  }
+
+  async purgeExpiredCanvas(id: string, reason: "inactive" | "deleted"): Promise<PurgeReport> {
+    const ref = this.db.doc(canvasDoc(id));
+    const snap = await ref.get();
+    const data = snap.data();
+    if (!snap.exists || !data || typeof data["purgedAt"] === "string") {
+      return { files: 0, bytes: 0, ops: 0, objects: 0, keeps: hostedPurgeHorizons() };
+    }
+    if (reason === "deleted" && data["deleted"] !== true) {
+      throw new Error(`${id} is not soft-deleted; deleted-retention purge refused`);
+    }
+    const pending = this.pending.get(id);
+    if (pending?.timer) clearTimeout(pending.timer);
+    this.pending.delete(id);
+    this.writtenCanvas.delete(id);
+    // Keep only the minimal tombstone (dropping `project` so titles, descriptions,
+    // and creator metadata do not linger) while reserving the ID permanently.
+    await ref.set(
+      { purgedAt: new Date().toISOString(), purgeReason: reason, project: FieldValue.delete() },
+      { merge: true },
+    );
+    return this.eraseCanvasBytesAndSubcollections(id);
+  }
+
+  private async eraseCanvasBytesAndSubcollections(id: string): Promise<PurgeReport> {
     const blobs = await this.db.collection(blobMetaCollection(id)).get();
     const files = blobs.size;
     const bytes = blobs.docs.reduce(

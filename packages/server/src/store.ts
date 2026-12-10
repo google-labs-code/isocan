@@ -247,6 +247,19 @@ export interface Store {
    */
   purgeCanvas(id: string): Promise<PurgeReport>;
 
+  /** Soft-deleted canvases that have not yet been purged (for lifecycle retention sweeps). */
+  listSoftDeletedCanvases?(): Promise<Array<{ id: string; deletedAt: string }>>;
+
+  /** Timestamp (`ts`) of the newest persisted op for `id`, or null when the oplog is empty. */
+  lastActivityAt?(id: string): Promise<string | null>;
+
+  /**
+   * Purge a canvas due to lifecycle retention (`inactive` or `deleted`), erasing
+   * its objects, oplog, blob metadata, and user-authored canvas record while
+   * keeping a minimal `purgedAt` tombstone so the ID cannot be reused.
+   */
+  purgeExpiredCanvas?(id: string, reason: "inactive" | "deleted"): Promise<PurgeReport>;
+
   /** When it was purged, or null. Durable, so a restart and a lift both read
    * the same answer. */
   purgedAt(id: string): Promise<string | null>;
