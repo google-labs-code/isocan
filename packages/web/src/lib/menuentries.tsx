@@ -312,7 +312,7 @@ export function itemMenu(items: Item[], ctx: MenuContext): MenuEntry[] {
   // Single item: keep the top level compact (~10 rows, 0 uppercase headings, 3 dividers).
   const isGroup = isGroupItem(one);
   const rawGroupRows = canvasGroupEntries(items, ctx).filter((entry) => !("separator" in entry));
-  const groupTopLabels = new Set(["Enter group", "Stack", "Spread", "Ungroup"]);
+  const groupTopLabels = new Set(["Present", "Enter group", "Stack", "Spread", "Ungroup"]);
   const groupPrimary = isGroup
     ? rawGroupRows.filter((entry) => !("separator" in entry) && groupTopLabels.has(entry.label))
     : [];
