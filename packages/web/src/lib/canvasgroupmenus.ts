@@ -15,7 +15,7 @@
  */
 
 import type { Actor, Item } from "@isocan/core";
-import { annotationTarget, groupTransformClosure, isGroupItem, itemPath } from "@isocan/core";
+import { annotationTarget, deck, groupTransformClosure, isGroupItem, itemPath } from "@isocan/core";
 import { stackGroup } from "./groupstack.ts";
 import type { MenuEntry } from "../components/ContextMenu.tsx";
 import { useCanvasStore } from "../stores/canvasStore.ts";
@@ -27,6 +27,8 @@ export function canvasGroupEntries(items: Item[], ctx: { canvasId: string; actor
   const ids = items.map((item) => item.id);
   const one = items.length === 1 ? items[0] : undefined;
   const group = one && isGroupItem(one) ? one : undefined;
+  const canvas = useCanvasStore.getState().canvas;
+  const firstSlide = group && canvas ? deck(canvas, group.id)[0] : undefined;
   const enabled = groupsEnabled();
   const members = items.filter((item) => item.containerId);
   const task = (action: Parameters<typeof changeCanvasGroup>[2]) => groupTask(() => changeCanvasGroup(ctx.canvasId, ctx.actor, action));
@@ -35,6 +37,7 @@ export function canvasGroupEntries(items: Item[], ctx: { canvasId: string; actor
     ...(!enabled ? [{ label: "Preview group conversion…", run: openGroupMigration }] : []),
     { label: "Group selection", shortcutFor: "Group selection", writes: true, disabled: ids.length === 0, value: !enabled ? "Preview conversion first" : ids.length ? `${ids.length} selected` : "Select items first", run: () => openGroupCreation(ids) },
     ...(group ? [
+      ...(firstSlide ? [{ label: "Present", shortcutFor: "View the selection", run: () => ctx.navigate(itemPath(ctx.canvasId, firstSlide.id)) }] : []),
       { label: "Enter group", run: () => enterCanvasGroup(group.id) },
       { label: "Select contents", run: () => selectGroupContents(group.id) },
       { label: "Group details", run: () => useUiStore.getState().setGroupDialog({ kind: "inspect", groupId: group.id, itemIds: [] }) },

@@ -16,7 +16,7 @@
 
 import { lazy, Suspense, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { deckJump, deckTransitionOf, sourceOf, deck, deckStep, isDesignSystem, isTextItem, itemPath, isFramedItem, visualFaceOf, type Item } from "@isocan/core";
+import { deckJump, deckTransitionOf, sourceOf, deck, deckForItem, deckStep, isDesignSystem, isTextItem, itemPath, isFramedItem, visualFaceOf, type Item } from "@isocan/core";
 import { connectToCanvas, disconnect, useCanvasStore } from "../stores/canvasStore.ts";
 import { VersionContent } from "./ItemView.tsx";
 import { KindIcon } from "./KindIcon.tsx";
@@ -194,7 +194,7 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   const current = item
     ? (item.versions.find((v) => v.id === item.currentVersionId) ?? item.versions[0])
     : null;
-  const slides = canvas ? deck(canvas) : [];
+  const slides = canvas ? deckForItem(canvas, itemId) : [];
   const at = item ? slides.findIndex((s) => s.id === item.id) : -1;
 
   return (

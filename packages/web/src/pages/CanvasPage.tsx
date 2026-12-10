@@ -16,7 +16,7 @@
 
 import { selectCreatedItems } from "../lib/groupplacement.ts";
 import { createGroupNudger } from "../lib/groupgestures.ts";
-import { groundOf, groupAncestors, groupScopeRoots, isGroupItem } from "@isocan/core";
+import { deck, groundOf, groupAncestors, groupScopeRoots, isGroupItem } from "@isocan/core";
 import { useShallow } from "zustand/react/shallow";
 import { enterCanvasGroup, leaveCanvasGroup, openGroupCreation, changeCanvasGroup, groupsEnabled, groupTask, removeFromCanvasGroup } from "../lib/canvasgroups.ts";
 import { CanvasGroupScope } from "../components/CanvasGroupScope.tsx";
@@ -953,13 +953,17 @@ function CanvasSurface({
           ui.setRenaming(ids[0]!);
         }
       } else if (e.key === "Enter" && ui.selectedItemIds.length === 1) {
-        // Enter opens the selection full screen (View Focus). It is a
-        // NAVIGATION, not a mode flag: the address bar ends up holding the
-        // screen you are looking at, so Back leaves it and the link is sendable.
-        const chosen = useCanvasStore.getState().canvas?.items[ui.selectedItemIds[0]!];
+        // Enter opens the selection full screen (View Focus), or presents a
+        // selected group from its first slide (entering scope only if empty).
+        // It is a NAVIGATION, not a mode flag: the address bar ends up holding
+        // the screen you are looking at, so Back leaves it and the link is sendable.
+        const canvas = useCanvasStore.getState().canvas;
+        const chosen = canvas?.items[ui.selectedItemIds[0]!];
         if (chosen && isGroupItem(chosen)) {
           e.preventDefault();
-          enterCanvasGroup(chosen.id);
+          const first = deck(canvas!, chosen.id)[0];
+          if (first) navigate(itemPath(canvasId!, first.id));
+          else enterCanvasGroup(chosen.id);
         } else if (chosen && nodeCapabilitiesFor(chosen).view) {
           e.preventDefault();
           navigate(itemPath(canvasId!, chosen.id));
