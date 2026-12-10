@@ -67,10 +67,20 @@ const NON_NEGATIVE_INT = /^\d+$/;
  * when unset or malformed (failing honest rather than under-reporting), and
  * returns `0` when a deployment configures no nightly export bucket.
  */
-export function exportRetentionDaysFromEnv(env: NodeJS.ProcessEnv = process.env): number {
+export function exportRetentionDaysFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  warn: (message: string) => void = (message) => console.warn(message),
+): number {
   const raw = env["ISOCAN_EXPORT_RETENTION_DAYS"]?.trim() ?? "";
-  if (raw === "" || !NON_NEGATIVE_INT.test(raw)) return PURGE_HORIZONS.exportRetentionDays;
-  return Number(raw);
+  if (raw === "") return PURGE_HORIZONS.exportRetentionDays;
+  const parsed = NON_NEGATIVE_INT.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(parsed)) {
+    warn(
+      `isocan: ignoring invalid ISOCAN_EXPORT_RETENTION_DAYS=${JSON.stringify(env["ISOCAN_EXPORT_RETENTION_DAYS"])} (expected safe non-negative integer days)`,
+    );
+    return PURGE_HORIZONS.exportRetentionDays;
+  }
+  return parsed;
 }
 
 /** The horizons rendered by the home, so a terminal running an older bundle

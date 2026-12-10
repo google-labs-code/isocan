@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { preloadMarkdown } from "./lib/markdown.tsx";
 import { BrowserRouter, matchPath, Route, Routes, useLocation } from "react-router-dom";
 import type { Actor } from "@isocan/core";
@@ -177,11 +177,7 @@ export function App({ arrival, signIn }: { arrival: Arrival; signIn: SignIn }) {
   const notice = homeNoticeBanner();
   return (
     <BrowserRouter>
-      {notice && (
-        <div className="home-notice-banner" role="note">
-          {notice}
-        </div>
-      )}
+      {notice && <NoticeBanner text={notice} />}
       <Doorway actor={actor} onIdentity={setActor}>
         {(who) => (
           <>
@@ -532,6 +528,41 @@ export function SignInNotice({
       <button className="btn arrival-dismiss" onClick={onDismiss} aria-label="Dismiss">
         ✕
       </button>
+    </div>
+  );
+}
+
+/** Fixed top operator banner that exports its rendered height via `--notice-h` so top-anchored shells shift down without clipping. */
+function NoticeBanner({ text }: { text: string }) {
+  const { pathname } = useLocation();
+  const hidden = matchPath(MOTION_RENDER_ROUTE, pathname) !== null;
+  const ref = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (hidden || !ref.current) {
+      root.style.removeProperty("--notice-h");
+      return;
+    }
+    const el = ref.current;
+    const sync = () => {
+      const h = Math.ceil(el.getBoundingClientRect().height);
+      root.style.setProperty("--notice-h", `${h}px`);
+    };
+    sync();
+    if (typeof ResizeObserver === "undefined") {
+      return () => root.style.removeProperty("--notice-h");
+    }
+    const observer = new ResizeObserver(sync);
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--notice-h");
+    };
+  }, [hidden, text]);
+  if (hidden) return null;
+  return (
+    <div ref={ref} className="home-notice-banner" role="note">
+      {text}
     </div>
   );
 }

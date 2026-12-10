@@ -78,7 +78,7 @@ describe("the purge horizons are read from infra/, not remembered", () => {
   });
 
   it("the sentences carry the numbers, in the order the verb prints them", () => {
-    const lines = hostedPurgeHorizons();
+    const lines = hostedPurgeHorizons(PURGE_HORIZONS.exportRetentionDays);
     expect(lines.map((line) => line.kind)).toEqual(["bucket", "database", "exports"]);
     expect(lines[0]!.days).toBe(PURGE_HORIZONS.bucketSoftDeleteDays);
     expect(lines[0]!.sentence).toContain(`${PURGE_HORIZONS.bucketSoftDeleteDays} days`);

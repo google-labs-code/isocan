@@ -2246,6 +2246,11 @@ export class Engine {
     this.canvases.delete(canvasId);
   }
 
+  /** Serialize exclusive maintenance work (such as retention expiry) on one canvas's writer queue. */
+  runExclusive<T>(canvasId: string, work: () => Promise<T>): Promise<T> {
+    return this.enqueue(canvasId, work);
+  }
+
   /** The home says this canvas is gone. Soft, like every delete here: the
    * directory is moved aside rather than removed, so a replica that was told
    * to forget a canvas can still be asked what it used to hold. */

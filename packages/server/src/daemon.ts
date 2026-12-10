@@ -17,7 +17,7 @@
 import { promises as fs } from "node:fs";
 import net from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
-import { DEFAULT_PORT, healthPath } from "@isocan/core";
+import { DEFAULT_PORT, healthPath, WS_NOT_ADMITTED } from "@isocan/core";
 import { Engine } from "./engine.ts";
 import { registerRoutes } from "./http.ts";
 import { ParkCursors } from "./park.ts";
@@ -616,6 +616,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     ...(options.jobs ?? {}),
   });
   const leases = new LeaseManager(options.leasesNow ? { now: options.leasesNow } : {});
+  let wakeWatchers: (canvasId: string) => number = () => 0;
   const routeOptions = {
     workstation,
     userKeys,
@@ -623,6 +624,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     auth,
     proxyAuth,
     noticeBanner,
+    onRegisterWakeWatchers: (wake: (canvasId: string) => number) => {
+      wakeWatchers = wake;
+    },
     operators,
     sockets,
     sweeps,
@@ -806,15 +810,32 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       // read as they did yesterday rather than the daemon refusing to boot.
     });
 
+  const gcIntervalMs = options.gcIntervalMs ?? gcIntervalFromEnv();
+  const retentionEnabled = retention.inactiveDays > 0 || retention.deletedDays > 0;
+  if (retentionEnabled && gcIntervalMs <= 0) {
+    console.warn("isocan: retention windows are configured, but GC sweeping is disabled (ISOCAN_GC_INTERVAL_MS=0); retention sweeps will not run");
+  } else if (retentionEnabled && !store.purgeExpiredCanvas) {
+    console.warn("isocan: retention windows are configured, but the active store does not support retention purging");
+  }
   const sweeper = startGcSweeper({
     engine,
     canvases: () => store.listCanvases(),
-    intervalMs: options.gcIntervalMs ?? gcIntervalFromEnv(),
+    intervalMs: gcIntervalMs,
     ...(options.gcFirstSweepMs !== undefined ? { firstSweepMs: options.gcFirstSweepMs } : {}),
-    ...(retention.inactiveDays > 0 || retention.deletedDays > 0
+    ...(retentionEnabled
       ? {
           afterSweep: async (keepGoing: () => boolean) => {
-            const report = await sweepRetention({ engine, store, policy: retention, keepGoing });
+            const report = await sweepRetention({
+              engine,
+              store,
+              policy: retention,
+              onPurged: (id) => {
+                sockets.close(id, WS_NOT_ADMITTED, "Canvas purged by retention policy.");
+                rc.endCanvas(id);
+                wakeWatchers(id);
+              },
+              keepGoing,
+            });
             for (const row of report.errors) {
               console.log(`isocan: retention purge (${row.reason}) failed on ${row.canvasId}: ${row.error}`);
             }

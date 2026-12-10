@@ -608,6 +608,8 @@ export interface RouteOptions {
   proxyAuth?: ProxyAuthConfig | null;
   /** Optional plain-text notice banner stamped onto served `index.html` (`ISOCAN_NOTICE_BANNER`). */
   noticeBanner?: string | null;
+  /** Receives `wakeWatchers` so daemon-level lifecycle sweeps can wake parked oplog watch polls on purge. */
+  onRegisterWakeWatchers?: (wake: (canvasId: string) => number) => void;
   /**
    * **The addresses this home calls its operator** (operator phase 1), or
    * absent/empty for none — which is every daemon in this repo.
@@ -859,6 +861,7 @@ export function registerRoutes(
     }
     return woken;
   };
+  options.onRegisterWakeWatchers?.(wakeWatchers);
 
   /**
    * **The one line the home cannot do for itself** — journey 3 step 2.
