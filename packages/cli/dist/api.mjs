@@ -11,6 +11,8 @@ import {
   checkDesignCraftDirectory,
   claimSession,
   connect,
+  copyCanvas,
+  copyCanvasWithCtx,
   designDecisionPort,
   designRecipes,
   designSystemPort,
@@ -24,6 +26,7 @@ import {
   insertedItemBox,
   inspectDesignCraftPackage,
   matchRef,
+  nodeCanvasCopyPort,
   pinFromSource,
   questionnairePort,
   readDesignRecipe,
@@ -40,7 +43,7 @@ import {
   waitForFeedback,
   waitForResolvedFeedback,
   wholeLog
-} from "./chunk-TO6Q67JH.mjs";
+} from "./chunk-IGBIDHS7.mjs";
 import {
   CanvasGroups,
   DaemonClient,
@@ -77,8 +80,8 @@ import {
   retireStrandedIdentities,
   shaOfRoot,
   writeIdentity
-} from "./chunk-CHGLXFPM.mjs";
-import "./chunk-ZYQQFLKQ.mjs";
+} from "./chunk-HRZTAN4W.mjs";
+import "./chunk-KGKRINLA.mjs";
 import {
   prepareDesignDecision,
   publishDesignComparison,
@@ -86,7 +89,7 @@ import {
   readDesignComparisons,
   respondDesignComparison,
   submitDesignDecision
-} from "./chunk-BJWGSTFO.mjs";
+} from "./chunk-LYXXN6VX.mjs";
 import {
   prepareDesignReviewCompletion,
   prepareDesignReviewHandoff,
@@ -97,14 +100,14 @@ import {
   prepareDesignVerifierOffer,
   submitDesignReviewWrite,
   validatePreparedDesignReviewWrite
-} from "./chunk-5WWGCSEQ.mjs";
+} from "./chunk-DILYMIJF.mjs";
 import {
   captureDesignRepair,
   parseDesignRepairBasis,
   prepareDesignRepair,
   submitDesignRepair,
   validatePreparedDesignRepair
-} from "./chunk-K5OS6OAL.mjs";
+} from "./chunk-5LD2UNNE.mjs";
 import {
   auditDesignSource,
   designAuditFails,
@@ -113,13 +116,13 @@ import {
   readDesignAuditAdvisory,
   readDesignSourceAudit,
   repairDesignScreen
-} from "./chunk-SJIL6P36.mjs";
+} from "./chunk-TICHMIVV.mjs";
 import {
   designReviewReadings,
   designReviewSemantic,
   readDesignReviewReference,
   readDesignReviews
-} from "./chunk-TNLIHE53.mjs";
+} from "./chunk-GWTCMERH.mjs";
 import {
   checkDesignCraft,
   parseDesignCraftPacket,
@@ -130,7 +133,7 @@ import {
   readDesignSystem,
   reconcileDesignProjection,
   writeDesignDirection
-} from "./chunk-EFKZMRGB.mjs";
+} from "./chunk-XWJPGTCH.mjs";
 import {
   DESIGN_REVIEW_PROPERTY,
   changeDesignRequest,
@@ -144,7 +147,7 @@ import {
   readDesignRequests,
   readDesignWorkflow,
   startDesignRequest
-} from "./chunk-3UCWROWK.mjs";
+} from "./chunk-AP2KSY2O.mjs";
 import {
   answerDesignQuestions,
   askDesignQuestions,
@@ -153,21 +156,21 @@ import {
   readDesignQuestions,
   readDesignReference,
   readGoverningDesign
-} from "./chunk-3M6IFIAK.mjs";
+} from "./chunk-J6JNOZXJ.mjs";
 import {
   DaemonRoutes,
   OPERATIONS_ROUTE,
   platformFetch
-} from "./chunk-AI3VHUPL.mjs";
+} from "./chunk-YEBLQS3D.mjs";
 import "./chunk-PKQBK4R5.mjs";
 import "./chunk-U4ZPMZI4.mjs";
-import "./chunk-M6X3XZJH.mjs";
+import "./chunk-ALA4SDBK.mjs";
 import {
   ApiError,
   canvasUrlWithPass,
   isLoopbackBase,
   parseCanvasAddress
-} from "./chunk-COIGMXLW.mjs";
+} from "./chunk-GUY75L22.mjs";
 import "./chunk-5NDVMWWX.mjs";
 import "./chunk-GUY4UN4O.mjs";
 import "./chunk-K4TDP4L5.mjs";
@@ -208,6 +211,8 @@ export {
   connect,
   contextHome,
   contextPinPort,
+  copyCanvas,
+  copyCanvasWithCtx,
   designAuditFails,
   designAuditInput,
   designAuditPort,
@@ -237,6 +242,7 @@ export {
   linkedCanvasesOf,
   matchRef,
   noIdentityHere,
+  nodeCanvasCopyPort,
   nodeCopyBytes,
   parseCanvasAddress,
   parseDesignCraftPacket,

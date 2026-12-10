@@ -138,3 +138,42 @@ export declare const PRIVATE_CREATE_CLIS: ReadonlySet<string>;
 export declare function isPrivateCreateEligible(commandLine: string, opts?: {
     sharedCanvas?: boolean;
 }): boolean;
+/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`). */
+export declare const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string>;
+/**
+ * True when an item cannot be shared as a standalone object link: private
+ * kinds (`session`, `terminal`, `memory`, `agent`, etc.), unfilled placeholder
+ * frames, failed/error job cards, or multi-file agent prototypes lacking a
+ * published/live target (OS1 Release 0369 `6e5d0bc3`).
+ */
+export declare function isUnshareableItem(item: Pick<Item, "properties"> | null | undefined): boolean;
+/**
+ * Decide whether the viewer can publish/share a single-object link (OS1
+ * Release 0369 `04ca6d36` / `6e5d0bc3`):
+ * - Always `false` for unshareable items or read-only viewers.
+ * - Allowed on solo editable canvases (`!isSharedCanvas && canEdit`) without
+ *   overloading `isOwner` (which stays `false` on solo access).
+ * - On shared canvases, gated to canvas owners (`isOwner`).
+ */
+export declare function canPublishObjectLink(opts: {
+    readonly canEdit: boolean;
+    readonly isSharedCanvas: boolean;
+    readonly isOwner: boolean;
+    readonly item: Pick<Item, "properties"> | null | undefined;
+}): boolean;
+/** Resolved standalone tab target for an interactive prototype or live embed item. */
+export interface StandalonePrototypeTarget {
+    readonly kind: "live-embed" | "prototype-site" | "prototype-html";
+    readonly url: string;
+}
+/**
+ * Restrict "Open in new tab" strictly to ready standalone prototypes and live
+ * embeds (OS1 Release 0369 `04ca6d36` / `6e5d0bc3`):
+ * - Returns `null` for non-prototypes, building/failed prototypes, or private
+ *   local/workstation live embeds on shared canvases.
+ * - Validates `http:` / `https:` (or same-origin `/...`) URLs cleanly.
+ */
+export declare function resolveStandalonePrototypeTarget(item: Pick<Item, "id" | "properties" | "versions" | "currentVersionId"> | null | undefined, opts?: {
+    readonly isSharedCanvas?: boolean;
+    readonly canvasId?: string;
+}): StandalonePrototypeTarget | null;

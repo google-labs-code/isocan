@@ -240,8 +240,11 @@ export declare function isLiveTurnSettled(caps: Pick<LiveModelCapabilities, "use
 export declare function sanitizeLiveToolResponse<T extends {
     scheduling?: unknown;
 }>(caps: Pick<LiveModelCapabilities, "supportsResponseScheduling">, response: T): T;
+/** Non-realtime Live WebSocket payload lane, used to pace and debounce sends independently. */
 export type LiveSendCategory = "context_update" | "screen_image" | "annotation" | "periodic_capture" | "deferred_tool_response";
+/** Per-category minimum interval (ms) between consecutive Live sends so noisy frames do not flood the socket. */
 export declare const LIVE_SEND_DEBOUNCE_MS: Readonly<Record<LiveSendCategory, number>>;
+/** Default inter-send spacing (ms) across categories to prevent 1008 WebSocket disconnects on bursty frames. */
 export declare const LIVE_SEND_GAP_MS = 150;
 /**
  * Serializes non-realtime Live WebSocket data sends with per-category debouncing
@@ -400,4 +403,43 @@ export declare function selectVisualInputsForTurn<T extends {
     sharedCanvas?: boolean;
     limit?: number;
 }): T[];
+/** Default peek duration below the top-bar NotificationBell before tucking (OS1 ADR 0362 N3). */
+export declare const NOTIFICATION_PEEK_MS = 5000;
+/** All 15 voice-reachable UI/Bell control actions (OS1 ADR 0362 R4). */
+export declare const VOICE_CONTROL_ACTIONS: readonly ["live_listen_start", "live_listen_stop", "live_write_together_start", "live_write_together_commit", "live_go_to_note", "live_done", "vision_resume_share", "vision_enable_canvas_sight", "auth_reconnect", "auth_continue", "voice_undo", "persona_confirm_yes", "persona_confirm_no", "bell_dismiss", "bell_act"];
+/** One of the allowed voice control actions defined in `VOICE_CONTROL_ACTIONS`. */
+export type VoiceControlAction = (typeof VOICE_CONTROL_ACTIONS)[number];
+/** True when `action` is one of the 15 ADR 0362 R4 voice control actions. */
+export declare function isVoiceControlAction(action: unknown): action is VoiceControlAction;
+/**
+ * Safety approvals (permissions, Careful Mode drafts, and `draft-approval:`
+ * Bell items) stay strictly click-only and may never be triggered by voice
+ * (OS1 ADR 0362 R4 / ADR 0348 D11).
+ */
+export declare function isClickOnlyBellAction(idOrKind: string | null | undefined): boolean;
+/**
+ * Decide whether a Bell notification action may be invoked by voice during Live
+ * (OS1 ADR 0362 R4): safety approvals always return `click_only`; other Bell
+ * actions must explicitly opt in with `voiceSafe: true`.
+ */
+export declare function evaluateVoiceBellAction(item: {
+    readonly id: string;
+    readonly kind?: string;
+    readonly voiceSafe?: boolean;
+}): {
+    readonly allowed: true;
+} | {
+    readonly allowed: false;
+    readonly reason: "click_only" | "not_voice_safe";
+};
+/**
+ * Decide whether a Bell notification should peek below the Bell for ~5 s
+ * before tucking into the list (`needs-you` / `attention` / `error` / `auth`),
+ * vs incrementing the unread badge silently (`task-complete` / `info`; ADR 0362 N3).
+ */
+export declare function shouldPeekNotification(item: {
+    readonly kind?: string;
+    readonly category?: string;
+    readonly peek?: boolean;
+}): boolean;
 export {};

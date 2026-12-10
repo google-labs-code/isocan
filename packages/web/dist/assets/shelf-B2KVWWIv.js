@@ -1,0 +1,1 @@
+const n="shelved";function t(e){return e.properties?.[n]??null}function s(e){return t(e)!==null}function u(e){return{properties:{[n]:e}}}function i(){return{removeProperties:[n]}}function l(e,r){return r==="all"?!0:s(e)===(r==="shelved")}export{n as S,l as a,t as b,s as i,u as s,i as u};

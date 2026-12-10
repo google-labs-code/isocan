@@ -464,6 +464,178 @@ var init_canvas_group_copy = __esm({
   }
 });
 
+// packages/core/src/backing.ts
+var init_backing = __esm({
+  "packages/core/src/backing.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/address.ts
+function canvasPath(canvasId) {
+  return `${CANVAS_PATH_PREFIX}/${encodeURIComponent(canvasId)}`;
+}
+function canvasUrl(origin, canvasId) {
+  return `${origin.replace(/\/+$/, "")}${canvasPath(canvasId)}`;
+}
+function canvasUrlWithPass(origin, canvasId, token) {
+  return urlWithPass(canvasUrl(origin, canvasId), token);
+}
+function urlWithPass(url, token) {
+  return `${url}#${token}`;
+}
+function splitPassFragment(address) {
+  const hash = address.indexOf("#");
+  if (hash < 0) return { address };
+  const pass = address.slice(hash + 1);
+  const rest = address.slice(0, hash);
+  return pass ? { address: rest, pass } : { address: rest };
+}
+function parseCanvasAddress(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const { address, pass } = splitPassFragment(trimmed);
+  const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `${/^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(address) ? "http" : "https"}://${address}`;
+  let url;
+  try {
+    url = new URL(schemed);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (!url.hostname) return null;
+  const parts = url.pathname.replace(/\/+$/, "").split("/");
+  if (parts.length !== 3 || parts[0] !== "" || `/${parts[1]}` !== CANVAS_PATH_PREFIX) return null;
+  const canvasId = decodeSegment(parts[2]);
+  if (!canvasId) return null;
+  return { origin: url.origin, canvasId, ...pass !== void 0 ? { pass } : {} };
+}
+function decodeSegment(segment) {
+  if (!segment) return null;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return null;
+  }
+}
+function normalizeHomeUrl(raw) {
+  const trimmed = raw.trim();
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return stripTrailingSlashes(trimmed);
+    return url.origin;
+  } catch {
+    return stripTrailingSlashes(trimmed);
+  }
+}
+function stripTrailingSlashes(value) {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
+}
+var CANVAS_PATH_PREFIX, CANVAS_ROUTE, ITEM_ROUTE, DECK_PATH_SEGMENT, DECK_ROUTE, MODULE_PAGE_PATH_SEGMENT, MODULE_PAGE_ROUTE, WORKBENCH_PATH_SEGMENT, WORKBENCH_ROUTE, WORKBENCH_ITEM_ROUTE, MOTION_RENDER_PATH_SEGMENT, MOTION_RENDER_ROUTE;
+var init_address = __esm({
+  "packages/core/src/address.ts"() {
+    "use strict";
+    CANVAS_PATH_PREFIX = "/p";
+    CANVAS_ROUTE = `${CANVAS_PATH_PREFIX}/:canvasId`;
+    ITEM_ROUTE = `${CANVAS_ROUTE}/i/:itemId`;
+    DECK_PATH_SEGMENT = "deck";
+    DECK_ROUTE = `${CANVAS_ROUTE}/${DECK_PATH_SEGMENT}`;
+    MODULE_PAGE_PATH_SEGMENT = "x";
+    MODULE_PAGE_ROUTE = `${CANVAS_ROUTE}/${MODULE_PAGE_PATH_SEGMENT}/:segment`;
+    WORKBENCH_PATH_SEGMENT = "w";
+    WORKBENCH_ROUTE = `${CANVAS_ROUTE}/${WORKBENCH_PATH_SEGMENT}`;
+    WORKBENCH_ITEM_ROUTE = `${WORKBENCH_ROUTE}/:wbItemId`;
+    MOTION_RENDER_PATH_SEGMENT = "render/motion";
+    MOTION_RENDER_ROUTE = `${CANVAS_ROUTE}/${MOTION_RENDER_PATH_SEGMENT}/:itemId`;
+  }
+});
+
+// packages/core/src/browseritem.ts
+var BROWSER_MIME;
+var init_browseritem = __esm({
+  "packages/core/src/browseritem.ts"() {
+    "use strict";
+    BROWSER_MIME = "text/uri-list";
+  }
+});
+
+// packages/core/src/canvasitem.ts
+function isCanvasItem(item) {
+  return item.properties.kind === CANVAS_KIND;
+}
+var CANVAS_KIND;
+var init_canvasitem = __esm({
+  "packages/core/src/canvasitem.ts"() {
+    "use strict";
+    CANVAS_KIND = "canvas";
+  }
+});
+
+// packages/core/src/memory-link.ts
+var init_memory_link = __esm({
+  "packages/core/src/memory-link.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/shelf.ts
+var init_shelf = __esm({
+  "packages/core/src/shelf.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/commands.ts
+var init_commands = __esm({
+  "packages/core/src/commands.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/sprint.ts
+var PHASES;
+var init_sprint = __esm({
+  "packages/core/src/sprint.ts"() {
+    "use strict";
+    PHASES = [
+      { name: "map", label: "Map", kind: "group", mark: null, defaultSeconds: 45 * 60, area: "map" },
+      { name: "experts", label: "Ask the Experts", kind: "group", mark: null, defaultSeconds: 20 * 60, area: "experts" },
+      { name: "hmw", label: "How Might We", kind: "silent", mark: null, defaultSeconds: 10 * 60, area: "experts" },
+      { name: "target", label: "Pick a target", kind: "decide", mark: "\u{1F3AF}", defaultSeconds: null, area: "target" },
+      { name: "demos", label: "Lightning Demos", kind: "group", mark: null, defaultSeconds: 3 * 60, area: "demos" },
+      { name: "notes", label: "Notes", kind: "silent", mark: null, defaultSeconds: 20 * 60, area: "sketches" },
+      { name: "ideas", label: "Ideas", kind: "silent", mark: null, defaultSeconds: 20 * 60, area: "sketches" },
+      { name: "crazy8s", label: "Crazy 8s", kind: "silent", mark: null, defaultSeconds: 8 * 60, area: "sketches" },
+      { name: "sketch", label: "Solution sketch", kind: "silent", mark: null, defaultSeconds: 30 * 60, area: "sketches" },
+      { name: "museum", label: "Art Museum", kind: "group", mark: null, defaultSeconds: null, area: "vote" },
+      { name: "heatmap", label: "Heat Map", kind: "vote", mark: "\u{1F534}", defaultSeconds: 5 * 60, area: "vote" },
+      { name: "critique", label: "Speed Critique", kind: "group", mark: null, defaultSeconds: 3 * 60, area: "vote" },
+      { name: "poll", label: "Straw Poll", kind: "vote", mark: "\u2B50", defaultSeconds: 2 * 60, area: "vote" },
+      { name: "supervote", label: "Supervote", kind: "decide", mark: "\u{1F3C6}", defaultSeconds: null, area: "vote" },
+      { name: "storyboard", label: "Storyboard", kind: "group", mark: null, defaultSeconds: 60 * 60, area: "storyboard" },
+      { name: "prototype", label: "Prototype", kind: "group", mark: null, defaultSeconds: null, area: "prototype" },
+      { name: "test", label: "Test", kind: "group", mark: null, defaultSeconds: null, area: "test" },
+      { name: "wrap", label: "Wrap-up", kind: "group", mark: null, defaultSeconds: 30 * 60, area: "wrap" }
+    ];
+  }
+});
+
+// packages/core/src/theme.ts
+var init_theme = __esm({
+  "packages/core/src/theme.ts"() {
+    "use strict";
+  }
+});
+
+// packages/core/src/canvas-copy.ts
+var init_canvas_copy = __esm({
+  "packages/core/src/canvas-copy.ts"() {
+    "use strict";
+  }
+});
+
 // packages/core/src/canvas-group-migration.ts
 var init_canvas_group_migration = __esm({
   "packages/core/src/canvas-group-migration.ts"() {
@@ -645,82 +817,6 @@ var init_passes = __esm({
     passesRoute = (canvasId) => `/api/projects/${encodeURIComponent(canvasId)}/passes`;
     passRoute = (canvasId, passId) => `${passesRoute(canvasId)}/${encodeURIComponent(passId)}`;
     PASS_REDEEM_ROUTE = "/api/passes/redeem";
-  }
-});
-
-// packages/core/src/address.ts
-function canvasPath(canvasId) {
-  return `${CANVAS_PATH_PREFIX}/${encodeURIComponent(canvasId)}`;
-}
-function canvasUrl(origin, canvasId) {
-  return `${origin.replace(/\/+$/, "")}${canvasPath(canvasId)}`;
-}
-function canvasUrlWithPass(origin, canvasId, token) {
-  return urlWithPass(canvasUrl(origin, canvasId), token);
-}
-function urlWithPass(url, token) {
-  return `${url}#${token}`;
-}
-function splitPassFragment(address) {
-  const hash = address.indexOf("#");
-  if (hash < 0) return { address };
-  const pass = address.slice(hash + 1);
-  const rest = address.slice(0, hash);
-  return pass ? { address: rest, pass } : { address: rest };
-}
-function parseCanvasAddress(raw) {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const { address, pass } = splitPassFragment(trimmed);
-  const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(address) ? address : `${/^(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(address) ? "http" : "https"}://${address}`;
-  let url;
-  try {
-    url = new URL(schemed);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-  if (!url.hostname) return null;
-  const parts = url.pathname.replace(/\/+$/, "").split("/");
-  if (parts.length !== 3 || parts[0] !== "" || `/${parts[1]}` !== CANVAS_PATH_PREFIX) return null;
-  const canvasId = decodeSegment(parts[2]);
-  if (!canvasId) return null;
-  return { origin: url.origin, canvasId, ...pass !== void 0 ? { pass } : {} };
-}
-function decodeSegment(segment) {
-  if (!segment) return null;
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return null;
-  }
-}
-function normalizeHomeUrl(raw) {
-  const trimmed = raw.trim();
-  try {
-    const url = new URL(trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return trimmed.replace(/\/+$/, "");
-    return url.origin;
-  } catch {
-    return trimmed.replace(/\/+$/, "");
-  }
-}
-var CANVAS_PATH_PREFIX, CANVAS_ROUTE, ITEM_ROUTE, DECK_PATH_SEGMENT, DECK_ROUTE, MODULE_PAGE_PATH_SEGMENT, MODULE_PAGE_ROUTE, WORKBENCH_PATH_SEGMENT, WORKBENCH_ROUTE, WORKBENCH_ITEM_ROUTE, MOTION_RENDER_PATH_SEGMENT, MOTION_RENDER_ROUTE;
-var init_address = __esm({
-  "packages/core/src/address.ts"() {
-    "use strict";
-    CANVAS_PATH_PREFIX = "/p";
-    CANVAS_ROUTE = `${CANVAS_PATH_PREFIX}/:canvasId`;
-    ITEM_ROUTE = `${CANVAS_ROUTE}/i/:itemId`;
-    DECK_PATH_SEGMENT = "deck";
-    DECK_ROUTE = `${CANVAS_ROUTE}/${DECK_PATH_SEGMENT}`;
-    MODULE_PAGE_PATH_SEGMENT = "x";
-    MODULE_PAGE_ROUTE = `${CANVAS_ROUTE}/${MODULE_PAGE_PATH_SEGMENT}/:segment`;
-    WORKBENCH_PATH_SEGMENT = "w";
-    WORKBENCH_ROUTE = `${CANVAS_ROUTE}/${WORKBENCH_PATH_SEGMENT}`;
-    WORKBENCH_ITEM_ROUTE = `${WORKBENCH_ROUTE}/:wbItemId`;
-    MOTION_RENDER_PATH_SEGMENT = "render/motion";
-    MOTION_RENDER_ROUTE = `${CANVAS_ROUTE}/${MOTION_RENDER_PATH_SEGMENT}/:itemId`;
   }
 });
 
@@ -1682,27 +1778,6 @@ var init_canvas_group_types = __esm({
   }
 });
 
-// packages/core/src/browseritem.ts
-var BROWSER_MIME;
-var init_browseritem = __esm({
-  "packages/core/src/browseritem.ts"() {
-    "use strict";
-    BROWSER_MIME = "text/uri-list";
-  }
-});
-
-// packages/core/src/canvasitem.ts
-function isCanvasItem(item) {
-  return item.properties.kind === CANVAS_KIND;
-}
-var CANVAS_KIND;
-var init_canvasitem = __esm({
-  "packages/core/src/canvasitem.ts"() {
-    "use strict";
-    CANVAS_KIND = "canvas";
-  }
-});
-
 // packages/core/src/kinds.ts
 function itemKind(item) {
   if (isDrawingItem(item)) return "drawing";
@@ -1945,20 +2020,6 @@ var init_zoomfade = __esm({
   }
 });
 
-// packages/core/src/backing.ts
-var init_backing = __esm({
-  "packages/core/src/backing.ts"() {
-    "use strict";
-  }
-});
-
-// packages/core/src/commands.ts
-var init_commands = __esm({
-  "packages/core/src/commands.ts"() {
-    "use strict";
-  }
-});
-
 // packages/core/src/preference.ts
 var init_preference = __esm({
   "packages/core/src/preference.ts"() {
@@ -2120,13 +2181,6 @@ var init_context = __esm({
   }
 });
 
-// packages/core/src/memory-link.ts
-var init_memory_link = __esm({
-  "packages/core/src/memory-link.ts"() {
-    "use strict";
-  }
-});
-
 // packages/core/src/memory.ts
 var init_memory = __esm({
   "packages/core/src/memory.ts"() {
@@ -2168,13 +2222,6 @@ var init_contrast = __esm({
 // packages/core/src/colour.ts
 var init_colour = __esm({
   "packages/core/src/colour.ts"() {
-    "use strict";
-  }
-});
-
-// packages/core/src/theme.ts
-var init_theme = __esm({
-  "packages/core/src/theme.ts"() {
     "use strict";
   }
 });
@@ -2794,41 +2841,6 @@ var init_deckexport = __esm({
   }
 });
 
-// packages/core/src/shelf.ts
-var init_shelf = __esm({
-  "packages/core/src/shelf.ts"() {
-    "use strict";
-  }
-});
-
-// packages/core/src/sprint.ts
-var PHASES;
-var init_sprint = __esm({
-  "packages/core/src/sprint.ts"() {
-    "use strict";
-    PHASES = [
-      { name: "map", label: "Map", kind: "group", mark: null, defaultSeconds: 45 * 60, area: "map" },
-      { name: "experts", label: "Ask the Experts", kind: "group", mark: null, defaultSeconds: 20 * 60, area: "experts" },
-      { name: "hmw", label: "How Might We", kind: "silent", mark: null, defaultSeconds: 10 * 60, area: "experts" },
-      { name: "target", label: "Pick a target", kind: "decide", mark: "\u{1F3AF}", defaultSeconds: null, area: "target" },
-      { name: "demos", label: "Lightning Demos", kind: "group", mark: null, defaultSeconds: 3 * 60, area: "demos" },
-      { name: "notes", label: "Notes", kind: "silent", mark: null, defaultSeconds: 20 * 60, area: "sketches" },
-      { name: "ideas", label: "Ideas", kind: "silent", mark: null, defaultSeconds: 20 * 60, area: "sketches" },
-      { name: "crazy8s", label: "Crazy 8s", kind: "silent", mark: null, defaultSeconds: 8 * 60, area: "sketches" },
-      { name: "sketch", label: "Solution sketch", kind: "silent", mark: null, defaultSeconds: 30 * 60, area: "sketches" },
-      { name: "museum", label: "Art Museum", kind: "group", mark: null, defaultSeconds: null, area: "vote" },
-      { name: "heatmap", label: "Heat Map", kind: "vote", mark: "\u{1F534}", defaultSeconds: 5 * 60, area: "vote" },
-      { name: "critique", label: "Speed Critique", kind: "group", mark: null, defaultSeconds: 3 * 60, area: "vote" },
-      { name: "poll", label: "Straw Poll", kind: "vote", mark: "\u2B50", defaultSeconds: 2 * 60, area: "vote" },
-      { name: "supervote", label: "Supervote", kind: "decide", mark: "\u{1F3C6}", defaultSeconds: null, area: "vote" },
-      { name: "storyboard", label: "Storyboard", kind: "group", mark: null, defaultSeconds: 60 * 60, area: "storyboard" },
-      { name: "prototype", label: "Prototype", kind: "group", mark: null, defaultSeconds: null, area: "prototype" },
-      { name: "test", label: "Test", kind: "group", mark: null, defaultSeconds: null, area: "test" },
-      { name: "wrap", label: "Wrap-up", kind: "group", mark: null, defaultSeconds: 30 * 60, area: "wrap" }
-    ];
-  }
-});
-
 // packages/core/src/timeline.ts
 var HOUR, DAY;
 var init_timeline = __esm({
@@ -3124,6 +3136,7 @@ var init_src = __esm({
     init_canvas_group_context();
     init_canvas_group_context_resolve();
     init_canvas_group_copy();
+    init_canvas_copy();
     init_canvas_group_migration();
     init_ops();
     init_badge();

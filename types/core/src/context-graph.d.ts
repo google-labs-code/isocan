@@ -49,6 +49,13 @@ interface ContextGraphItem {
     agentDescription?: string;
     /** Prototype / workstation builder tag (`[workbench-app, source on <ws>]` or `[prototype]`; OS1 ADR 0330). */
     prototypeTag?: string;
+    /** Canonical reference pin role and plain-language meaning (OS1 ADR 0366). */
+    pin?: {
+        role: string;
+        label: string;
+        meaning: string;
+        notes?: string;
+    };
     failure?: string;
     leasedByHandle?: string;
     isStation?: boolean;
@@ -127,6 +134,8 @@ export interface ContextGraph {
         ts: string;
     }>;
     suggestedFreeRegions: FreeRegion[];
+    /** Formatted CANON reference lines for pinned items (OS1 ADR 0366). */
+    canon?: string[] | undefined;
     /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
     instructions?: {
         itemId: string;
