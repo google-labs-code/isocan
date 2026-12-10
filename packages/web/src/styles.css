@@ -266,6 +266,7 @@
   /* The pill's own height. Spelled here because the control inside has to
      subtract from it, and two places holding one number is how the inset drifts. */
   --pill-h: 40px;
+  --notice-h: 0px;
   /* Comfortable spacing & label scale for chrome and Home rhythm (aligned with
      DoodleBox's airy 40px glass capsules and 12/16/24px layout steps). */
   --space-md: 12px;
@@ -503,6 +504,7 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+#root { padding-top: var(--notice-h, 0px); }
 body {
   margin: 0;
   font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -791,7 +793,7 @@ img { height: auto; }
    page's chrome and the body's panels meet on the one scale above
    (layers.test.ts holds this rule to it). */
 .canvas-page {
-  position: absolute; inset: 0; overflow: hidden;
+  position: absolute; top: var(--notice-h, 0px); right: 0; bottom: 0; left: 0; overflow: hidden;
   /* The ground tier crossfades on the element whose value changes (below). */
   transition: --ground-ink 0.2s ease, --ground-ink-muted 0.2s ease, --ground-ink-soft 0.2s ease,
     --ground-accent 0.2s ease, --ground-ring 0.2s ease;
@@ -1148,7 +1150,7 @@ img { height: auto; }
 }
 /* Optional OS1-style single full-width sticky header (Settings → Preferences → Sticky header). */
 .toolbar[data-sticky="true"] {
-  position: fixed; top: 0; left: 0; right: 0; height: 52px;
+  position: fixed; top: var(--notice-h, 0px); left: 0; right: 0; height: 52px;
   padding: 0 12px;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -2200,7 +2202,7 @@ img { height: auto; }
    (a route-driven cover) and can never be up at once, so they share the
    layer rather than inventing an ordering between covers that cannot meet. */
 .workbench {
-  position: fixed; inset: 0; z-index: var(--z-fullscreen);
+  position: fixed; top: var(--notice-h, 0px); right: 0; bottom: 0; left: 0; z-index: var(--z-fullscreen);
   background: var(--ground);
   display: flex; flex-direction: column;
 }
@@ -5141,11 +5143,13 @@ body:has(.module-page) .proposal-toast {
      Measured: two slides printed as one page until these were let go. */
   html, body, #root { height: auto; overflow: visible; }
   .canvas-page { position: static; overflow: visible; }
+  .home-notice-banner { display: none !important; }
+  #root { padding-top: 0; }
 }
 
 /* ---------- a module's page, as a cover (ModulePage.tsx) ---------- */
 .module-page {
-  position: fixed; inset: 0; z-index: var(--z-fullscreen);
+  position: fixed; top: var(--notice-h, 0px); right: 0; bottom: 0; left: 0; z-index: var(--z-fullscreen);
   background: var(--ground); color: var(--ink);
   display: flex; flex-direction: column;
 }
@@ -5426,14 +5430,16 @@ body:has(.module-page) .proposal-toast {
 
 /* ---------- optional operator notice banner (ISOCAN_NOTICE_BANNER) ---------- */
 .home-notice-banner {
-  position: relative;
-  z-index: var(--z-dialog);
-  flex: none;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-fullscreen);
   padding: 3px 12px;
   font-size: 11px;
   line-height: 1.35;
   text-align: center;
   color: var(--ink-muted);
-  background: var(--glass);
-  border-bottom: 1px solid var(--glass-border);
+  background: var(--ground);
+  border-bottom: 1px solid var(--line);
 }

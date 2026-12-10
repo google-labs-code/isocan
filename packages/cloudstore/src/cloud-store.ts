@@ -183,6 +183,7 @@ export class CloudStore implements Store {
   private readonly snapshotEveryMs: number;
   private readonly shutdown: (() => Promise<void>) | undefined;
   private readonly pending = new Map<string, PendingSnapshot>();
+  private readonly inFlightFlushes = new Map<string, Promise<void>>();
   /** The canvas metadata last written to each canvas document, so the
    * document is rewritten when it CHANGES rather than once per op. */
   private readonly writtenCanvas = new Map<string, string>();
@@ -354,37 +355,98 @@ export class CloudStore implements Store {
     return out;
   }
 
-  async lastActivityAt(id: string): Promise<string | null> {
+  async listPendingPurges(): Promise<Array<{ id: string; reason: "inactive" | "deleted" }>> {
+    const found = await this.db.collection(CANVASES).where("purgePending", "==", true).get();
+    const out: Array<{ id: string; reason: "inactive" | "deleted" }> = [];
+    for (const doc of found.docs) {
+      const raw = doc.data()["purgeReason"];
+      out.push({ id: doc.id, reason: raw === "deleted" ? "deleted" : "inactive" });
+    }
+    return out;
+  }
+
+  async lastActivityAt(id: string): Promise<string | "unknown" | null> {
     const newest = await this.db
       .collection(opsCollection(id))
       .orderBy("seq", "desc")
       .limit(1)
       .get();
+    if (newest.empty) return null;
     const ts = newest.docs[0]?.data()["ts"];
-    return typeof ts === "string" ? ts : null;
+    return parseIsoMs(ts) !== null ? (ts as string) : "unknown";
   }
 
-  async purgeExpiredCanvas(id: string, reason: "inactive" | "deleted"): Promise<PurgeReport> {
+  async purgeExpiredCanvas(
+    id: string,
+    reason: "inactive" | "deleted",
+    options?: { cutoffIso?: string },
+  ): Promise<PurgeReport | null> {
+    const cutoffMs = options?.cutoffIso !== undefined ? parseIsoMs(options.cutoffIso) : null;
+    if (options?.cutoffIso !== undefined && cutoffMs === null) return null;
+
     const ref = this.db.doc(canvasDoc(id));
-    const snap = await ref.get();
-    const data = snap.data();
-    if (!snap.exists || !data || typeof data["purgedAt"] === "string") {
-      return { files: 0, bytes: 0, ops: 0, objects: 0, keeps: hostedPurgeHorizons() };
-    }
-    if (reason === "deleted" && data["deleted"] !== true) {
-      throw new Error(`${id} is not soft-deleted; deleted-retention purge refused`);
-    }
-    const pending = this.pending.get(id);
-    if (pending?.timer) clearTimeout(pending.timer);
-    this.pending.delete(id);
+    const decision = await this.db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const data = snap.data();
+      if (!snap.exists || !data) return "skip" as const;
+      if (typeof data["purgedAt"] === "string") {
+        // Resume erasure when a prior pass crashed after writing the tombstone.
+        return data["purgePending"] === true ? ("erase" as const) : ("skip" as const);
+      }
+      if (reason === "deleted") {
+        if (data["deleted"] !== true) {
+          throw new Error(`${id} is not soft-deleted; deleted-retention purge refused`);
+        }
+        if (cutoffMs !== null) {
+          const deletedMs = parseIsoMs(data["deletedAt"]);
+          if (deletedMs === null || deletedMs > cutoffMs) return "skip" as const;
+        }
+      } else {
+        if (typeof data["takenDownAt"] === "string") {
+          throw new Error(`${id} is taken down; inactive-retention purge refused`);
+        }
+        // A canvas concurrently soft-deleted falls under the deleted-retention grace window.
+        if (data["deleted"] === true) return "skip" as const;
+        if (cutoffMs !== null) {
+          const project =
+            typeof data["project"] === "object" && data["project"] !== null
+              ? (data["project"] as Record<string, unknown>)
+              : null;
+          const newest = await tx.get(
+            this.db.collection(opsCollection(id)).orderBy("seq", "desc").limit(1),
+          );
+          let opMs: number | null = null;
+          if (!newest.empty) {
+            opMs = parseIsoMs(newest.docs[0]?.data()["ts"]);
+            if (opMs === null) return "skip" as const;
+          }
+          const effectiveMs = maxIsoMs(parseIsoMs(project?.["updatedAt"]), parseIsoMs(project?.["createdAt"]), opMs);
+          if (effectiveMs === null || effectiveMs > cutoffMs) return "skip" as const;
+        }
+      }
+      // Keep only the minimal tombstone (dropping `project` so titles, descriptions,
+      // and creator metadata do not linger) while reserving the ID permanently.
+      // `purgePending` stays set until bytes and subcollections are erased cleanly.
+      tx.set(
+        ref,
+        {
+          purgedAt: new Date().toISOString(),
+          purgeReason: reason,
+          purgePending: true,
+          project: FieldValue.delete(),
+        },
+        { merge: true },
+      );
+      return "erase" as const;
+    });
+
+    if (decision === "skip") return null;
+
+    await this.discardAndDrainSnapshot(id);
     this.writtenCanvas.delete(id);
-    // Keep only the minimal tombstone (dropping `project` so titles, descriptions,
-    // and creator metadata do not linger) while reserving the ID permanently.
-    await ref.set(
-      { purgedAt: new Date().toISOString(), purgeReason: reason, project: FieldValue.delete() },
-      { merge: true },
-    );
-    return this.eraseCanvasBytesAndSubcollections(id);
+    const report = await this.eraseCanvasBytesAndSubcollections(id);
+    await ref.set({ purgePending: FieldValue.delete() }, { merge: true });
+    return report;
   }
 
   private async eraseCanvasBytesAndSubcollections(id: string): Promise<PurgeReport> {
@@ -558,7 +620,7 @@ export class CloudStore implements Store {
    */
   async tipSeq(id: string): Promise<number | null> {
     const canvas = await this.db.doc(canvasDoc(id)).get();
-    if (!canvas.exists || canvas.data()?.["deleted"] === true) return null;
+    if (!canvas.exists || canvas.data()?.["deleted"] === true || typeof canvas.data()?.["purgedAt"] === "string") return null;
     const newest = await this.db
       .collection(opsCollection(id))
       .orderBy("seq", "desc")
@@ -1067,11 +1129,26 @@ export class CloudStore implements Store {
 
   /** Write whatever is pending for this canvas, now. */
   private async flushSnapshot(id: string): Promise<void> {
+    const prior = this.inFlightFlushes.get(id);
+    if (prior) await prior.catch(() => {});
     const pending = this.pending.get(id);
     if (!pending) return;
     if (pending.timer) clearTimeout(pending.timer);
     this.pending.delete(id);
-    await this.writeSnapshot(id, pending.state, pending.lastSeq);
+    const tracked = this.writeSnapshot(id, pending.state, pending.lastSeq).finally(() => {
+      if (this.inFlightFlushes.get(id) === tracked) this.inFlightFlushes.delete(id);
+    });
+    this.inFlightFlushes.set(id, tracked);
+    await tracked;
+  }
+
+  /** Drop any unsent debounced snapshot and wait for an in-flight upload to settle. */
+  private async discardAndDrainSnapshot(id: string): Promise<void> {
+    const pending = this.pending.get(id);
+    if (pending?.timer) clearTimeout(pending.timer);
+    this.pending.delete(id);
+    const inFlight = this.inFlightFlushes.get(id);
+    if (inFlight) await inFlight.catch(() => {});
   }
 
   /** A canvas that goes quiet still gets its snapshot. `unref` so this is
@@ -1177,6 +1254,20 @@ function parseSummaryBuffer(raw: Buffer | null): SummaryEntry | null {
   } catch {
     return null;
   }
+}
+
+function parseIsoMs(value: unknown): number | null {
+  if (typeof value !== "string" || value === "") return null;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function maxIsoMs(...values: Array<number | null>): number | null {
+  let latest: number | null = null;
+  for (const value of values) {
+    if (value !== null && (latest === null || value > latest)) latest = value;
+  }
+  return latest;
 }
 
 function* chunks<T>(items: readonly T[], size: number): Generator<T[]> {

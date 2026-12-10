@@ -412,13 +412,17 @@ export function startGcSweeper(options: GcSweeperOptions): GcSweeper {
           `isocan: GC swept ${sweptBlobs} blobs (${sweptBytes} bytes) and archived ${droppedEntries} oplog entries across ${report.canvases.length} canvases`,
         );
       }
-      if (!stopped && options.afterSweep) {
-        await options.afterSweep(() => !stopped);
-      }
     } catch (err) {
       // Listing the home failed, or something else outside any one canvas.
       // The next sweep asks again.
-      log(`isocan: GC sweep failed: ${(err as Error).message}`);
+      log(`isocan: GC sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!stopped && options.afterSweep) {
+      try {
+        await options.afterSweep(() => !stopped);
+      } catch (err) {
+        log(`isocan: post-GC sweep failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   };
 

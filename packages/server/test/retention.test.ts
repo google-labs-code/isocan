@@ -64,7 +64,7 @@ describe("retentionPolicyFromEnv", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("disables and warns on malformed values instead of purging eagerly", () => {
+  it("disables and warns on malformed or overflowing values instead of purging eagerly", () => {
     const warn = vi.fn();
     expect(
       retentionPolicyFromEnv(
@@ -72,7 +72,13 @@ describe("retentionPolicyFromEnv", () => {
         warn,
       ),
     ).toEqual({ inactiveDays: 0, deletedDays: 0 });
-    expect(warn).toHaveBeenCalledTimes(2);
+    expect(
+      retentionPolicyFromEnv(
+        { ISOCAN_INACTIVE_RETENTION_DAYS: "999999999", ISOCAN_DELETED_RETENTION_DAYS: "9".repeat(309) },
+        warn,
+      ),
+    ).toEqual({ inactiveDays: 0, deletedDays: 0 });
+    expect(warn).toHaveBeenCalledTimes(4);
   });
 });
 
@@ -80,7 +86,13 @@ describe("sweepRetention", () => {
   it("is a no-op with zero store reads when both thresholds are 0", async () => {
     const listCanvases = vi.fn();
     const listSoftDeletedCanvases = vi.fn();
-    const store = { listCanvases, listSoftDeletedCanvases, purgeExpiredCanvas: vi.fn() } as unknown as Store;
+    const listPendingPurges = vi.fn();
+    const store = {
+      listCanvases,
+      listSoftDeletedCanvases,
+      listPendingPurges,
+      purgeExpiredCanvas: vi.fn(),
+    } as unknown as Store;
     const report = await sweepRetention({
       engine: { drop: vi.fn() },
       store,
@@ -90,70 +102,165 @@ describe("sweepRetention", () => {
     expect(report).toEqual({ purged: [], errors: [] });
     expect(listCanvases).not.toHaveBeenCalled();
     expect(listSoftDeletedCanvases).not.toHaveBeenCalled();
+    expect(listPendingPurges).not.toHaveBeenCalled();
   });
 
-  it("purges only canvases whose effective last activity exceeds inactiveDays", async () => {
-    const dropped: string[] = [];
-    const purged: Array<[string, string]> = [];
+  it("purges only eligible inactive canvases (including exact boundary), avoids reads on fresh canvases, and serializes eviction after purge", async () => {
+    const events: string[] = [];
+    const purgedAtChecks: string[] = [];
     const canvases = [
       makeCanvas("prj_fresh", daysAgo(10)),
       makeCanvas("prj_stale_meta_active_op", daysAgo(200), daysAgo(200)),
-      makeCanvas("prj_expired", daysAgo(200), daysAgo(181)),
+      makeCanvas("prj_unknown_op", daysAgo(200), daysAgo(200)),
+      makeCanvas("prj_taken_down", daysAgo(200), daysAgo(200)),
+      makeCanvas("prj_boundary", daysAgo(200), daysAgo(180)),
+      makeCanvas("prj_raced", daysAgo(200), daysAgo(185)),
       makeCanvas("prj_already_purged", daysAgo(300)),
       makeCanvas("prj_bad_date", "not-a-timestamp"),
+      { ...makeCanvas("prj_num_date", daysAgo(200)), createdAt: 1234, updatedAt: 1234 } as unknown as Canvas,
     ];
     const store = {
       listCanvases: async () => canvases,
-      purgedAt: async (id: string) => (id === "prj_already_purged" ? daysAgo(5) : null),
-      lastActivityAt: async (id: string) => (id === "prj_stale_meta_active_op" ? daysAgo(5) : daysAgo(190)),
-      purgeExpiredCanvas: async (id: string, reason: "inactive" | "deleted") => {
-        purged.push([id, reason]);
-        return emptyReport();
+      purgedAt: async (id: string) => {
+        purgedAtChecks.push(id);
+        return id === "prj_already_purged" ? daysAgo(5) : null;
+      },
+      takenDownAt: async (id: string) => (id === "prj_taken_down" ? daysAgo(100) : null),
+      lastActivityAt: async (id: string) => {
+        if (id === "prj_stale_meta_active_op") return daysAgo(5);
+        if (id === "prj_unknown_op") return "unknown";
+        return daysAgo(190);
+      },
+      purgeExpiredCanvas: async (id: string, reason: "inactive" | "deleted", opts?: { cutoffIso?: string }) => {
+        events.push(`purge:${id}:${reason}:${opts?.cutoffIso}`);
+        return id === "prj_raced" ? null : emptyReport();
       },
     } as unknown as Store;
 
     const report = await sweepRetention({
-      engine: { drop: (id) => dropped.push(id) },
+      engine: {
+        drop: (id) => events.push(`drop:${id}`),
+        runExclusive: async (id, work) => {
+          events.push(`lock:${id}`);
+          try {
+            return await work();
+          } finally {
+            events.push(`unlock:${id}`);
+          }
+        },
+      },
+      onPurged: (id) => events.push(`notify:${id}`),
       store,
       policy: { inactiveDays: 180, deletedDays: 0 },
       now: () => NOW,
     });
 
-    expect(dropped).toEqual(["prj_expired"]);
-    expect(purged).toEqual([["prj_expired", "inactive"]]);
-    expect(report.purged).toHaveLength(1);
+    const expectedCutoff = daysAgo(180);
+    expect(purgedAtChecks).not.toContain("prj_fresh");
+    expect(events).toEqual([
+      "lock:prj_boundary",
+      `purge:prj_boundary:inactive:${expectedCutoff}`,
+      "drop:prj_boundary",
+      "notify:prj_boundary",
+      "unlock:prj_boundary",
+      "lock:prj_raced",
+      `purge:prj_raced:inactive:${expectedCutoff}`,
+      "unlock:prj_raced",
+    ]);
+    expect(report.purged.map((r) => r.canvasId)).toEqual(["prj_boundary"]);
     expect(report.errors).toEqual([]);
   });
 
-  it("purges soft-deleted canvases past deletedDays and isolates per-canvas errors", async () => {
+  it("skips inactive purging when the store does not implement lastActivityAt", async () => {
+    const listCanvases = vi.fn();
+    const store = { listCanvases, purgeExpiredCanvas: vi.fn() } as unknown as Store;
+    const report = await sweepRetention({
+      engine: { drop: vi.fn() },
+      store,
+      policy: { inactiveDays: 180, deletedDays: 0 },
+      now: () => NOW,
+    });
+    expect(report).toEqual({ purged: [], errors: [] });
+    expect(listCanvases).not.toHaveBeenCalled();
+  });
+
+  it("drains pending purges without duplicating work and evicts only when tombstoned on error", async () => {
     const dropped: string[] = [];
+    const notified: string[] = [];
+    const attempts: string[] = [];
+    const tombstoned = new Set<string>(["prj_pending_ok"]);
     const store = {
       listCanvases: async () => [],
+      listPendingPurges: async () => [
+        { id: "prj_pending_ok", reason: "inactive" as const },
+        { id: "prj_pending_fail", reason: "deleted" as const },
+      ],
       listSoftDeletedCanvases: async () => [
+        { id: "prj_pending_fail", deletedAt: daysAgo(50) },
         { id: "prj_recent_del", deletedAt: daysAgo(10) },
-        { id: "prj_fail_del", deletedAt: daysAgo(40) },
+        { id: "prj_fail_pre_tombstone", deletedAt: daysAgo(40) },
+        { id: "prj_fail_post_tombstone", deletedAt: daysAgo(40) },
         { id: "prj_old_del", deletedAt: daysAgo(31) },
       ],
+      purgedAt: async (id: string) => (tombstoned.has(id) ? daysAgo(1) : null),
       purgeExpiredCanvas: async (id: string) => {
-        if (id === "prj_fail_del") throw new Error("transient storage error");
+        attempts.push(id);
+        if (id === "prj_pending_fail") throw new Error("still failing");
+        if (id === "prj_fail_pre_tombstone") throw new Error("tx aborted");
+        if (id === "prj_fail_post_tombstone") {
+          tombstoned.add(id);
+          throw new Error("storage outage");
+        }
         return emptyReport(7);
       },
     } as unknown as Store;
 
     const report = await sweepRetention({
       engine: { drop: (id) => dropped.push(id) },
+      onPurged: (id) => notified.push(id),
       store,
       policy: { inactiveDays: 0, deletedDays: 30 },
       now: () => NOW,
     });
 
-    expect(dropped).toEqual(["prj_fail_del", "prj_old_del"]);
-    expect(report.errors).toEqual([
-      { canvasId: "prj_fail_del", reason: "deleted", error: "transient storage error" },
+    expect(attempts).toEqual([
+      "prj_pending_ok",
+      "prj_pending_fail",
+      "prj_fail_pre_tombstone",
+      "prj_fail_post_tombstone",
+      "prj_old_del",
     ]);
-    expect(report.purged).toEqual([
-      { canvasId: "prj_old_del", reason: "deleted", bytes: 128, ops: 7, objects: 2 },
+    expect(dropped).toEqual(["prj_pending_ok", "prj_fail_post_tombstone", "prj_old_del"]);
+    expect(notified).toEqual(["prj_pending_ok", "prj_fail_post_tombstone", "prj_old_del"]);
+    expect(report.errors.map((e) => e.canvasId)).toEqual([
+      "prj_pending_fail",
+      "prj_fail_pre_tombstone",
+      "prj_fail_post_tombstone",
     ]);
+    expect(report.purged.map((r) => r.canvasId)).toEqual(["prj_pending_ok", "prj_old_del"]);
+  });
+
+  it("stops sweeping when keepGoing returns false", async () => {
+    let calls = 0;
+    const purged: string[] = [];
+    const store = {
+      listSoftDeletedCanvases: async () => [
+        { id: "prj_1", deletedAt: daysAgo(40) },
+        { id: "prj_2", deletedAt: daysAgo(40) },
+      ],
+      purgeExpiredCanvas: async (id: string) => {
+        purged.push(id);
+        return emptyReport();
+      },
+    } as unknown as Store;
+    await sweepRetention({
+      engine: { drop: vi.fn() },
+      store,
+      policy: { inactiveDays: 0, deletedDays: 30 },
+      now: () => NOW,
+      keepGoing: () => ++calls <= 1,
+    });
+    expect(purged).toEqual(["prj_1"]);
   });
 });
 
