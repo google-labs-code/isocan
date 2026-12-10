@@ -5908,10 +5908,6 @@ function signpost(
   );
 }
 
-/** Enough escaping for a configured address dropped into markup. The value
- * comes from this machine's own environment or config file rather than from a
- * request, so this is belt to that braces — but a home address is the one
- * string here that a person types by hand. */
 /** Stamp serve-time root `<html>` attributes (`data-sso`, `data-notice`) using
  * a callback replacer so `$` characters in banner copy are never treated as
  * replacement backreferences. */
@@ -5927,6 +5923,10 @@ export function stampHtmlShell(
   return html.replace('<html lang="en">', () => `<html lang="en"${attrs}>`);
 }
 
+/** Enough escaping for a configured address dropped into markup. The value
+ * comes from this machine's own environment or config file rather than from a
+ * request, so this is belt to that braces — but a home address is the one
+ * string here that a person types by hand. */
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")
