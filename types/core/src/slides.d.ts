@@ -90,11 +90,29 @@ export declare function isNote(item: Item): boolean;
 /** The slide a note speaks for, or null when it is not a note. */
 export declare function noteTarget(item: Item): string | null;
 /**
+ * The outermost group that owns `itemId`, or null when the item lives at the
+ * canvas root. Walking to the top-level group keeps nested sub-groups (such as
+ * chapters inside one presentation) in one deck while preventing presentation
+ * mode from spilling into sibling presentation groups.
+ */
+export declare function deckGroupFor(canvas: CanvasContents, itemId: string | null | undefined): string | null;
+/**
+ * The deck that `currentId` belongs to when presenting:
+ * - Inside a group: that group's deck (`deck(canvas, groupId)`), so arrows,
+ *   number jumps, counters and loops stay inside the presentation you started.
+ * - At the canvas root (ungrouped): only ungrouped items, so loose slides do
+ *   not jump into grouped presentations (and canvases with no groups behave
+ *   identically to `deck(canvas)`).
+ * - Unknown / absent item: the whole canvas's `deck(canvas)`.
+ */
+export declare function deckForItem(canvas: CanvasContents, currentId: string | null | undefined): Item[];
+/**
  * The slide a flip lands on, or null at the deck's edge — stay put rather
  * than wrap, the same answer the spatial walk gives at the canvas's edge.
  *
  * Standing OUTSIDE the deck (an unmarked item opened full screen while slides
- * exist), a flip steps INTO it: forward to the first slide, back to the last.
+ * exist in its scope), a flip steps INTO it: forward to the first slide, back
+ * to the last.
  */
 export declare function deckStep(canvas: CanvasContents, currentId: string, delta: 1 | -1): Item | null;
 /** One of the number keys a presenter presses to jump straight to a slide. */
