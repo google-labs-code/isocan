@@ -649,6 +649,7 @@ export function sanitizeLiveToolResponse<T extends { scheduling?: unknown }>(
   return rest as T;
 }
 
+/** Non-realtime Live WebSocket payload lane, used to pace and debounce sends independently. */
 export type LiveSendCategory =
   | "context_update"
   | "screen_image"
@@ -656,6 +657,7 @@ export type LiveSendCategory =
   | "periodic_capture"
   | "deferred_tool_response";
 
+/** Per-category minimum interval (ms) between consecutive Live sends so noisy frames do not flood the socket. */
 export const LIVE_SEND_DEBOUNCE_MS: Readonly<Record<LiveSendCategory, number>> = {
   annotation: 3000,
   periodic_capture: 1500,
@@ -664,6 +666,7 @@ export const LIVE_SEND_DEBOUNCE_MS: Readonly<Record<LiveSendCategory, number>> =
   deferred_tool_response: 0,
 };
 
+/** Default inter-send spacing (ms) across categories to prevent 1008 WebSocket disconnects on bursty frames. */
 export const LIVE_SEND_GAP_MS = 150;
 
 /**
@@ -1115,4 +1118,94 @@ export function selectVisualInputsForTurn<T extends { readonly source: VisualInp
     .sort((a, b) => a.prio - b.prio || a.index - b.index)
     .slice(0, limit)
     .map((entry) => entry.item);
+}
+
+/* -------------------------------------------------------------------------- */
+/* UI Rules R3/R4: Top-bar Bell peek & voice parity guard (OS1 ADR 0362)      */
+/* -------------------------------------------------------------------------- */
+
+/** Default peek duration below the top-bar NotificationBell before tucking (OS1 ADR 0362 N3). */
+export const NOTIFICATION_PEEK_MS = 5_000;
+
+/** All 15 voice-reachable UI/Bell control actions (OS1 ADR 0362 R4). */
+export const VOICE_CONTROL_ACTIONS = [
+  "live_listen_start",
+  "live_listen_stop",
+  "live_write_together_start",
+  "live_write_together_commit",
+  "live_go_to_note",
+  "live_done",
+  "vision_resume_share",
+  "vision_enable_canvas_sight",
+  "auth_reconnect",
+  "auth_continue",
+  "voice_undo",
+  "persona_confirm_yes",
+  "persona_confirm_no",
+  "bell_dismiss",
+  "bell_act",
+] as const;
+
+/** One of the allowed voice control actions defined in `VOICE_CONTROL_ACTIONS`. */
+export type VoiceControlAction = (typeof VOICE_CONTROL_ACTIONS)[number];
+
+/** True when `action` is one of the 15 ADR 0362 R4 voice control actions. */
+export function isVoiceControlAction(action: unknown): action is VoiceControlAction {
+  return typeof action === "string" && (VOICE_CONTROL_ACTIONS as readonly string[]).includes(action);
+}
+
+const CLICK_ONLY_APPROVAL_RE = /^(?:permission|careful-draft|draft-approval)(?:[:_-]|$)/i;
+
+/**
+ * Safety approvals (permissions, Careful Mode drafts, and `draft-approval:`
+ * Bell items) stay strictly click-only and may never be triggered by voice
+ * (OS1 ADR 0362 R4 / ADR 0348 D11).
+ */
+export function isClickOnlyBellAction(idOrKind: string | null | undefined): boolean {
+  if (!idOrKind) return false;
+  return CLICK_ONLY_APPROVAL_RE.test(idOrKind.trim());
+}
+
+/**
+ * Decide whether a Bell notification action may be invoked by voice during Live
+ * (OS1 ADR 0362 R4): safety approvals always return `click_only`; other Bell
+ * actions must explicitly opt in with `voiceSafe: true`.
+ */
+export function evaluateVoiceBellAction(item: {
+  readonly id: string;
+  readonly kind?: string;
+  readonly voiceSafe?: boolean;
+}): { readonly allowed: true } | { readonly allowed: false; readonly reason: "click_only" | "not_voice_safe" } {
+  if (isClickOnlyBellAction(item.id) || isClickOnlyBellAction(item.kind)) {
+    return { allowed: false, reason: "click_only" };
+  }
+  if (!item.voiceSafe) {
+    return { allowed: false, reason: "not_voice_safe" };
+  }
+  return { allowed: true };
+}
+
+const PEEK_URGENT_KINDS = new Set([
+  "needs-you",
+  "attention",
+  "agent_question",
+  "error",
+  "auth",
+]);
+
+/**
+ * Decide whether a Bell notification should peek below the Bell for ~5 s
+ * before tucking into the list (`needs-you` / `attention` / `error` / `auth`),
+ * vs incrementing the unread badge silently (`task-complete` / `info`; ADR 0362 N3).
+ */
+export function shouldPeekNotification(item: {
+  readonly kind?: string;
+  readonly category?: string;
+  readonly peek?: boolean;
+}): boolean {
+  if (item.peek === false) return false;
+  if (item.peek === true) return true;
+  if (item.category && PEEK_URGENT_KINDS.has(item.category)) return true;
+  if (item.kind && PEEK_URGENT_KINDS.has(item.kind)) return true;
+  return false;
 }

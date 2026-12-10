@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { deck } from "@isocan/core";
+import { deckForItem } from "@isocan/core";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { isTyping } from "../lib/keys.ts";
 import { PresentationNotes } from "./PresentationNotes.tsx";
@@ -46,7 +46,7 @@ export function PhonePresenting({ canvasId, itemId, title, onExit }: { canvasId:
   const [notes, setNotes] = useState(false);
   const [glass, setGlass] = useState(false);
   const canvas = useCanvasStore((s) => s.canvas);
-  const slides = useMemo(() => (canvas ? deck(canvas) : []), [canvas]);
+  const slides = useMemo(() => (canvas ? deckForItem(canvas, itemId) : []), [canvas, itemId]);
   const at = slides.findIndex((s) => s.id === itemId);
 
   useEffect(() => {

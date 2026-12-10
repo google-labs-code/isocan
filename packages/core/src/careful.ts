@@ -655,3 +655,137 @@ export function isPrivateCreateEligible(
   }
   return true;
 }
+
+/* -------------------------------------------------------------------------- */
+/* Solo object sharing, unshareable kinds & standalone open-tab (Rel 0369)    */
+/* -------------------------------------------------------------------------- */
+
+/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`). */
+export const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string> = new Set([
+  "session",
+  "terminal",
+  "memory",
+  "knowledge_graph",
+  "character",
+  "agent",
+]);
+
+/**
+ * True when an item cannot be shared as a standalone object link: private
+ * kinds (`session`, `terminal`, `memory`, `agent`, etc.), unfilled placeholder
+ * frames, failed/error job cards, or multi-file agent prototypes lacking a
+ * published/live target (OS1 Release 0369 `6e5d0bc3`).
+ */
+export function isUnshareableItem(
+  item: Pick<Item, "properties"> | null | undefined,
+): boolean {
+  if (!item) return true;
+  const props = item.properties ?? {};
+  const kind = (props.kind ?? "").trim().toLowerCase();
+  if (UNSHAREABLE_ITEM_KINDS.has(kind)) return true;
+  if (props["frame.status"] === "empty") return true;
+  if (props["job.status"] === "failed" || props["job.state"] === "failed" || props["status"] === "error") {
+    return true;
+  }
+  const isMultiFile =
+    props["prototype.multiFile"] === "true" ||
+    Boolean(props["prototype.delegatedSession"]) ||
+    Boolean(props["workbench.driver"]);
+  if (isMultiFile && !props["prototype.sourcePath"] && !props["site.url"] && !props["url"]) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Decide whether the viewer can publish/share a single-object link (OS1
+ * Release 0369 `04ca6d36` / `6e5d0bc3`):
+ * - Always `false` for unshareable items or read-only viewers.
+ * - Allowed on solo editable canvases (`!isSharedCanvas && canEdit`) without
+ *   overloading `isOwner` (which stays `false` on solo access).
+ * - On shared canvases, gated to canvas owners (`isOwner`).
+ */
+export function canPublishObjectLink(opts: {
+  readonly canEdit: boolean;
+  readonly isSharedCanvas: boolean;
+  readonly isOwner: boolean;
+  readonly item: Pick<Item, "properties"> | null | undefined;
+}): boolean {
+  if (!opts.canEdit || isUnshareableItem(opts.item)) return false;
+  return opts.isSharedCanvas ? opts.isOwner : true;
+}
+
+/** Resolved standalone tab target for an interactive prototype or live embed item. */
+export interface StandalonePrototypeTarget {
+  readonly kind: "live-embed" | "prototype-site" | "prototype-html";
+  readonly url: string;
+}
+
+function isSafeHttpOrRelativeUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\") || /^\/%(?:2f|5c)/i.test(trimmed)) {
+      return false;
+    }
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restrict "Open in new tab" strictly to ready standalone prototypes and live
+ * embeds (OS1 Release 0369 `04ca6d36` / `6e5d0bc3`):
+ * - Returns `null` for non-prototypes, building/failed prototypes, or private
+ *   local/workstation live embeds on shared canvases.
+ * - Validates `http:` / `https:` (or same-origin `/...`) URLs cleanly.
+ */
+export function resolveStandalonePrototypeTarget(
+  item: Pick<Item, "id" | "properties" | "versions" | "currentVersionId"> | null | undefined,
+  opts: { readonly isSharedCanvas?: boolean; readonly canvasId?: string } = {},
+): StandalonePrototypeTarget | null {
+  if (!item || isUnshareableItem(item)) return null;
+  const props = item.properties ?? {};
+  const status = (props["job.status"] ?? props["status"] ?? "ready").toLowerCase();
+  if (status === "building" || status === "pending" || status === "generating" || status === "failed" || status === "error") {
+    return null;
+  }
+
+  const liveUrl = (props["site.url"] ?? props["liveSrc"] ?? props["url"] ?? "").trim();
+  const isSiteOrLive = props.kind === "site" || Boolean(props["liveSrc"]) || Boolean(props["site.url"]);
+  if (isSiteOrLive && liveUrl) {
+    if (!isSafeHttpOrRelativeUrl(liveUrl)) return null;
+    let liveHost = "";
+    try {
+      liveHost = new URL(liveUrl).hostname;
+    } catch {
+      // Relative `/...` URL has no external hostname.
+    }
+    if (opts.isSharedCanvas && ((liveHost && isDisallowedOutboundHost(liveHost)) || Boolean(props["workbench.driver"]))) {
+      return null;
+    }
+    return { kind: "live-embed", url: liveUrl };
+  }
+
+  const siteId = (props["prototype.siteId"] ?? props["siteId"] ?? "").trim();
+  if (siteId && /^[A-Za-z0-9_-]{4,120}$/.test(siteId)) {
+    if (opts.isSharedCanvas && Boolean(props["workbench.driver"])) return null;
+    return { kind: "prototype-site", url: `/site/${encodeURIComponent(siteId)}` };
+  }
+
+  const isProto = Boolean(props["prototype.tier"]) || props.kind === "screen";
+  const current = item.versions?.find((v) => v.id === item.currentVersionId);
+  if (isProto && current && current.mimeType === "text/html" && opts.canvasId) {
+    return {
+      kind: "prototype-html",
+      url: `/api/canvases/${encodeURIComponent(opts.canvasId)}/blobs/${encodeURIComponent(current.blobHash)}`,
+    };
+  }
+
+  return null;
+}

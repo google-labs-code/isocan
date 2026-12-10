@@ -89,6 +89,9 @@ import type { WorkspaceSelection } from "../components/shell/TopNav.tsx";
 const ShareDialog = lazy(() =>
   import("../components/ShareDialog.tsx").then((m) => ({ default: m.ShareDialog })),
 );
+const CopyCanvasDialog = lazy(() =>
+  import("../components/CopyCanvasDialog.tsx").then((m) => ({ default: m.CopyCanvasDialog })),
+);
 const PublicCatalogue = lazy(() =>
   import("../components/PublicCatalogue.tsx").then((m) => ({ default: m.PublicCatalogue })),
 );
@@ -286,6 +289,7 @@ export function CanvasListPage({
   const [confirmingDelete, setConfirmingDelete] = useState<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [copying, setCopying] = useState<{ canvasId: string; title: string; sourceSpaceId?: string | null } | null>(null);
   const cardMenuRef = useDismissOnOutside<HTMLDivElement>(menuCardKey !== null, () => {
     setMenuCardKey(null);
     setConfirmingDelete(null);
@@ -1015,6 +1019,25 @@ export function CanvasListPage({
                   >
                     Rename
                   </button>
+                  {!down && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="home-card-menu-row"
+                      onClick={() => {
+                        setCopying({
+                          canvasId: canvas.id,
+                          title: canvas.title,
+                          sourceSpaceId: holder?.id ?? null,
+                        });
+                        setMenuCardKey(null);
+                        setConfirmingDelete(null);
+                        setMoving(null);
+                      }}
+                    >
+                      Copy…
+                    </button>
+                  )}
                   {ownsCanvas(canvas, actor.id) && (mine.length > 0 || holder !== null) && (
                     <button
                       type="button"
@@ -1107,6 +1130,7 @@ export function CanvasListPage({
                 onSelectSpace={setActiveSpace}
                 onSpacesChanged={() => void refresh()}
                 onCanvasesChanged={() => void refresh()}
+                onCopyCanvas={(target) => setCopying(target)}
                 onShareSpace={(space) => setSharing(space.id)}
               />
             </Suspense>
@@ -1522,6 +1546,33 @@ export function CanvasListPage({
       <Suspense fallback={<p className="canvases-loading">Loading public canvases…</p>}>
         <PublicCatalogue />
       </Suspense>
+
+      {copying && (
+        <Suspense fallback={null}>
+          <CopyCanvasDialog
+            key={copying.canvasId}
+            target={copying}
+            actor={actor}
+            spaces={spaces}
+            onClose={() => setCopying(null)}
+            onCopied={async (result) => {
+              setCopying(null);
+              const found = await refresh();
+              if (found.some((c) => c.id === result.canvasId)) {
+                setJustMade(result.canvasId);
+                navigate(canvasPath(result.canvasId));
+                return;
+              }
+              setCreateNote({
+                kind: "elsewhere",
+                text: birthHome
+                  ? `Copied at ${new URL(birthHome).host} — new canvases are born there, so it will not appear in this list.`
+                  : "Copied, but not at this address — new canvases are born at this daemon's home, so it will not appear in this list.",
+              });
+            }}
+          />
+        </Suspense>
+      )}
 
       <button
         type="button"
