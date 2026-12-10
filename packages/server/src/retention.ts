@@ -21,8 +21,10 @@ import type { Store } from "./store.ts";
 const DAY_MS = 24 * 60 * 60 * 1000;
 const NON_NEGATIVE_INT = /^\d+$/;
 
+/** Lifecycle trigger recorded on a retention tombstone to distinguish automatic expiry from manual takedowns. */
 export type RetentionPurgeReason = "inactive" | "deleted";
 
+/** Operator-configured day cutoffs governing when hosted canvases age out under `sweepRetention`. */
 export interface RetentionPolicy {
   /** Purge live canvases with no recorded activity for at least this many days (`0` disables). */
   inactiveDays: number;
@@ -30,6 +32,7 @@ export interface RetentionPolicy {
   deletedDays: number;
 }
 
+/** Per-canvas accounting entry emitted after an expired canvas is erased, for sweep logging and tests. */
 export interface RetentionPurgedRow {
   canvasId: string;
   reason: RetentionPurgeReason;
@@ -38,12 +41,14 @@ export interface RetentionPurgedRow {
   objects: number;
 }
 
+/** Per-canvas failure captured so one failing canvas cannot abort the remainder of a sweep pass. */
 export interface RetentionErrorRow {
   canvasId: string;
   reason: RetentionPurgeReason;
   error: string;
 }
 
+/** Outcome returned by a single `sweepRetention` pass so callers can report counts and isolated errors. */
 export interface RetentionReport {
   purged: RetentionPurgedRow[];
   errors: RetentionErrorRow[];
