@@ -96,7 +96,7 @@ export async function setup(): Promise<void> {
     });
   } catch (err) {
     closeSync(logFd);
-    rmSync(logDir, { recursive: true, force: true });
+    rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     throw err;
   }
   child.unref();
@@ -118,7 +118,7 @@ export async function setup(): Promise<void> {
       // ignore unreadable startup log
     } finally {
       closeSync(logFd);
-      rmSync(logDir, { recursive: true, force: true });
+      rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
     const suffix = detail ? `: ${detail}` : "";
     return skip(
@@ -128,7 +128,7 @@ export async function setup(): Promise<void> {
     );
   }
   closeSync(logFd);
-  rmSync(logDir, { recursive: true, force: true });
+  rmSync(logDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   // Belt to `teardown`'s braces. Vitest calls teardown on a clean finish and
   // on Ctrl+C; an unhandled throw somewhere in the runner is the case it does
   // not cover, and the thing left behind would be a JVM holding a port. Only a
