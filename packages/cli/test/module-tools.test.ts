@@ -97,7 +97,7 @@ describe("module MCP tools", () => {
     expect(action).toMatch(/serveStdio\(\{[^}]*modules/);
   });
 
-  it("keeps the full built-in + CLI_MODULES MCP catalog within effective eager/lazy token budget (OS1 ADR 0332/0335)", async () => {
+  it("keeps the full built-in + CLI_MODULES MCP catalog within effective eager/lazy token budget (OS1 ADR 0332/0335, ADR 0367 Wave 4)", async () => {
     const mcpModules: McpModule[] = CLI_MODULES.filter((m) => (m.tools?.length ?? 0) > 0).map((m) => ({
       name: m.core.name,
       tools: m.tools!,
@@ -106,12 +106,13 @@ describe("module MCP tools", () => {
     const eagerNames = new Set(Object.keys(buildMcpToolConfig(mcpModules)));
     const report = auditMcpCatalogBudget(tools, {
       eagerNames,
-      tokenCeiling: 14_000,
+      tokenCeiling: 7_600,
       singleToolByteCeiling: 4_096,
     });
     expect(report.violations).toEqual([]);
     expect(report.toolCount).toBe(BUILT_IN_TOOLS.length + mcpModules.reduce((n, m) => n + m.tools.length, 0));
-    expect(report.lazyCount).toBeGreaterThanOrEqual(10);
-    expect(report.effectiveTokens).toBeLessThanOrEqual(14_000);
+    expect(report.eagerCount).toBeLessThanOrEqual(16);
+    expect(report.lazyCount).toBeGreaterThanOrEqual(25);
+    expect(report.effectiveTokens).toBeLessThanOrEqual(7_600);
   });
 });

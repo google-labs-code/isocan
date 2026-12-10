@@ -20,6 +20,7 @@ import {
   INSTRUCTIONS_PEOPLE_ONLY,
   buildContextGraph,
   computeSuggestedFreeRegions,
+  createContextTurnDeduplicator,
   describeFailure,
   fallbackAutoTitleFromPrompt,
   groupDescendants,
@@ -38,6 +39,7 @@ import {
   noThemePatch,
   normalizeHandle,
   readStationMeta,
+  renderContextGraph,
   stationProperties,
   stationTitle,
   summarizeOp,
@@ -48,6 +50,8 @@ import {
   type CommentReceipt,
   type CommentThread,
   type ContextGraph,
+  type ContextTurnDeduplicator,
+  type ContextTurnDelta,
   type Item,
   type MetaPatch,
   type Operation,
@@ -107,6 +111,7 @@ export interface HouseModelAdapter {
     prompt: string;
     graph: ContextGraph;
     model: ResolvedModel;
+    contextDelta?: ContextTurnDelta | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<HouseModelResponse>;
 }
@@ -246,7 +251,7 @@ export function createDefaultModelAdapter(
   env: Record<string, string | undefined> = process.env,
 ): HouseModelAdapter {
   return {
-    async generate({ prompt, graph, model, signal }) {
+    async generate({ prompt, graph, model, contextDelta, signal }) {
       const apiKey = resolveApiKey(model.provider, env);
       if (!apiKey) {
         throw new AdapterError(
@@ -259,14 +264,22 @@ export function createDefaultModelAdapter(
         "You are @house, the helpful canvas collaborator. Follow `instructions` when present and never edit INSTRUCTIONS.md directly (suggest wording in your reply instead). Respond ONLY with a JSON object " +
         'matching {"reply": string, "thoughtTrace": string[], "plan": {"title": string, "steps": [{"id": string, "label": string, "state": "done"}]}, "ops": [{"kind": "item.add"|"item.update"|"item.move"|"item.resize"|"item.delete"|"project.update"|"text", "itemId"?: string, "title"?: string, "description"?: string, "theme"?: string|null, "text"?: string, "x"?: number, "y"?: number, "width"?: number, "height"?: number}]}.';
       const designItem = graph.items.find((i) => i.title === "DESIGN.md");
-      const userContent = JSON.stringify({
-        prompt,
-        canvasTitle: graph.canvas.title,
-        ...(graph.instructions ? { instructions: graph.instructions } : {}),
-        ...(designItem ? { designSystemItemId: designItem.id } : {}),
-        items: graph.items.slice(0, 40),
-        suggestedFreeRegions: graph.suggestedFreeRegions,
-      });
+      const userContent = JSON.stringify(
+        contextDelta?.omitted
+          ? {
+              prompt,
+              canvasTitle: graph.canvas.title,
+              contextUnchangedDigest: contextDelta.digest,
+            }
+          : {
+              prompt,
+              canvasTitle: graph.canvas.title,
+              ...(graph.instructions ? { instructions: graph.instructions } : {}),
+              ...(designItem ? { designSystemItemId: designItem.id } : {}),
+              items: graph.items.slice(0, 40),
+              suggestedFreeRegions: graph.suggestedFreeRegions,
+            },
+      );
 
       if (model.provider === "gemini") {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -401,6 +414,7 @@ export class HouseAgent {
   private readonly waitTimeoutMs: number;
   private readonly refreshWorkspaceDocs: HouseAgentOptions["refreshWorkspaceDocs"];
   private readonly onLog: (message: string) => void;
+  private readonly contextDedup: ContextTurnDeduplicator = createContextTurnDeduplicator();
   private sessionId: string | null = null;
   private stopped = false;
 
@@ -662,12 +676,22 @@ export class HouseAgent {
         ...(instructionsText !== undefined ? { instructionsText } : {}),
       });
 
+      const dedupSessionKey = this.sessionId ?? this.actor.id;
+      const contextDelta = this.contextDedup.prepare(
+        dedupSessionKey,
+        this.canvasId,
+        renderContextGraph(graph),
+      );
+
       const response = await this.modelAdapter.generate({
         prompt,
         graph,
         model: resolvedModel,
+        contextDelta,
         signal,
       });
+
+      this.contextDedup.commit(dedupSessionKey, this.canvasId, contextDelta.digest);
 
       const receipts: CommentReceipt[] = [];
       const opSummaries: string[] = [];

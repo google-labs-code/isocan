@@ -53,6 +53,8 @@ export interface ImageGenerateRequest {
   editItem?: string;
   /** Optional canvas-scoped reference items (supports `itemId@vN`; OS1 ADR 0335). */
   inputs?: string[];
+  /** Optional requested aspect ratio (e.g. `16:9`, `9:16`, `4:3`, `1:1`; OS1 ADR 0367). */
+  aspectRatio?: string;
   model?: string;
   idempotencyKey?: string;
   actor?: Actor;

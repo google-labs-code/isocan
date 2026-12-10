@@ -757,6 +757,14 @@ export function resolveStandalonePrototypeTarget(
   }
 
   const liveUrl = (props["site.url"] ?? props["liveSrc"] ?? props["url"] ?? "").trim();
+  if (props.kind === "figma" || Boolean(props["figma.url"])) {
+    const parsedFigma = parseFigmaUrl(props["figma.url"] ?? liveUrl);
+    if (parsedFigma) {
+      return { kind: "live-embed", url: parsedFigma.canonicalUrl };
+    }
+    return null;
+  }
+
   const isSiteOrLive = props.kind === "site" || Boolean(props["liveSrc"]) || Boolean(props["site.url"]);
   if (isSiteOrLive && liveUrl) {
     if (!isSafeHttpOrRelativeUrl(liveUrl)) return null;
@@ -788,4 +796,211 @@ export function resolveStandalonePrototypeTarget(
   }
 
   return null;
+}
+
+// ---------- Figma live-embed URL, sandbox & snapshot rules (OS1 ADR 0368)
+
+/** Supported Figma resource types for live-embed-first link items (ADR 0368). */
+export const FIGMA_FILE_TYPES = ["design", "board", "slides", "proto"] as const;
+type FigmaFileType = (typeof FIGMA_FILE_TYPES)[number];
+
+/**
+ * Spike-verified Figma Embed Kit 2.0 iframe sandbox attribute (ADR 0368).
+ * Explicitly omits `allow-modals` (blocking synchronous WebGL `alert()` stalls)
+ * and `allow-top-navigation*`.
+ */
+export const FIGMA_EMBED_SANDBOX =
+  "allow-scripts allow-same-origin allow-popups allow-storage-access-by-user-activation";
+
+/** Spike-verified Figma iframe `allow` attribute (omitting legacy `allowFullScreen`). */
+export const FIGMA_EMBED_ALLOW = "fullscreen";
+
+/** Minimum canvas zoom at which a Figma live embed is eligible to mount (ADR 0368). */
+export const FIGMA_MIN_LIVE_ZOOM = 0.45;
+
+/** Maximum concurrent mounted Figma live embed iframes per viewport (ADR 0368). */
+export const FIGMA_MAX_LIVE_EMBEDS = 3;
+
+/** Default 16:9 canvas size for a pasted Figma link item (ADR 0368). */
+export const FIGMA_DEFAULT_SIZE = Object.freeze({ width: 960, height: 540 });
+
+const FIGMA_ALLOWED_HOSTS = new Set(["figma.com", "www.figma.com", "embed.figma.com"]);
+const FIGMA_FILE_KEY_RE = /^[A-Za-z0-9]{10,128}$/;
+const FIGMA_NODE_ID_HYPHEN_RE = /^[0-9]+-[0-9]+$/;
+const FIGMA_RAW_TRAVERSAL_RE = /(?:^|\/)\.\.(?:\/|$)|%2e|%2f|%5c|\\/i;
+const FIGMA_TRUSTED_MESSAGE_ORIGINS = new Set(["https://www.figma.com", "https://embed.figma.com"]);
+
+/** Parsed, validated Figma link metadata (ADR 0368). */
+interface ParsedFigmaUrl {
+  readonly fileType: FigmaFileType;
+  readonly fileKey: string;
+  readonly nodeId?: string | undefined;
+  readonly slug?: string | undefined;
+  readonly canonicalUrl: string;
+}
+
+/**
+ * Normalize a Figma `node-id` query value (`2710:1792` → `2710-1792`) while
+ * rejecting double-encoding (`%`), whitespace, control chars, or malformed ids.
+ */
+export function normalizeFigmaNodeId(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  if (!raw || raw.includes("%") || /[\s\p{Cc}]/u.test(raw)) return null;
+  const normalized = raw.includes(":") ? raw.replace(/:/g, "-") : raw;
+  return FIGMA_NODE_ID_HYPHEN_RE.test(normalized) ? normalized : null;
+}
+
+/**
+ * Strictly parse a Figma URL (`design`, `file` → `design`, `board`, `slides`,
+ * `proto`) on `figma.com`, `www.figma.com`, or `embed.figma.com` over HTTPS
+ * with empty username/password/port, no path traversal, and at most one valid
+ * `node-id` query parameter (ADR 0368).
+ */
+export function parseFigmaUrl(raw: string | null | undefined): ParsedFigmaUrl | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\p{Cc}]/u.test(trimmed)) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password || parsed.port) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!FIGMA_ALLOWED_HOSTS.has(host)) return null;
+  if (FIGMA_RAW_TRAVERSAL_RE.test(parsed.pathname)) return null;
+
+  const segments = parsed.pathname.split("/").filter(Boolean);
+  if (segments.length < 2 || segments.length > 3) return null;
+
+  const rawType = segments[0]!.toLowerCase();
+  const mappedType = rawType === "file" ? "design" : rawType;
+  if (!(FIGMA_FILE_TYPES as readonly string[]).includes(mappedType)) return null;
+  const fileType = mappedType as FigmaFileType;
+
+  const fileKey = segments[1]!;
+  if (!FIGMA_FILE_KEY_RE.test(fileKey)) return null;
+
+  const slug = segments[2] ? segments[2] : undefined;
+
+  const nodeIdParams = parsed.searchParams.getAll("node-id");
+  if (nodeIdParams.length > 1) return null;
+  let nodeId: string | undefined;
+  if (nodeIdParams.length === 1) {
+    const normalized = normalizeFigmaNodeId(nodeIdParams[0]);
+    if (!normalized) return null;
+    nodeId = normalized;
+  }
+
+  const canonicalBase = `https://www.figma.com/${fileType}/${fileKey}`;
+  const canonicalUrl = nodeId ? `${canonicalBase}?node-id=${encodeURIComponent(nodeId)}` : canonicalBase;
+  return {
+    fileType,
+    fileKey,
+    ...(nodeId ? { nodeId } : {}),
+    ...(slug ? { slug } : {}),
+    canonicalUrl,
+  };
+}
+
+function decodeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">");
+}
+
+/**
+ * Detect a single pasted Figma URL from clipboard plain text or single-anchor
+ * HTML, rejecting multi-link or structured rich HTML pastes (ADR 0368).
+ */
+export function detectPastedFigmaUrl(text: string, html?: string | null): ParsedFigmaUrl | null {
+  const plain = text.trim();
+  if (plain) {
+    if (/\s/.test(plain)) return null;
+    return parseFigmaUrl(plain);
+  }
+  if (!html) return null;
+  const cleaned = html.trim();
+  const anchors = [...cleaned.matchAll(/<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>/gi)];
+  if (anchors.length !== 1) return null;
+  // Reject structured HTML containing non-inline blocks alongside the anchor.
+  if (/<(?:div|p|table|tr|td|ul|ol|li|h[1-6]|section|article|img|iframe)\b/i.test(cleaned)) {
+    return null;
+  }
+  const href = decodeBasicHtmlEntities((anchors[0]![1] ?? anchors[0]![2] ?? "").trim());
+  return parseFigmaUrl(href);
+}
+
+/**
+ * Build a canonical `https://embed.figma.com/...` URL after re-validating the
+ * target Figma link (ADR 0368).
+ */
+export function buildFigmaEmbedUrl(
+  input: string | ParsedFigmaUrl,
+  opts: { readonly theme?: "light" | "dark"; readonly embedHost?: string } = {},
+): string | null {
+  const parsed = typeof input === "string" ? parseFigmaUrl(input) : parseFigmaUrl(input.canonicalUrl);
+  if (!parsed) return null;
+  const hostTag = (opts.embedHost ?? "isocan").replace(/[^a-z0-9._-]/gi, "") || "isocan";
+  const url = new URL(`https://embed.figma.com/${parsed.fileType}/${parsed.fileKey}`);
+  url.searchParams.set("embed-host", hostTag);
+  url.searchParams.set("footer", "false");
+  url.searchParams.set("page-selector", "false");
+  if (parsed.nodeId) url.searchParams.set("node-id", parsed.nodeId);
+  if (opts.theme === "light" || opts.theme === "dark") {
+    url.searchParams.set("theme", opts.theme);
+  }
+  return url.toString();
+}
+
+/** Known Figma Embed Kit `postMessage` events (without Level 2 client-id). */
+type FigmaEmbedMessageKind = "INITIAL_LOAD" | "LOGIN_SCREEN_SHOWN";
+
+/**
+ * Strictly validate an incoming Figma Embed Kit `postMessage` event by origin,
+ * optional source window identity, and known bare message payload (ADR 0368).
+ */
+export function parseFigmaEmbedMessage(
+  event: { readonly origin: string; readonly data: unknown; readonly source?: unknown },
+  expectedSource?: unknown,
+): FigmaEmbedMessageKind | null {
+  if (!FIGMA_TRUSTED_MESSAGE_ORIGINS.has(event.origin)) return null;
+  if (expectedSource !== undefined && event.source !== expectedSource) return null;
+  if (event.data === "INITIAL_LOAD" || event.data === "LOGIN_SCREEN_SHOWN") {
+    return event.data;
+  }
+  return null;
+}
+
+/** Count canvas items carrying a stored Figma snapshot (ADR 0368 G7). */
+export function countFigmaSnapshots(
+  items: Record<string, Pick<Item, "properties">> | readonly Pick<Item, "properties">[] | null | undefined,
+): number {
+  if (!items) return 0;
+  const list = Array.isArray(items) ? items : Object.values(items);
+  let count = 0;
+  for (const item of list) {
+    const props = item?.properties;
+    if (!props) continue;
+    const isFigma = props.kind === "figma" || Boolean(props["figma.url"]);
+    const snapshot = (props["figma.snapshotUrl"] ?? props["snapshotUrl"] ?? "").trim();
+    if (isFigma && snapshot && !snapshot.toLowerCase().startsWith("blob:")) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/** Human-readable Share dialog notice for stored Figma snapshots (ADR 0368 G7). */
+export function formatFigmaSnapshotNotice(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const n = Math.trunc(count);
+  return n === 1 ? "This canvas contains 1 Figma snapshot" : `This canvas contains ${n} Figma snapshots`;
 }
