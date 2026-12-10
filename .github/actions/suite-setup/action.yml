@@ -53,23 +53,20 @@ runs:
         node-version-file: .nvmrc
         cache: npm
 
-    # The Firestore emulator is a JAR and it refuses anything below 21 — "The
-    # java executable on your PATH is not a Java 21+ JRE". The runner image
+    # The Firestore emulator is a JAR and it refuses anything below 25 — "The
+    # java executable on your PATH is not a Java 25+ JRE". The runner image
     # ships a JDK, and which one is not ours to assume; pin it.
     - uses: actions/setup-java@v5
       with:
         distribution: temurin
-        java-version: "21"
+        java-version: "25"
 
     # `ubuntu-latest` MAY ship the Google Cloud CLI, and "may" is exactly the
     # wrong foundation here: the failure mode is a silent skip of the cloud
     # suites — on the branch everybody installs from, and on the check that
     # decides whether a pull request looks safe.
-    # Pin to the last known-good SDK where `gcloud emulators firestore start`
-    # boots cleanly under Java 21 (unpinned `latest` broke on 2026-12-10).
     - uses: google-github-actions/setup-gcloud@v3
       with:
-        version: "595.0.0"
         install_components: cloud-firestore-emulator
 
     # Five minutes is provisional headroom over observed 46–67s setup actions,
