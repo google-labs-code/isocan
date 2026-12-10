@@ -165,6 +165,9 @@ const ElsewherePage = lazy(() =>
 const CanvasGroupPanel = lazy(() =>
   import("../components/CanvasGroupPanel.tsx").then((m) => ({ default: m.CanvasGroupPanel })),
 );
+const CopyCanvasHost = lazy(() =>
+  import("../components/CopyCanvasDialog.tsx").then((m) => ({ default: m.CopyCanvasHost })),
+);
 const UiDevtools = lazy(() => import("../components/UiDevtools.tsx"));
 
 /** Arrow keys → a world-space direction. */
@@ -345,6 +348,7 @@ function CanvasSurface({
   const semanticZoom = useUiStore((s) => s.experiments).includes("semantic.zoom");
   const moduleOverlaysVisible = modules().some((module) => module.overlays?.length);
   const groupDialogOpen = useUiStore((s) => s.groupDialog !== null);
+  const copyCanvasOpen = useUiStore((s) => s.copyCanvasTarget !== null);
   const uiTweaks = useUiTweaksSignal();
   const hasCanvasTweaks = useCanvasStore((s) => Boolean(s.record?.properties?.[UI_TWEAKS_PROP]));
   // The canvas's own title, for the tab. Subscribed separately from the
@@ -734,7 +738,7 @@ function CanvasSurface({
       // looked at (Delete deleted it). Only what crossesCover says may pass;
       // Esc is the cover's own, bound in capture phase.
       if ((itemId || onWorkbench || (pageSegment && (!workspace || !document.querySelector("[data-module-stage]")))) && !crossesCover(e)) return;
-      if (useUiStore.getState().contextMenu || useUiStore.getState().groupDialog) return;
+      if (useUiStore.getState().contextMenu || useUiStore.getState().groupDialog || useUiStore.getState().copyCanvasTarget) return;
       /**
        * ⌘C / ⌘V — and the paste works on a DIFFERENT canvas, which is the
        * point. The clipboard is the app's own (`lib/clipboard.ts`), so it
@@ -1418,6 +1422,7 @@ function CanvasSurface({
           />
         </Suspense>
       )}
+      {copyCanvasOpen && <Suspense fallback={null}><CopyCanvasHost actor={actor} /></Suspense>}
     </div>
   );
 }

@@ -29,73 +29,59 @@ import {
   type PromptDock,
 } from "./usePanelGeometry.ts";
 
-/** Accordion section keys inside `AgentDock` (OS1 ADR 0256). */
-export type AgentDockSection = "notifications" | "agents" | null;
+/** Accordion section keys inside `AgentDock` (OS1 ADR 0256, notifications retired to top-bar Bell in ADR 0362 R3). */
+export type AgentDockSection = "agents" | null;
 
 /** LocalStorage key persisting `AgentDock` custom pointer-dragged geometry. */
 export const AGENT_DOCK_GEOMETRY_KEY = "isocan.shell.agentDockGeometry.v1";
-
-export interface AgentDockNotification {
-  id: string;
-  title: string;
-  detail?: string;
-  unread?: boolean;
-}
 
 export interface AgentDockProps {
   canvasId: string;
   actor: Actor;
   /** Optional canvas title override (defaults to `canvasStore.record.title`). */
   orientationTitle?: string;
-  /** Initial open accordion section (`'notifications' | 'agents' | null`). */
+  /** Initial open accordion section (`'agents' | null`). */
   initialSection?: AgentDockSection;
   /** Optional prompt dock override; otherwise follows shared `PromptDock` preference. */
   promptDock?: PromptDock;
   /** Optional roster rows override (defaults to core `roster()`). */
   rows?: readonly AgentDockRow[];
-  /** Optional notifications list shown in the Notifications accordion. */
-  notifications?: readonly AgentDockNotification[];
-  /** Called when a notification row is activated. */
-  onSelectNotification?: (id: string) => void;
   /** Called when an agent row is activated (e.g. follow/focus). */
   onSelectAgent?: (actorId: string) => void;
   /** Optional corp-auth (`gcert`) health for `<2h` warnings & offline recovery popover (OS1 `fa11a206`). */
   gcertStatus?: GcertStatusInput;
   /** Callback triggered by "Check connection" inside the recovery popover. */
   onCheckConnection?: () => void;
-  /** Hide the dock completely when idle (no agents, no notifications, no auth warning, no open section; OS1 ADR 0350 Q2). Defaults to `true`. */
+  /** Hide the dock completely when idle (no agents, no auth warning, no open section; OS1 ADR 0350 Q2 / ADR 0362 R3). Defaults to `true`. */
   hideWhenIdle?: boolean;
   /** Force the dock visible even when idle (e.g. opened via toggle shortcut). */
   forceOpen?: boolean;
 }
 
-/** Pure idle predicate for `AgentDock` (OS1 ADR 0350 Q2). */
+/** Pure idle predicate for `AgentDock` (OS1 ADR 0350 Q2, updated for ADR 0362 R3). */
 export function isAgentDockIdle(input: {
   rowCount: number;
-  notificationCount: number;
   hasAuthWarning: boolean;
   openSection: AgentDockSection;
 }): boolean {
   return (
     input.rowCount === 0 &&
-    input.notificationCount === 0 &&
     !input.hasAuthWarning &&
     input.openSection === null
   );
 }
 
 /**
- * Single top-right Stitch anchor stacking an orientation header, notifications
- * section, and live agent roster accordion (`openSection: 'notifications' | 'agents' | null`),
- * docking opposite a side-docked prompt bar with pointer-captured geometry
- * persistence (OS1 ADR 0256).
+ * Single top-right Stitch anchor stacking an orientation header and live agent
+ * roster accordion (`openSection: 'agents' | null`), docking opposite a
+ * side-docked prompt bar with pointer-captured geometry persistence (OS1 ADR
+ * 0256; notifications moved to top-bar `NotificationBell` per ADR 0362 R3).
  */
 export function AgentDock(props: AgentDockProps) {
   const {
     actor,
     initialSection = null,
     rows: rowsOverride,
-    notifications = [],
     gcertStatus,
     hideWhenIdle = true,
     forceOpen = false,
@@ -117,7 +103,6 @@ export function AgentDock(props: AgentDockProps) {
     !forceOpen &&
     isAgentDockIdle({
       rowCount: hasRows ? 1 : 0,
-      notificationCount: notifications.length,
       hasAuthWarning,
       openSection: initialSection,
     })
@@ -134,8 +119,6 @@ function AgentDockBody({
   initialSection = null,
   promptDock: promptDockOverride,
   rows: rowsOverride,
-  notifications = [],
-  onSelectNotification,
   onSelectAgent,
   authHealth,
   onCheckConnection,
@@ -170,7 +153,6 @@ function AgentDockBody({
 
   const title = orientationTitle ?? record?.title ?? "Canvas";
   const workingCount = rows.filter((r) => r.state === "working").length;
-  const unreadCount = notifications.filter((n) => n.unread !== false).length;
   const hasAuthWarning = Boolean(authHealth && authHealth.level !== "ok");
 
   if (
@@ -178,7 +160,6 @@ function AgentDockBody({
     !forceOpen &&
     isAgentDockIdle({
       rowCount: rows.length,
-      notificationCount: notifications.length,
       hasAuthWarning,
       openSection,
     })
@@ -263,39 +244,6 @@ function AgentDockBody({
           )}
         </div>
       )}
-
-      <section className="shell-agent-dock-section" aria-label="Notifications">
-        <button
-          type="button"
-          className="shell-agent-dock-trigger"
-          aria-expanded={openSection === "notifications"}
-          onClick={() => toggleSection("notifications")}
-        >
-          <span>{openSection === "notifications" ? "▾" : "▸"} Notifications</span>
-          <span className="shell-agent-dock-badge">{unreadCount}</span>
-        </button>
-        {openSection === "notifications" && (
-          <div className="shell-agent-dock-body" data-section="notifications">
-            {notifications.length === 0 ? (
-              <p className="shell-agent-dock-empty">Nothing waiting on you right now.</p>
-            ) : (
-              notifications.map((note) => (
-                <button
-                  key={note.id}
-                  type="button"
-                  className="shell-agent-dock-row"
-                  onClick={() => onSelectNotification?.(note.id)}
-                >
-                  <span className="shell-agent-dock-row-main">
-                    <span className="shell-agent-dock-row-name">{note.title}</span>
-                    {note.detail && <span className="shell-agent-dock-row-meta">{note.detail}</span>}
-                  </span>
-                </button>
-              ))
-            )}
-          </div>
-        )}
-      </section>
 
       <section className="shell-agent-dock-section" aria-label="Agent roster">
         <button

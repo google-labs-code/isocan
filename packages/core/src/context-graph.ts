@@ -25,6 +25,7 @@ import { cleanDisplayLine, describeFailure, formatFailureForGraph } from "./fail
 import { describeStation, isAgentStation, isAgentTrace, readStationMeta } from "./agent-station.ts";
 import { summarizeOp } from "./work-visible.ts";
 import { instructionsItem, instructionsSummary } from "./instructions.ts";
+import { formatCanonLine, readPinRole } from "./pin-roles.ts";
 
 /**
  * **Context Graph serializer** (Open Stitch Phase 2A, OS1 `src/graph.ts` &
@@ -76,6 +77,13 @@ interface ContextGraphItem {
   agentDescription?: string;
   /** Prototype / workstation builder tag (`[workbench-app, source on <ws>]` or `[prototype]`; OS1 ADR 0330). */
   prototypeTag?: string;
+  /** Canonical reference pin role and plain-language meaning (OS1 ADR 0366). */
+  pin?: {
+    role: string;
+    label: string;
+    meaning: string;
+    notes?: string;
+  };
   failure?: string;
   leasedByHandle?: string;
   isStation?: boolean;
@@ -146,6 +154,8 @@ export interface ContextGraph {
   leases: Array<{ itemId: string; handle: string; expiresAt: string }>;
   recentActivity: Array<{ seq: number; actor: string; summary: string; ts: string }>;
   suggestedFreeRegions: FreeRegion[];
+  /** Formatted CANON reference lines for pinned items (OS1 ADR 0366). */
+  canon?: string[] | undefined;
   /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
   instructions?: {
     itemId: string;
@@ -347,6 +357,7 @@ export function buildContextGraph(
       item.description?.trim() ||
       undefined;
     const prototypeTag = itemPrototypeTag(item);
+    const pinInfo = readPinRole(item);
     const failure = itemFailureLine(item);
     const lease = leaseByItem.get(item.id);
     const isStation = stationIds.has(item.id);
@@ -362,11 +373,25 @@ export function buildContextGraph(
       currentVersionId: item.currentVersionId,
       ...(mode === "full" && desc ? { agentDescription: desc } : {}),
       ...(prototypeTag ? { prototypeTag } : {}),
+      ...(pinInfo
+        ? {
+            pin: {
+              role: pinInfo.role,
+              label: pinInfo.label,
+              meaning: pinInfo.meaning,
+              ...(pinInfo.notes ? { notes: pinInfo.notes } : {}),
+            },
+          }
+        : {}),
       ...(failure ? { failure } : {}),
       ...(lease ? { leasedByHandle: lease.handle } : {}),
       ...(isStation ? { isStation: true } : {}),
     };
   });
+
+  const canon = visibleContentItems
+    .map((item) => formatCanonLine(item))
+    .filter((line): line is string => line !== null);
 
   // Provenance edges: parent / derived-from / containerId + declared `edge:*`
   const edges: ContextGraphEdge[] = [];
@@ -495,6 +520,7 @@ export function buildContextGraph(
     leases,
     recentActivity,
     suggestedFreeRegions,
+    ...(canon.length > 0 ? { canon } : {}),
     ...(instructions ? { instructions } : {}),
   };
 }
@@ -525,6 +551,13 @@ export function renderContextGraph(graph: ContextGraph): string {
     );
     if (graph.mode === "full" && graph.instructions.excerpt) {
       lines.push(graph.instructions.excerpt);
+    }
+  }
+
+  if (graph.canon && graph.canon.length > 0) {
+    lines.push("", "## Canonical References");
+    for (const line of graph.canon) {
+      lines.push(`- ${line}`);
     }
   }
 

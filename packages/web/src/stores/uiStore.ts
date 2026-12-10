@@ -161,6 +161,8 @@ interface UiStore {
   /** Membership scope; separate from an embedded document owning the pointer. */
   activeGroupId: string | null;
   groupDialog: { kind: "create" | "add" | "inspect" | "migrate"; itemIds: string[]; groupId?: string; at?: { x: number; y: number } } | null;
+  /** Canvas currently being copied through the Copy Canvas dialog. */
+  copyCanvasTarget: { canvasId: string; title: string; sourceSpaceId?: string | null } | null;
   /** Item whose name is being edited in place — double-clicking the label, or
    * F2 on the selection. */
   renamingItemId: string | null;
@@ -418,6 +420,7 @@ interface UiStore {
   setEntered: (itemId: string | null) => void;
   setActiveGroup: (itemId: string | null) => void;
   setGroupDialog: (dialog: UiStore["groupDialog"]) => void;
+  setCopyCanvasTarget: (target: UiStore["copyCanvasTarget"]) => void;
   setRenaming: (itemId: string | null) => void;
   setOpenThread: (threadId: string | null) => void;
   setPendingComment: (pending: PendingComment | null) => void;
@@ -749,6 +752,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     enteredItemId: null,
     activeGroupId: null,
     groupDialog: null,
+    copyCanvasTarget: null,
     renamingItemId: null,
     openThreadId: null,
     pendingComment: null,
@@ -861,6 +865,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     setEntered: (enteredItemId) => set({ enteredItemId }),
     setActiveGroup: (activeGroupId) => set({ activeGroupId, enteredItemId: null, selectedItemIds: [] }),
     setGroupDialog: (groupDialog) => set({ groupDialog }),
+    setCopyCanvasTarget: (copyCanvasTarget) => set({ copyCanvasTarget }),
     setRenaming: (renamingItemId) => set({ renamingItemId }),
     setOpenThread: (openThreadId) => set({ openThreadId }),
     setPendingComment: (pendingComment) => set({ pendingComment }),

@@ -64,7 +64,7 @@ export function WorkspaceInspector({ canvasId, item, host }: InspectorFacts) {
           <strong>{kind ? kind.toUpperCase() : "Workspace"}</strong>{" "}
           {safeEmbed ? (
             <a href={safeEmbed.openUrl} target="_blank" rel="noopener noreferrer">
-              Open source ↗
+              Open in Drive ↗
             </a>
           ) : null}
         </div>
@@ -75,7 +75,7 @@ export function WorkspaceInspector({ canvasId, item, host }: InspectorFacts) {
           </p>
         ) : null}
         <button type="button" className="btn" disabled={busy} onClick={() => void onSync()}>
-          {busy ? "Syncing…" : "Sync now"}
+          {busy ? "Refreshing…" : "Refresh text"}
         </button>
       </div>
     </section>

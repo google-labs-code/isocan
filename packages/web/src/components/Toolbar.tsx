@@ -162,6 +162,11 @@ export function Toolbar({
                    * takes it off.
                    */
                   openSwitcher: () => useUiStore.getState().setPaletteOpen("canvases"),
+                  copyCanvas: () =>
+                    useUiStore.getState().setCopyCanvasTarget({
+                      canvasId: canvas.id,
+                      title: canvas.title,
+                    }),
                   setTheme: async (theme) => {
                     await sendEchoed(canvas.id, actor, {
                       type: "project.update",

@@ -48,6 +48,7 @@ import {
   type CommentReceipt,
   type CommentThread,
   type ContextGraph,
+  type Item,
   type MetaPatch,
   type Operation,
   type PresenceSession,
@@ -127,6 +128,15 @@ export interface HouseAgentOptions {
    */
   stationOnCanvas?: boolean | undefined;
   waitTimeoutMs?: number | undefined;
+  /** Optional pre-turn Google Workspace freshness hook (OS1 ADR 0364 D11). */
+  refreshWorkspaceDocs?:
+    | ((input: {
+        canvasId: string;
+        items: readonly Item[];
+        prompt: string;
+        signal?: AbortSignal | undefined;
+      }) => Promise<boolean | number | void>)
+    | undefined;
   onLog?: ((message: string) => void) | undefined;
 }
 
@@ -389,6 +399,7 @@ export class HouseAgent {
   private readonly userSettings: UserModelSettings | null;
   private readonly stationOnCanvas: boolean;
   private readonly waitTimeoutMs: number;
+  private readonly refreshWorkspaceDocs: HouseAgentOptions["refreshWorkspaceDocs"];
   private readonly onLog: (message: string) => void;
   private sessionId: string | null = null;
   private stopped = false;
@@ -402,6 +413,7 @@ export class HouseAgent {
     this.stationOnCanvas = options.stationOnCanvas === true;
     this.modelAdapter = options.modelAdapter ?? createDefaultModelAdapter(this.env);
     this.waitTimeoutMs = options.waitTimeoutMs ?? 30_000;
+    this.refreshWorkspaceDocs = options.refreshWorkspaceDocs;
     this.onLog = options.onLog ?? (() => {});
   }
 
@@ -595,11 +607,30 @@ export class HouseAgent {
         });
       }
 
-      const [snap, sessions, leasesRes] = await Promise.all([
+      let [snap, sessions, leasesRes] = await Promise.all([
         this.client.snapshot(this.canvasId, signal),
         this.client.listSessions(this.canvasId),
         this.client.leases(this.canvasId).catch(() => ({ leases: [] })),
       ]);
+
+      // Pre-turn Workspace doc freshness check (OS1 ADR 0364 D11): refresh
+      // stale Google Workspace docs before building the turn's context graph.
+      if (this.refreshWorkspaceDocs) {
+        const workspaceItems = Object.values(snap.canvas.items).filter((item) =>
+          Boolean(item.properties?.["workspace.url"] && item.properties?.["workspace.docId"]),
+        );
+        if (workspaceItems.length > 0) {
+          const refreshed = await this.refreshWorkspaceDocs({
+            canvasId: this.canvasId,
+            items: workspaceItems,
+            prompt,
+            ...(signal ? { signal } : {}),
+          }).catch(() => false);
+          if (refreshed === true || (typeof refreshed === "number" && refreshed > 0)) {
+            snap = await this.client.snapshot(this.canvasId, signal);
+          }
+        }
+      }
 
       // Auto-name "Untitled" canvases from the first user request (OS1 ADR 0333).
       if (isUntitledCanvasTitle(snap.project.title)) {

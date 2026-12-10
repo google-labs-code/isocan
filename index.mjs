@@ -42,6 +42,10 @@ export const {
   // context-pin.ts — copy one piece of an inherited source into a local pin
   readPinSource,
   pinFromSource,
+  // canvas-copy.ts / canvas-copy-node.ts — copy an entire accessible canvas into a new one
+  copyCanvas,
+  nodeCanvasCopyPort,
+  copyCanvasWithCtx,
   readDesignAudit,
   designAuditPort,
   readCanvasDesignAudit,

@@ -189,8 +189,28 @@ describe("OS1 Home view", () => {
     const menuBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Actions for Acme roadmap"]')!;
     await act(async () => menuBtn.click());
     const menu = host.querySelector('.home-card-menu[role="menu"]');
+    expect(menu?.textContent).toContain("Copy…");
     expect(menu?.textContent).toContain("Archive");
     expect(menu?.textContent).toContain("Delete");
+
+    const copyBtn = [...(menu?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+      (b) => b.textContent?.trim() === "Copy…",
+    )!;
+    await act(async () => {
+      copyBtn.click();
+    });
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    await flush();
+    const copyDialog = host.querySelector('[role="dialog"][aria-label="Copy canvas"]');
+    expect(copyDialog).not.toBeNull();
+    expect(copyDialog?.querySelector<HTMLInputElement>('input[aria-label="New canvas name"]')?.value).toBe(
+      "Copy of Acme roadmap",
+    );
+    await act(async () => {
+      copyDialog?.querySelector<HTMLButtonElement>('button[aria-label="Close"]')?.click();
+    });
 
     const settingsFab = host.querySelector<HTMLButtonElement>('button.home-settings-fab[aria-label="Settings"]')!;
     await act(async () => settingsFab.click());
