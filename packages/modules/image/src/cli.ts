@@ -43,6 +43,7 @@ function resolveItemRef(canvas: CanvasContents, rawRef: string): Item {
 interface ImageGenerateOpts {
   edit?: string;
   input?: string[];
+  aspect?: string;
   model?: string;
   idempotencyKey?: string;
   canvas?: string;
@@ -71,6 +72,7 @@ function register(host: CliHost): void {
     .description("Generate a new image or edit an existing item in place")
     .option("--edit <item>", "existing image item to edit (stacks a new version)")
     .option("--input <item>", "reference item on this canvas (repeatable; supports item@vN)", collectInput, [])
+    .option("--aspect <ratio>", "aspect ratio (e.g. 1:1, 16:9, 9:16, 4:3)")
     .option("--model <id>", "override the default image model")
     .option("--idempotency-key <key>", "optional deduplication key for retries")
     .option("--canvas <canvas>")
@@ -98,6 +100,7 @@ function register(host: CliHost): void {
           prompt: promptCheck.prompt,
           ...(editItem ? { editItem } : {}),
           ...(inputs ? { inputs } : {}),
+          ...(opts.aspect?.trim() ? { aspectRatio: opts.aspect.trim() } : {}),
           ...(opts.model?.trim() ? { model: opts.model.trim() } : {}),
           ...(opts.idempotencyKey?.trim() ? { idempotencyKey: opts.idempotencyKey.trim() } : {}),
           actor: ctx.actor,
@@ -123,6 +126,7 @@ export const imageCli: CliModule = {
         prompt: z.string().trim().min(1).describe("Prompt describing the image to generate or the edit to apply."),
         editItem: z.string().trim().min(1).optional().describe("Optional item id or unique title to edit in place."),
         inputs: z.array(z.string().trim().min(1)).max(6).optional().describe("Optional reference items on this canvas (supports item@vN)."),
+        aspectRatio: z.string().trim().min(1).optional().describe("Optional aspect ratio (e.g. 1:1, 16:9, 9:16, 4:3)."),
         model: z.string().trim().min(1).optional().describe("Optional image model id override."),
         idempotencyKey: z.string().trim().min(1).optional().describe("Optional idempotency key to deduplicate retries."),
       },
@@ -131,9 +135,17 @@ export const imageCli: CliModule = {
           prompt,
           editItem,
           inputs,
+          aspectRatio,
           model,
           idempotencyKey,
-        }: { prompt: string; editItem?: string; inputs?: string[]; model?: string; idempotencyKey?: string },
+        }: {
+          prompt: string;
+          editItem?: string;
+          inputs?: string[];
+          aspectRatio?: string;
+          model?: string;
+          idempotencyKey?: string;
+        },
         host,
       ) => {
         const promptCheck = validateImagePrompt(prompt);
@@ -158,6 +170,7 @@ export const imageCli: CliModule = {
             prompt: promptCheck.prompt,
             ...(resolvedEdit ? { editItem: resolvedEdit } : {}),
             ...(resolvedInputs ? { inputs: resolvedInputs } : {}),
+            ...(aspectRatio ? { aspectRatio } : {}),
             ...(model ? { model } : {}),
             ...(idempotencyKey ? { idempotencyKey } : {}),
             actor: canvas.ctx.actor,

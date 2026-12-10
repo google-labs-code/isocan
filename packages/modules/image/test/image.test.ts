@@ -311,4 +311,60 @@ describe("@isocan/image server route", () => {
     expect(body.error).toContain("[key]");
     expect(body.error).not.toContain(SECRET_KEY);
   });
+
+  it("sizes generated images from decoded PNG natural dimensions and forwards requested aspectRatio (ADR 0367)", async () => {
+    const home = await mkHome();
+    // Minimal 33-byte PNG header with IHDR width=1280, height=720
+    const png16x9 = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x05, 0x00, // 1280
+      0x00, 0x00, 0x02, 0xd0, // 720
+      0x08, 0x02, 0x00, 0x00, 0x00,
+      0x00, 0x00, 0x00, 0x00,
+    ]);
+    let sentConfig: Record<string, unknown> | undefined;
+    const fakeFetch: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as { generationConfig?: Record<string, unknown> };
+      sentConfig = parsed.generationConfig;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ inlineData: { mimeType: "image/png", data: Buffer.from(png16x9).toString("base64") } }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const daemon = await boot(home, {
+      modules: { image: { key: () => "acme-key-aspect", fetch: fakeFetch } },
+    });
+    const base = daemonBase(daemon);
+    const editor = await mintEditor(base, "home:acme-image-aspect");
+    const canvasId = await createCanvas(base, editor.badge, editor.actor);
+
+    const res = await fetch(`${base}${IMAGE_GENERATE_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(editor.badge, true),
+      body: JSON.stringify({
+        canvasId,
+        prompt: "Acme coastal horizon",
+        aspectRatio: "16:9",
+        actor: editor.actor,
+      }),
+    });
+    expect(res.status).toBe(200);
+    const created = (await res.json()) as ImageGenerateResponse;
+    expect(sentConfig?.imageConfig).toEqual({ aspectRatio: "16:9" });
+
+    const snap = await daemon.engine.getSnapshot(canvasId);
+    const item = snap.canvas.items[created.itemId]!;
+    expect(item.width).toBe(1280);
+    expect(item.height).toBe(720);
+  });
 });

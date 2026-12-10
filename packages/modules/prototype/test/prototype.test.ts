@@ -404,4 +404,39 @@ describe("@isocan/prototype server route", () => {
       }),
     ).toEqual({ kind: "prototype-site", url: "/site/site_acme1" });
   });
+
+  it("enforces workspace confinement and symlink safety in readConfinedHtmlFile (ADR 0367 Wave 3)", async () => {
+    const { mkdtempSync, symlinkSync, writeFileSync, rmSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const path = await import("node:path");
+    const { readConfinedHtmlFile } = await import("../src/cli.ts");
+
+    const root = mkdtempSync(path.join(tmpdir(), "isocan-proto-root-"));
+    const outside = mkdtempSync(path.join(tmpdir(), "isocan-proto-out-"));
+    try {
+      const okPath = path.join(root, "acme-card.html");
+      writeFileSync(okPath, "<!doctype html><html><body><main>Acme</main></body></html>", "utf8");
+      const ok = readConfinedHtmlFile("acme-card.html", root);
+      expect(ok.ok).toBe(true);
+      if (ok.ok) {
+        expect(ok.title).toBe("acme card");
+        expect(ok.html).toContain("<main>Acme</main>");
+      }
+
+      const txtPath = path.join(root, "notes.txt");
+      writeFileSync(txtPath, "<html><body>Nope</body></html>", "utf8");
+      expect(readConfinedHtmlFile("notes.txt", root).ok).toBe(false);
+
+      const outsideHtml = path.join(outside, "leak.html");
+      writeFileSync(outsideHtml, "<html><body>Leak</body></html>", "utf8");
+      expect(readConfinedHtmlFile(outsideHtml, root).ok).toBe(false);
+
+      const linkPath = path.join(root, "escape.html");
+      symlinkSync(outsideHtml, linkPath);
+      expect(readConfinedHtmlFile("escape.html", root).ok).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      rmSync(outside, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  });
 });

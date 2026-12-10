@@ -526,8 +526,54 @@ export function buildContextGraph(
 }
 
 /**
+ * Maximum number of distant unselected items rendered as compact one-line
+ * summaries when an explicit selection focuses the context graph (OS1 ADR 0367 Wave 3).
+ */
+export const MAX_DISTANT_UNSELECTED_NODES = 60;
+
+function formatFullItemLine(item: ContextGraphItem, mode: ContextGraphMode): string {
+  const leaseTag = item.leasedByHandle ? ` [leased:@${item.leasedByHandle}]` : "";
+  const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
+  const failTag = item.failure ? ` ${item.failure}` : "";
+  const pos = `(${Math.round(item.x)},${Math.round(item.y)} ${Math.round(item.width)}x${Math.round(item.height)})`;
+  const desc = mode === "full" && item.agentDescription ? ` — ${item.agentDescription}` : "";
+  return `- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${leaseTag}${failTag}${desc}`;
+}
+
+function formatCompactDistantItemLine(item: ContextGraphItem): string {
+  const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
+  return `- ${item.id} [${item.kind}] "${item.title}"${protoTag}`;
+}
+
+function computeFocusedItemIds(graph: ContextGraph): Set<string> | null {
+  if (graph.selection.length === 0) return null;
+  const focused = new Set<string>(graph.selection);
+  const itemById = new Map(graph.items.map((item) => [item.id, item]));
+  for (const id of graph.selection) {
+    const item = itemById.get(id);
+    if (item?.containerId) focused.add(item.containerId);
+  }
+  for (const edge of graph.edges) {
+    if (graph.selection.includes(edge.from)) focused.add(edge.to);
+    if (graph.selection.includes(edge.to)) focused.add(edge.from);
+  }
+  for (const cluster of graph.clusters) {
+    const touchesCluster =
+      focused.has(cluster.id) || cluster.memberIds.some((mid) => graph.selection.includes(mid));
+    if (touchesCluster) {
+      focused.add(cluster.id);
+      for (const mid of cluster.memberIds) focused.add(mid);
+    }
+  }
+  return focused;
+}
+
+/**
  * Render a {@link ContextGraph} into compact, deterministic plain text for CLI
  * stdout or agent prompts. In `"nav"` mode emits a compact `NAV INDEX`.
+ * When `graph.selection` is non-empty, emits full detail for selected items and
+ * 1-hop neighbors plus at most {@link MAX_DISTANT_UNSELECTED_NODES} compact
+ * lines for distant unselected items (OS1 ADR 0367 Wave 3).
  */
 export function renderContextGraph(graph: ContextGraph): string {
   const lines: string[] = [];
@@ -592,16 +638,28 @@ export function renderContextGraph(graph: ContextGraph): string {
   const contentItems = graph.items.filter((i) => !i.isStation);
   if (contentItems.length > 0) {
     lines.push("", "## Items");
-    for (const item of contentItems) {
-      const leaseTag = item.leasedByHandle ? ` [leased:@${item.leasedByHandle}]` : "";
-      const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
-      const failTag = item.failure ? ` ${item.failure}` : "";
-      const pos = `(${Math.round(item.x)},${Math.round(item.y)} ${Math.round(item.width)}x${Math.round(item.height)})`;
-      const desc =
-        graph.mode === "full" && item.agentDescription
-          ? ` — ${item.agentDescription}`
-          : "";
-      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${leaseTag}${failTag}${desc}`);
+    const focused = computeFocusedItemIds(graph);
+    if (!focused) {
+      for (const item of contentItems) {
+        lines.push(formatFullItemLine(item, graph.mode));
+      }
+    } else {
+      const focusedItems = contentItems.filter((item) => focused.has(item.id));
+      const distantItems = contentItems.filter((item) => !focused.has(item.id));
+      for (const item of focusedItems) {
+        lines.push(formatFullItemLine(item, graph.mode));
+      }
+      if (distantItems.length > 0) {
+        lines.push("", "## Distant Items (compact)");
+        const shown = distantItems.slice(0, MAX_DISTANT_UNSELECTED_NODES);
+        for (const item of shown) {
+          lines.push(formatCompactDistantItemLine(item));
+        }
+        const omitted = distantItems.length - shown.length;
+        if (omitted > 0) {
+          lines.push(`- (+${omitted} more distant items)`);
+        }
+      }
     }
   }
 
@@ -628,4 +686,78 @@ export function renderContextGraph(graph: ContextGraph): string {
   }
 
   return lines.join("\n");
+}
+
+function fnv1aHex(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+/** Consecutive-turn context deduplication result (OS1 ADR 0367 Wave 3). */
+export interface ContextTurnDelta {
+  readonly omitted: boolean;
+  readonly digest: string;
+  readonly text: string;
+}
+
+/**
+ * Bounded per-`(sessionKey, canvasId)` consecutive-turn canvas context
+ * deduplicator (OS1 ADR 0367 Wave 3): omits unchanged context blocks on
+ * subsequent turns and commits snapshots only after a turn is accepted.
+ */
+export interface ContextTurnDeduplicator {
+  prepare(sessionKey: string, canvasId: string, renderedContext: string): ContextTurnDelta;
+  commit(sessionKey: string, canvasId: string, digest: string): void;
+  clear(sessionKey?: string, canvasId?: string): void;
+}
+
+export function createContextTurnDeduplicator(maxEntries = 128): ContextTurnDeduplicator {
+  const committed = new Map<string, string>();
+  const keyOf = (sessionKey: string, canvasId: string): string => `${sessionKey}\0${canvasId}`;
+
+  return {
+    prepare(sessionKey: string, canvasId: string, renderedContext: string): ContextTurnDelta {
+      const digest = fnv1aHex(renderedContext);
+      const prev = committed.get(keyOf(sessionKey, canvasId));
+      if (prev === digest) {
+        return {
+          omitted: true,
+          digest,
+          text: `(Canvas context unchanged since previous turn; digest=${digest})`,
+        };
+      }
+      return { omitted: false, digest, text: renderedContext };
+    },
+    commit(sessionKey: string, canvasId: string, digest: string): void {
+      const key = keyOf(sessionKey, canvasId);
+      if (committed.has(key)) committed.delete(key);
+      if (committed.size >= Math.max(1, maxEntries)) {
+        const oldest = committed.keys().next().value;
+        if (oldest !== undefined) committed.delete(oldest);
+      }
+      committed.set(key, digest);
+    },
+    clear(sessionKey?: string, canvasId?: string): void {
+      if (sessionKey === undefined && canvasId === undefined) {
+        committed.clear();
+        return;
+      }
+      if (sessionKey !== undefined && canvasId !== undefined) {
+        committed.delete(keyOf(sessionKey, canvasId));
+        return;
+      }
+      for (const k of [...committed.keys()]) {
+        const [s, c] = k.split("\0");
+        if ((sessionKey !== undefined && s === sessionKey) || (canvasId !== undefined && c === canvasId)) {
+          committed.delete(k);
+        }
+      }
+    },
+  };
 }

@@ -24,7 +24,7 @@ export const AGENT_DESCRIPTION_PROP = "agentDescription";
 export const DESCRIBE_ROUTE = "/api/m/describe/item";
 
 /** Built-in item kinds that can be described for agents. */
-export const DESCRIBABLE_KINDS = ["image", "video", "document", "screen"] as const;
+export const DESCRIBABLE_KINDS = ["image", "video", "drawing", "document", "screen"] as const;
 
 export type DescribableKind = (typeof DESCRIBABLE_KINDS)[number];
 
@@ -94,6 +94,14 @@ export function buildDescribePrompt(kind: string, title?: string): string {
       `${captionFirst("video", "Drone shot rising over a foggy harbor.")} ` +
       `Then cover: the scenes/shots in order, subjects and their motion, camera work, visual style and palette (name specific colors), pacing, and mood. ` +
       `Transcribe any spoken words and on-screen text verbatim. Dense prose, no other preamble. Respond with the description only.${label}`
+    );
+  }
+  if (kind === "drawing") {
+    return (
+      `Describe this freehand sketch/drawing SVG for an AI agent that cannot see it rendered but must reason about it and reference it in creative work. ` +
+      `${captionFirst("sketch", "Rough wireframe of a two-column dashboard with sidebar.")} ` +
+      `Then cover: what shapes, layout, arrows, annotations, ink colors, and spatial relationships appear in the sketch. ` +
+      `2-5 dense sentences after the caption. Respond with the description only.${label}`
     );
   }
   if (kind === "screen") {

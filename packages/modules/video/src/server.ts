@@ -14,27 +14,34 @@
  * limitations under the License.
  */
 
-import type {
-  Actor,
-  JobHost,
-  JobPollResult,
-  JobPollState,
-  JobStartInput,
-  JobStartResult,
-  ModuleRequest,
-  ModuleResponse,
-  ServerHost,
-  ServerJobRunner,
-  ServerModule,
+import {
+  itemKind,
+  type Actor,
+  type JobHost,
+  type JobPollResult,
+  type JobPollState,
+  type JobStartInput,
+  type JobStartResult,
+  type ModuleRequest,
+  type ModuleResponse,
+  type ServerHost,
+  type ServerJobRunner,
+  type ServerModule,
 } from "@isocan/core";
 import { CREDENTIAL_REF_PROP } from "@isocan/core/keys";
 import { bareModelId, MODELS, modelFor } from "@isocan/core/models";
+import {
+  resolveInheritedMediaAspect,
+  sizeForMediaAspect,
+  type MediaAspectSourceNode,
+} from "@isocan/core/sizing";
 import {
   isOmniVideoModel,
   parseVideoVersionedRef,
   validateVideoAspectRatio,
   validateVideoDuration,
   validateVideoPrompt,
+  VIDEO_ASPECT_RATIOS,
   VIDEO_JOB_KIND,
   VIDEO_MAX_INPUTS,
   VIDEO_PROPS,
@@ -535,6 +542,7 @@ async function generateVideo(req: ModuleRequest, host: ServerHost): Promise<Modu
   let sourceBlobHash: string | undefined;
   let sourceMimeType: string | undefined;
   const resolvedInputs: string[] = [];
+  const aspectSources: MediaAspectSourceNode[] = [];
   if (fromItemId || (Array.isArray(body.inputs) && body.inputs.length > 0)) {
     if (Array.isArray(body.inputs) && body.inputs.length > VIDEO_MAX_INPUTS) {
       return {
@@ -563,9 +571,24 @@ async function generateVideo(req: ModuleRequest, host: ServerHost): Promise<Modu
         };
       }
       if (ver) {
+        if ((ver.mimeType || "").toLowerCase().startsWith("image/svg")) {
+          return {
+            status: 400,
+            body: {
+              error: `source item ${fromItemId} is an SVG drawing (${ver.mimeType}) — rasterize it to PNG/JPEG before generating video from it`,
+              code: VIDEO_BAD_REQUEST,
+            },
+          };
+        }
         sourceBlobHash = ver.blobHash;
         sourceMimeType = ver.mimeType;
       }
+      aspectSources.push({
+        id: source.id,
+        kind: itemKind(source),
+        width: source.width,
+        height: source.height,
+      });
     }
     if (Array.isArray(body.inputs)) {
       for (const rawRef of body.inputs) {
@@ -593,14 +616,40 @@ async function generateVideo(req: ModuleRequest, host: ServerHost): Promise<Modu
             body: { error: `input item ${rawRef} has no matching version on ${canvasId}`, code: VIDEO_BAD_REQUEST },
           };
         }
+        if ((ver.mimeType || "").toLowerCase().startsWith("image/svg")) {
+          return {
+            status: 400,
+            body: {
+              error: `input item ${rawRef} is an SVG drawing (${ver.mimeType}) — rasterize it to PNG/JPEG before passing it to video generation`,
+              code: VIDEO_BAD_REQUEST,
+            },
+          };
+        }
         if (!sourceBlobHash) {
           sourceBlobHash = ver.blobHash;
           sourceMimeType = ver.mimeType;
         }
+        aspectSources.push({
+          id: refItem.id,
+          kind: itemKind(refItem),
+          width: refItem.width,
+          height: refItem.height,
+        });
         resolvedInputs.push(parsed.versionNumber !== undefined ? `${refItem.id}@v${parsed.versionNumber}` : refItem.id);
       }
     }
   }
+
+  const resolvedAspect = resolveInheritedMediaAspect({
+    aspectRatio: aspectCheck.ok ? aspectCheck.aspectRatio : undefined,
+    prompt,
+    sources: aspectSources,
+    allowed: VIDEO_ASPECT_RATIOS,
+    defaultAspect: "16:9",
+  });
+  const effectiveAspectRatio: VideoAspectRatio | undefined =
+    resolvedAspect.source !== "default" ? (resolvedAspect.aspectRatio as VideoAspectRatio) : undefined;
+  const placeholderBox = sizeForMediaAspect("video", resolvedAspect.aspectRatio);
 
   const normalizedFromItem = fromItemId ? parseVideoVersionedRef(fromItemId).itemId : undefined;
   const storedRequest: StoredVideoJobRequest = {
@@ -609,7 +658,7 @@ async function generateVideo(req: ModuleRequest, host: ServerHost): Promise<Modu
     ...(sourceBlobHash ? { sourceBlobHash } : {}),
     ...(sourceMimeType ? { sourceMimeType } : {}),
     ...(durationCheck.ok && durationCheck.durationSeconds !== undefined ? { durationSeconds: durationCheck.durationSeconds } : {}),
-    ...(aspectCheck.ok && aspectCheck.aspectRatio !== undefined ? { aspectRatio: aspectCheck.aspectRatio } : {}),
+    ...(effectiveAspectRatio ? { aspectRatio: effectiveAspectRatio } : {}),
     ...(body.model?.trim() ? { explicitModel: true } : {}),
   };
 
@@ -633,8 +682,8 @@ async function generateVideo(req: ModuleRequest, host: ServerHost): Promise<Modu
       model,
       request: storedRequest,
       title,
-      width: 640,
-      height: 360,
+      width: placeholderBox.width,
+      height: placeholderBox.height,
       placeholder: {
         bytes: new TextEncoder().encode(placeholderText),
         mimeType: "text/markdown",

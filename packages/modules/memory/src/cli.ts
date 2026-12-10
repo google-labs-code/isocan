@@ -219,6 +219,7 @@ export const memoryCli: CliModule = {
     {
       name: "reflect",
       title: "Update project reflection",
+      eager: false,
       description:
         "Create or update the canvas's role=reflection document item citing #item and comment: threads while preserving Your project guidance. The same act as `isocan memory reflect`.",
       inputSchema: {
@@ -241,6 +242,7 @@ export const memoryCli: CliModule = {
     {
       name: "learn",
       title: "Record project guidance or personal observation",
+      eager: false,
       description:
         "Append explicit guidance to the project reflection or record a faceted observation on your private About you canvas. The same act as `isocan memory learn`.",
       inputSchema: {
@@ -277,6 +279,7 @@ export const memoryCli: CliModule = {
     {
       name: "search",
       title: "Search memory across admitted canvases",
+      eager: false,
       description:
         "Search admitted canvases using 3-way RRF (k=60) and pack matching passages within CONTEXT_BUDGETS.history. The same act as `isocan memory search`.",
       inputSchema: {
@@ -301,6 +304,7 @@ export const memoryCli: CliModule = {
     {
       name: "place",
       title: "Place a private memory pointer on the canvas",
+      eager: false,
       description:
         "Place a pointer item on the canvas containing only { ref, ownerId, facet?, label? } with zero private observation text. The same act as `isocan memory place`.",
       inputSchema: {
@@ -327,6 +331,7 @@ export const memoryCli: CliModule = {
     {
       name: "forget",
       title: "Forget a memory item permanently",
+      eager: false,
       description:
         "Delete an observation or memory item and record a durable exclusion tombstone so reflection, cross-canvas search, and pointer hydration permanently exclude it. The same act as `isocan memory forget`.",
       inputSchema: {

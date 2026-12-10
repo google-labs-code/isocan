@@ -81,8 +81,13 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
  * turn-taking/delegation/perception, `careful` private-create/Allow bounds,
  * `models` `LIVE_VISION_TRANSPORT`, `sizing` `hiDpiScaleFor`, `safe-viewport`
  * `shouldPreserveZoomOnFrame`, and `canvas-groups` `isAutoLayoutPulledOut`).
+ *
+ * Raised 126 -> 137 on 10 Dec 2026 for the deliberate public `@isocan/core` rule
+ * helpers ported in the 10 Dec Wave 2 Open Stitch sync (ADRs 0367 & 0368:
+ * `careful` Figma URL/embed/sandbox/postMessage rules, `sizing` media aspect
+ * inheritance & fitted-box guard, and `context-graph` `MAX_DISTANT_UNSELECTED_NODES`).
  */
-const CEILING = 126;
+const CEILING = 137;
 
 describe("exports that promise something to nobody", () => {
   it("is no more than the last number somebody agreed to", () => {

@@ -15,8 +15,10 @@
  */
 
 import {
+  itemKind,
   newItemId,
   newVersionId,
+  parseImageMetadata,
   type Actor,
   type CanvasContents,
   type ModuleRequest,
@@ -26,6 +28,13 @@ import {
 } from "@isocan/core";
 import { CREDENTIAL_REF_PROP } from "@isocan/core/keys";
 import { bareModelId, modelFor } from "@isocan/core/models";
+import {
+  calibratedSizeFor,
+  hiDpiScaleFor,
+  resolveInheritedMediaAspect,
+  sizeForMediaAspect,
+  type MediaAspectSourceNode,
+} from "@isocan/core/sizing";
 import {
   IMAGE_MAX_IDEMPOTENCY_KEY_LENGTH,
   IMAGE_MAX_INPUTS,
@@ -48,7 +57,6 @@ import {
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const IMAGE_GENERATES_PER_MINUTE = 20;
-const IMAGE_CARD_SIZE = { width: 512, height: 512 } as const;
 const MAX_IDEMPOTENCY_ENTRIES = 512;
 
 const IMAGE_BAD_REQUEST = "image-bad-request";
@@ -234,6 +242,7 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
   const snapshot = await host.canvas(canvasId);
   const editItemId = body.editItem?.trim() || undefined;
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  const aspectSources: MediaAspectSourceNode[] = [];
 
   if (editItemId) {
     const source = snapshot.canvas.items[editItemId];
@@ -250,6 +259,15 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         body: { error: `item ${editItemId} has no version to edit`, code: IMAGE_BAD_REQUEST },
       };
     }
+    if ((ver.mimeType || "").toLowerCase().startsWith("image/svg")) {
+      return {
+        status: 400,
+        body: {
+          error: `item ${editItemId} is an SVG drawing (${ver.mimeType}) — rasterize it to PNG/JPEG before passing it to image generation, or run \`isocan describe ${editItemId}\` first`,
+          code: IMAGE_BAD_REQUEST,
+        },
+      };
+    }
     const sourceBytes = await host.readBlob(canvasId, ver.blobHash);
     if (!sourceBytes) {
       return {
@@ -257,6 +275,12 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         body: { error: `source blob missing for item ${editItemId}`, code: IMAGE_BAD_REQUEST },
       };
     }
+    aspectSources.push({
+      id: source.id,
+      kind: itemKind(source),
+      width: source.width,
+      height: source.height,
+    });
     parts.push({
       inlineData: {
         mimeType: ver.mimeType || "image/png",
@@ -286,6 +310,15 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           body: { error: `input item ${rawRef} has no matching version on ${canvasId}`, code: IMAGE_BAD_REQUEST },
         };
       }
+      if ((ver.mimeType || "").toLowerCase().startsWith("image/svg")) {
+        return {
+          status: 400,
+          body: {
+            error: `input item ${rawRef} is an SVG drawing (${ver.mimeType}) — rasterize it to PNG/JPEG before passing it as an image reference, or run \`isocan describe ${refItem.id}\` first`,
+            code: IMAGE_BAD_REQUEST,
+          },
+        };
+      }
       const refBytes = await host.readBlob(canvasId, ver.blobHash);
       if (!refBytes) {
         return {
@@ -293,6 +326,12 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           body: { error: `input blob missing for item ${rawRef}`, code: IMAGE_BAD_REQUEST },
         };
       }
+      aspectSources.push({
+        id: refItem.id,
+        kind: itemKind(refItem),
+        width: refItem.width,
+        height: refItem.height,
+      });
       parts.push({
         inlineData: {
           mimeType: ver.mimeType || "image/png",
@@ -302,6 +341,13 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
       resolvedInputs.push(parsed.versionNumber !== undefined ? `${refItem.id}@v${parsed.versionNumber}` : refItem.id);
     }
   }
+
+  const resolvedAspect = resolveInheritedMediaAspect({
+    aspectRatio: body.aspectRatio,
+    prompt,
+    sources: aspectSources,
+    defaultAspect: "1:1",
+  });
 
   const model = await defaultModelOf(host, body.model);
   const endpoint = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
@@ -318,6 +364,9 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         contents: [{ role: "user", parts }],
         generationConfig: {
           responseModalities: ["IMAGE", "TEXT"],
+          ...(resolvedAspect.source !== "default"
+            ? { imageConfig: { aspectRatio: resolvedAspect.aspectRatio } }
+            : {}),
         },
       }),
     });
@@ -397,6 +446,13 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
   } else {
     itemId = newItemId();
     const title = prompt.length > 64 ? `${prompt.slice(0, 61)}…` : prompt;
+    const meta = parseImageMetadata(image.bytes, image.mimeType);
+    const natural =
+      meta.width && meta.height ? { width: meta.width, height: meta.height } : undefined;
+    const nativeScale = hiDpiScaleFor({ filename, dpiX: meta.dpiX, dpiY: meta.dpiY });
+    const box = natural
+      ? calibratedSizeFor("image", natural, { nativeScale })
+      : sizeForMediaAspect("image", resolvedAspect.aspectRatio);
     await host.submit({
       canvasId,
       actor,
@@ -410,8 +466,8 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           filename,
           size: put.size,
         },
-        width: IMAGE_CARD_SIZE.width,
-        height: IMAGE_CARD_SIZE.height,
+        width: box.width,
+        height: box.height,
         placement: nextImagePlacement(snapshot.canvas),
         title,
         properties: {
