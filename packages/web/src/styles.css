@@ -5423,3 +5423,17 @@ body:has(.module-page) .proposal-toast {
 }
 .float-resize-se:hover .float-corner-grip { border-color: var(--ink-muted); opacity: 1; }
 .float-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* ---------- optional operator notice banner (ISOCAN_NOTICE_BANNER) ---------- */
+.home-notice-banner {
+  position: relative;
+  z-index: var(--z-dialog);
+  flex: none;
+  padding: 3px 12px;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--ink-muted);
+  background: var(--glass);
+  border-bottom: 1px solid var(--glass-border);
+}

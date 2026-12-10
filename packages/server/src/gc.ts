@@ -310,6 +310,9 @@ interface GcSweeperOptions {
   /** Where the sweeper narrates. Stdout by default, which on a hosted home is
    * the only witness that housekeeping ran at all. */
   log?: (message: string) => void;
+  /** Optional follow-on housekeeping hook (e.g. canvas lifecycle retention) run
+   * inside the same non-overlapping sweep cadence. */
+  afterSweep?: (keepGoing: () => boolean) => Promise<void>;
 }
 
 interface GcSweeper {
@@ -408,6 +411,9 @@ export function startGcSweeper(options: GcSweeperOptions): GcSweeper {
         log(
           `isocan: GC swept ${sweptBlobs} blobs (${sweptBytes} bytes) and archived ${droppedEntries} oplog entries across ${report.canvases.length} canvases`,
         );
+      }
+      if (!stopped && options.afterSweep) {
+        await options.afterSweep(() => !stopped);
       }
     } catch (err) {
       // Listing the home failed, or something else outside any one canvas.

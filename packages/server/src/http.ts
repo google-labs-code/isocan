@@ -606,6 +606,8 @@ export interface RouteOptions {
   auth?: AuthConfig | null;
   /** Trusted reverse-proxy identity header configuration (`ISOCAN_PROXY_EMAIL_HEADER`). */
   proxyAuth?: ProxyAuthConfig | null;
+  /** Optional plain-text notice banner stamped onto served `index.html` (`ISOCAN_NOTICE_BANNER`). */
+  noticeBanner?: string | null;
   /**
    * **The addresses this home calls its operator** (operator phase 1), or
    * absent/empty for none — which is every daemon in this repo.
@@ -5597,15 +5599,18 @@ function registerPages(
   const indexFile = path.join(dist, "index.html");
   const built = existsSync(indexFile);
   /**
-   * When an authenticating reverse proxy stands in front of this home
-   * (`options.proxyAuth`), stamp `data-sso="true"` on the root element of
-   * `index.html` at serve time so the web app knows on first paint that the
-   * visitor's identity is already attested — without compiling a separate
-   * bundle per home.
+   * Stamp serve-time home attributes (`data-sso="true"` for reverse-proxy SSO
+   * homes, `data-notice="…"` for an operator-supplied plain-text notice banner)
+   * onto the root element of `index.html` without compiling a separate bundle
+   * per home.
    */
-  const ssoShell =
-    built && options.proxyAuth
-      ? readFileSync(indexFile, "utf8").replace('<html lang="en">', '<html lang="en" data-sso="true">')
+  const noticeText = options.noticeBanner?.trim() ?? "";
+  const stampedShell =
+    built && (options.proxyAuth || noticeText.length > 0)
+      ? stampHtmlShell(readFileSync(indexFile, "utf8"), {
+          sso: Boolean(options.proxyAuth),
+          noticeBanner: noticeText || null,
+        })
       : null;
 
   /**
@@ -5748,7 +5753,7 @@ function registerPages(
           ? "public, max-age=86400"
           : "no-cache",
     );
-    if (ssoShell !== null && file === indexFile) return reply.send(ssoShell);
+    if (stampedShell !== null && file === indexFile) return reply.send(stampedShell);
     return reply.send(createReadStream(file));
   };
 
@@ -5907,6 +5912,21 @@ function signpost(
  * comes from this machine's own environment or config file rather than from a
  * request, so this is belt to that braces — but a home address is the one
  * string here that a person types by hand. */
+/** Stamp serve-time root `<html>` attributes (`data-sso`, `data-notice`) using
+ * a callback replacer so `$` characters in banner copy are never treated as
+ * replacement backreferences. */
+export function stampHtmlShell(
+  html: string,
+  opts: { sso: boolean; noticeBanner?: string | null },
+): string {
+  let attrs = "";
+  if (opts.sso) attrs += ' data-sso="true"';
+  const notice = opts.noticeBanner?.replace(/[\r\n]+/g, " ").trim() ?? "";
+  if (notice.length > 0) attrs += ` data-notice="${escapeHtml(notice)}"`;
+  if (attrs === "") return html;
+  return html.replace('<html lang="en">', () => `<html lang="en"${attrs}>`);
+}
+
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, "&amp;")

@@ -103,6 +103,23 @@ export function isSsoHome(): boolean {
 }
 
 /**
+ * Operator-supplied plain-text notice banner stamped onto `<html>` as
+ * `data-notice` whenever `ISOCAN_NOTICE_BANNER` is configured on the server.
+ * Returns `null` when unset so unconfigured homes render no extra bar.
+ */
+export function homeNoticeBanner(): string | null {
+  const fromVite = (import.meta.env as Record<string, unknown> | undefined)?.["VITE_ISOCAN_NOTICE_BANNER"];
+  if (typeof fromVite === "string" && fromVite.trim().length > 0) return fromVite.trim();
+  try {
+    const raw = typeof document !== "undefined" ? document.documentElement.dataset.notice : undefined;
+    const trimmed = raw?.trim() ?? "";
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Which face this browser meets, at this address, being who it is.
  *
  * The origin's path is matched EXACTLY, not as a prefix. A canvas's path (see
