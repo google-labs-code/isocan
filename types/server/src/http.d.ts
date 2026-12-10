@@ -167,6 +167,10 @@ export interface RouteOptions {
     auth?: AuthConfig | null;
     /** Trusted reverse-proxy identity header configuration (`ISOCAN_PROXY_EMAIL_HEADER`). */
     proxyAuth?: ProxyAuthConfig | null;
+    /** Optional plain-text notice banner stamped onto served `index.html` (`ISOCAN_NOTICE_BANNER`). */
+    noticeBanner?: string | null;
+    /** Receives `wakeWatchers` so daemon-level lifecycle sweeps can wake parked oplog watch polls on purge. */
+    onRegisterWakeWatchers?: (wake: (canvasId: string) => number) => void;
     /**
      * **The addresses this home calls its operator** (operator phase 1), or
      * absent/empty for none — which is every daemon in this repo.
@@ -219,3 +223,10 @@ export interface RouteOptions {
     refusals?: Refusals;
 }
 export declare function registerRoutes(app: FastifyInstance, engine: Engine, store: Store, desk: Desk, presence: PresenceHub, options?: RouteOptions): void;
+/** Stamp serve-time root `<html>` attributes (`data-sso`, `data-notice`) using
+ * a callback replacer so `$` characters in banner copy are never treated as
+ * replacement backreferences. */
+export declare function stampHtmlShell(html: string, opts: {
+    sso: boolean;
+    noticeBanner?: string | null;
+}): string;

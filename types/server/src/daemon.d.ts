@@ -21,6 +21,7 @@ import type { Desk } from "./desk.js";
 import type { Workstation } from "./workstation.js";
 import { PresenceHub } from "./presence.js";
 import { type AuthConfig, type ProxyAuthConfig, type SigningKeys } from "./attest.js";
+import { type RetentionPolicy } from "./retention.js";
 import type { HomeLinks } from "./home-links.js";
 import type { JudgmentOptions } from "./judgment.js";
 import type { KeyRouteOptions } from "./key-routes.js";
@@ -146,6 +147,10 @@ export interface DaemonOptions {
     auth?: AuthConfig | null;
     /** Trusted reverse-proxy identity header configuration (`ISOCAN_PROXY_EMAIL_HEADER`). */
     proxyAuth?: ProxyAuthConfig | null;
+    /** Optional plain-text notice banner stamped onto served HTML (`ISOCAN_NOTICE_BANNER`). */
+    noticeBanner?: string | null;
+    /** Optional canvas-lifecycle retention thresholds (`ISOCAN_INACTIVE_RETENTION_DAYS`, `ISOCAN_DELETED_RETENTION_DAYS`). */
+    retention?: RetentionPolicy;
     /**
      * **The addresses this home calls its operator**, or `[]` for none — which
      * is every daemon in this repo, and is not a defect (operator phase 1).

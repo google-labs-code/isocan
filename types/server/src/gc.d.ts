@@ -114,6 +114,9 @@ interface GcSweeperOptions {
     /** Where the sweeper narrates. Stdout by default, which on a hosted home is
      * the only witness that housekeeping ran at all. */
     log?: (message: string) => void;
+    /** Optional follow-on housekeeping hook (e.g. canvas lifecycle retention) run
+     * inside the same non-overlapping sweep cadence. */
+    afterSweep?: (keepGoing: () => boolean) => Promise<void>;
 }
 interface GcSweeper {
     /** Stop sweeping, and settle whatever sweep is already running. Idempotent,

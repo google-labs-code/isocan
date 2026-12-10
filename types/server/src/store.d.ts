@@ -192,6 +192,34 @@ export interface Store {
      * that holds if the route is wrong.
      */
     purgeCanvas(id: string): Promise<PurgeReport>;
+    /** Soft-deleted canvases that have not yet been purged (for lifecycle retention sweeps). */
+    listSoftDeletedCanvases?(): Promise<Array<{
+        id: string;
+        deletedAt: string;
+    }>>;
+    /** Tombstoned canvases whose object or subcollection erasure did not finish (`purgePending === true`). */
+    listPendingPurges?(): Promise<Array<{
+        id: string;
+        reason: "inactive" | "deleted";
+    }>>;
+    /**
+     * Timestamp (`ts`) of the newest persisted op for `id`, `null` when the oplog
+     * is empty, or `"unknown"` when the newest op document lacks a valid timestamp
+     * (so callers fail safe instead of assuming inactivity).
+     */
+    lastActivityAt?(id: string): Promise<string | "unknown" | null>;
+    /**
+     * Atomically verify retention eligibility (against `options.cutoffIso` when
+     * provided), tombstone the canvas due to lifecycle retention (`inactive` or
+     * `deleted`), and erase its objects, oplog, blob metadata, and user-authored
+     * canvas record while keeping a minimal `purgedAt` tombstone so the ID cannot
+     * be reused. Returns `null` when eligibility no longer holds or erasure has
+     * already completed. Like `purgeCanvas`, associated desk rows (grants, links,
+     * memberships) are left untouched.
+     */
+    purgeExpiredCanvas?(id: string, reason: "inactive" | "deleted", options?: {
+        cutoffIso?: string;
+    }): Promise<PurgeReport | null>;
     /** When it was purged, or null. Durable, so a restart and a lift both read
      * the same answer. */
     purgedAt(id: string): Promise<string | null>;

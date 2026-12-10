@@ -43,7 +43,7 @@ import {
   waitForFeedback,
   waitForResolvedFeedback,
   wholeLog
-} from "./chunk-IGBIDHS7.mjs";
+} from "./chunk-JWIJSFEE.mjs";
 import {
   CanvasGroups,
   DaemonClient,
@@ -80,8 +80,8 @@ import {
   retireStrandedIdentities,
   shaOfRoot,
   writeIdentity
-} from "./chunk-HRZTAN4W.mjs";
-import "./chunk-KGKRINLA.mjs";
+} from "./chunk-NGJEBOYC.mjs";
+import "./chunk-3PVUI6HY.mjs";
 import {
   prepareDesignDecision,
   publishDesignComparison,
