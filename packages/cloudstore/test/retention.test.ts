@@ -176,7 +176,7 @@ describe("CloudStore retention helpers", () => {
     expect(await store.lastActivityAt("bad")).toBe("unknown");
   });
 
-  it("scrubs project metadata, deletes objects and subcollections, keeps a tombstone, and returns null from tipSeq", async () => {
+  it("scrubs project metadata, deletes objects and subcollections, keeps a tombstone, and reports tipSeq 0", async () => {
     const { db, docs } = fakeFirestore();
     const objects = new MemoryObjects();
     docs.set("canvases/c1", {
@@ -201,7 +201,7 @@ describe("CloudStore retention helpers", () => {
 
     expect(await store.canvasExists("c1")).toBe(true);
     expect(await store.canvasLifecycle("c1")).toBe("purged");
-    expect(await store.tipSeq("c1")).toBeNull();
+    expect(await store.tipSeq("c1")).toBe(0);
     expect(docs.get("canvases/c1")?.["project"]).toBeUndefined();
     expect(docs.get("canvases/c1")?.["purgePending"]).toBeUndefined();
     expect(docs.get("canvases/c1")?.["purgeReason"]).toBe("inactive");

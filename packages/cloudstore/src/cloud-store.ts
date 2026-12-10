@@ -620,7 +620,7 @@ export class CloudStore implements Store {
    */
   async tipSeq(id: string): Promise<number | null> {
     const canvas = await this.db.doc(canvasDoc(id)).get();
-    if (!canvas.exists || canvas.data()?.["deleted"] === true || typeof canvas.data()?.["purgedAt"] === "string") return null;
+    if (!canvas.exists || canvas.data()?.["deleted"] === true) return null;
     const newest = await this.db
       .collection(opsCollection(id))
       .orderBy("seq", "desc")
