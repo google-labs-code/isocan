@@ -46,8 +46,8 @@ After the critique, the thread says *Inevitable: 4 turns, $0.11 ·
 Form Follows Emotion: 5 turns, $0.14*. A third critic asked to go further
 stops at its $0.40 cap mid-turn, and says so.
 
-**The point**: critique's dollar cap, unproven because no local harness
-reported cost, is proven by a harness that does.
+**The point**: a local Codex run is already priced from the tokens it
+reports. A durable critic says its own cost the same way, and stops at its cap.
 
 ## Scene 3 — The laptop can close (later, and only if decided)
 
