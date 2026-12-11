@@ -299,6 +299,11 @@ made needed the competition to be readable.
 leaves every arena readable as files and every vote in the log — the module
 system's own removal test, played by the largest module yet.
 
+**Verification:** the [9 December phase 8 attempt](verification-2026-12-09.md)
+reran the source workflow checks, but could not reach the container engine.
+The image removal/restoration walk remains outstanding; the September
+source/runtime proof alone does not settle this acceptance.
+
 ## What the scenes force
 
 The load-bearing minimum — read this before building anything above.
