@@ -42,8 +42,9 @@ open, with the frames the gate refuses counted rather than lost in silence.
 state in OPFS rather than only memory, the browser-capability surface (camera,
 screen capture, on-device models), create and rename for actors and projects, the
 pass/operator flow stealing focus and performing a destructive action on a GET,
-strict whole-versus-chunked resampler equality, and the OpenAI Realtime half of
-the provider seam — designed below, never built.
+and strict whole-versus-chunked resampler equality. (The OpenAI Realtime half
+and Gemini session-resumption lifetime management landed in `packages/voice-agent/src/openai.ts`
+and `packages/voice-agent/src/gemini.ts` on 9 December 2026, closing phase 3.)
 
 ---
 

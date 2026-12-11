@@ -20,12 +20,14 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { WebSocketServer, type WebSocket as NodeSocket } from "ws";
+import { WebSocket as WsWebSocket, WebSocketServer, type WebSocket as NodeSocket } from "ws";
 import { readConfigFile, readMarker, updateConfigFile } from "@isocan/server";
 import { agentSessionOf, machineAgentKey } from "./agent-key.ts";
 import { readRcAgents, upsertRcAgent } from "./rc-rows.ts";
 import { statSync } from "node:fs";
 import { keysFile, migrateVoiceKey, removeKey, resolveKeyAsync, writeKey } from "@isocan/core/keystore";
+import { providerOf } from "@isocan/core/models";
+import type { KeyEnv } from "@isocan/core/keys";
 import { ApiError, connect, matchRef, resolveOwnerActor, type CanvasHandle, type ListedItem } from "@isocan/api";
 import {
   besideBox,
@@ -55,6 +57,42 @@ import {
   VOICE_RULES,
   type PlannedOp,
 } from "./live.ts";
+import {
+  decodeSocketMessage,
+  isVoiceProvider,
+  type LiveCallbacks,
+  type LiveSession,
+  type LiveSessionStats,
+  type LiveSocketConstructor,
+  type LiveSocketLike,
+  type VoiceBackend,
+  type VoiceBackendConnectOptions,
+  type VoiceKey,
+  type VoiceProvider,
+  type VoiceToolDeclaration,
+} from "./provider-types.ts";
+import {
+  GeminiLiveBackend,
+  startGeminiLiveSession,
+  type GeminiLiveBackendOptions,
+  type GeminiLiveSessionOptions,
+} from "./gemini.ts";
+import {
+  OPENAI_REALTIME_MODEL,
+  OPENAI_REALTIME_VOICES,
+  OpenAIRealtimeBackend,
+  isOpenAIVoice,
+  openaiRealtimeHeaders,
+  openaiRealtimeUrl,
+  openaiSessionUpdate,
+  openaiToolsFromLive,
+  resamplePcm16kTo24k,
+  startOpenAIRealtimeSession,
+  type OpenAIRealtimeBackendOptions,
+  type OpenAIRealtimeSessionOptions,
+  type OpenAIRealtimeTool,
+  type OpenAIRealtimeVoice,
+} from "./openai.ts";
 
 export {
   describeMintedOp,
@@ -66,6 +104,35 @@ export {
   voiceInstruction,
   VOICE_RULES,
   type PlannedOp,
+  isVoiceProvider,
+  type VoiceProvider,
+  type VoiceKey,
+  type LiveCallbacks,
+  type LiveSession,
+  type LiveSessionStats,
+  type LiveSocketConstructor,
+  type LiveSocketLike,
+  type VoiceBackend,
+  type VoiceBackendConnectOptions,
+  type VoiceToolDeclaration,
+  GeminiLiveBackend,
+  startGeminiLiveSession,
+  type GeminiLiveBackendOptions,
+  type GeminiLiveSessionOptions,
+  OPENAI_REALTIME_MODEL,
+  OPENAI_REALTIME_VOICES,
+  OpenAIRealtimeBackend,
+  isOpenAIVoice,
+  openaiRealtimeHeaders,
+  openaiRealtimeUrl,
+  openaiSessionUpdate,
+  openaiToolsFromLive,
+  resamplePcm16kTo24k,
+  startOpenAIRealtimeSession,
+  type OpenAIRealtimeBackendOptions,
+  type OpenAIRealtimeSessionOptions,
+  type OpenAIRealtimeTool,
+  type OpenAIRealtimeVoice,
 };
 
 
@@ -321,15 +388,6 @@ export async function writeVoiceLog(home: string, entries: ToolLogEntry[]): Prom
   await fs.writeFile(file, `${JSON.stringify(entries, null, 2)}\n`, { mode: 0o600 });
 }
 
-export interface VoiceKey {
-  /** Only Gemini: the live conversation *is* Gemini Live, and the batch
-   * transcription fallback goes to the same provider. A second provider —
-   * OpenAI, inferred from an `sk-` prefix — sat in this type, the page and the
-   * tests for a path the conversation never took. */
-  provider: "gemini";
-  key: string;
-}
-
 /**
  * **No validation, and nothing to infer.**
  *
@@ -341,26 +399,40 @@ export interface VoiceKey {
  * words.
  */
 
-/** The stored key, or null — read through the machine's one resolver
- * (`GEMINI_API_KEY`, else `keys.json`'s `gemini`), after moving the old
- * `voice/key.json` in once (`migrateVoiceKey`, which removes the old file). A
- * file that is not 0600 is refused rather than read: a key that leaked its
- * own permissions is worth telling somebody about, and reading it anyway
- * would hide the one fact worth knowing. */
-export async function readVoiceKey(home: string): Promise<VoiceKey | null> {
+/** The stored key, or null — read through the machine's one resolver:
+ * for Gemini (`GEMINI_API_KEY`, else `keys.json`'s `gemini`, after moving the
+ * old `voice/key.json` in once), and for OpenAI (`OPENAI_API_KEY`, else
+ * `ISOCAN_TEXT_API_KEY` / `keys.json`'s `openai`). A file that is not 0600 is
+ * refused rather than read: a key that leaked its own permissions is worth
+ * telling somebody about, and reading it anyway would hide the one fact worth
+ * knowing. */
+export async function readVoiceKey(
+  home: string,
+  provider: VoiceProvider = "gemini",
+  env: KeyEnv = process.env,
+): Promise<VoiceKey | null> {
+  if (provider === "openai") {
+    const fromOpenAIEnv = env.OPENAI_API_KEY?.trim();
+    if (fromOpenAIEnv) return { provider: "openai", key: fromOpenAIEnv };
+    const found = await resolveKeyAsync("openai", { home, env });
+    return found ? { provider: "openai", key: found.key } : null;
+  }
   await migrateVoiceKey(home);
-  const found = await resolveKeyAsync("gemini", { home });
+  const found = await resolveKeyAsync("gemini", { home, env });
   return found ? { provider: "gemini", key: found.key } : null;
 }
 
-/** Store the voice key as `keys.json`'s `gemini` entry — the same entry `isocan keys set gemini` writes. */
+/** Store the voice key as `keys.json`'s provider entry — the same entry `isocan keys set <provider>` writes. */
 export async function writeVoiceKey(home: string, value: VoiceKey): Promise<string> {
-  return writeKey(home, "gemini", value.key);
+  return writeKey(home, value.provider, value.key);
 }
 
-export async function forgetVoiceKey(home: string): Promise<void> {
-  await removeKey(home, "gemini");
-  await fs.rm(path.join(voiceDir(home), "key.json"), { force: true });
+/** Forget the stored voice key for `provider` (default `"gemini"`). */
+export async function forgetVoiceKey(home: string, provider: VoiceProvider = "gemini"): Promise<void> {
+  await removeKey(home, provider);
+  if (provider === "gemini") {
+    await fs.rm(path.join(voiceDir(home), "key.json"), { force: true });
+  }
 }
 
 /**
@@ -1077,9 +1149,24 @@ export async function forgetVoiceModel(home: string): Promise<void> {
  * for bidiGenerateContent”), so the shape is the one thing worth telling apart
  * on this side.
  */
-export function modelNameShape(asked: string): { ok: true; name: string } | { ok: false; why: string } {
+export function modelNameShape(
+  asked: string,
+  provider: VoiceProvider = "gemini",
+): { ok: true; name: string } | { ok: false; why: string } {
   const trimmed = asked.trim();
   if (!trimmed) return { ok: false, why: "no model name was given" };
+  if (provider === "openai") {
+    const name = trimmed.replace(/^openai:/, "");
+    if (!/^[A-Za-z0-9._-]+$/.test(name)) {
+      return {
+        ok: false,
+        why:
+          `“${asked}” is not shaped like an OpenAI model name — a name is letters, digits, dots, dashes and ` +
+          `underscores, optionally after “openai:”. (Checked here, not at the provider: nothing was sent.)`,
+      };
+    }
+    return { ok: true, name };
+  }
   const name = trimmed.startsWith("models/") ? trimmed : `models/${trimmed}`;
   if (!/^models\/[A-Za-z0-9._-]+$/.test(name)) {
     return {
@@ -1123,6 +1210,28 @@ export async function listModels(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; models: ProviderModel[]; answer: string }> {
   try {
+    if (key.provider === "openai") {
+      const r = await fetchImpl("https://api.openai.com/v1/models", {
+        headers: { Authorization: `Bearer ${key.key}` },
+      });
+      const body = await r.text();
+      if (!r.ok) return { ok: false, models: [], answer: `${r.status} ${body.slice(0, 300)}` };
+      const parsed = JSON.parse(body) as { data?: { id?: string; owned_by?: string }[] };
+      const models = (parsed.data ?? []).map((one) => {
+        const id = one.id ?? "";
+        const live = /realtime/i.test(id);
+        return {
+          name: id,
+          displayName: id,
+          description: one.owned_by ? `Owned by ${one.owned_by}` : "",
+          methods: live ? ["realtime"] : [],
+          live,
+          conversational: live && !/(transcrib|tts)/i.test(id),
+        };
+      });
+      const live = models.filter((one) => one.conversational).length;
+      return { ok: true, models, answer: `the provider lists ${models.length} models, ${live} of them Live` };
+    }
     const r = await fetchImpl("https://generativelanguage.googleapis.com/v1beta/models?pageSize=200", {
       headers: { "x-goog-api-key": key.key },
     });
@@ -1167,14 +1276,69 @@ export async function testModel(options: {
   asked: string;
   key: VoiceKey;
   known?: ProviderModel[];
-  WebSocketImpl?: typeof WebSocket;
+  WebSocketImpl?: typeof WebSocket | LiveSocketConstructor;
   urlFor?: (key: string) => string;
   timeoutMs?: number;
 }): Promise<{ ok: boolean; model?: string; answer: string; why: string }> {
-  const shape = modelNameShape(options.asked);
+  const provider = options.key.provider;
+  const shape = modelNameShape(options.asked, provider);
   if (!shape.ok) return { ok: false, answer: shape.why, why: "not a model name" };
   const model = shape.name;
   const known = options.known?.find((one) => one.name === model);
+
+  if (provider === "openai") {
+    const fromTheList = known
+      ? known.live
+        ? `the provider lists ${model} as Realtime (${known.displayName})`
+        : `the provider lists ${model} (${known.displayName}), but not as a Realtime model`
+      : `the provider's list does not carry ${model} — a preview model you have access to may still work, so this was tried anyway`;
+
+    const url = options.urlFor ? options.urlFor(options.key.key) : openaiRealtimeUrl(model);
+    const Socket = (options.WebSocketImpl ?? (WsWebSocket as unknown as LiveSocketConstructor)) as LiveSocketConstructor;
+    const outcome = await new Promise<{ ok: boolean; answer: string; code?: number }>((resolve) => {
+      let settled = false;
+      const finish = (value: { ok: boolean; answer: string; code?: number }) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          socket.close();
+        } catch {}
+        resolve(value);
+      };
+      const timer = setTimeout(
+        () => finish({ ok: false, answer: `the provider did not answer within ${(options.timeoutMs ?? 12_000) / 1000}s` }),
+        options.timeoutMs ?? 12_000,
+      );
+      const socket = new Socket(url, { headers: openaiRealtimeHeaders(options.key.key) });
+      socket.onopen = () => socket.send(JSON.stringify(openaiSessionUpdate()));
+      socket.onmessage = async (event: { data: unknown }) => {
+        const text = await decodeSocketMessage(event?.data);
+        if (text === null) return;
+        let message: Record<string, any> = {};
+        try {
+          message = JSON.parse(text) as Record<string, any>;
+        } catch {
+          return;
+        }
+        if (message.type === "session.updated") {
+          finish({ ok: true, answer: "accepted: the provider completed the setup" });
+        } else if (message.type === "error") {
+          const msg = message.error?.message ? String(message.error.message) : JSON.stringify(message.error ?? message);
+          finish({ ok: false, answer: msg.slice(0, 400) });
+        }
+      };
+      socket.onerror = () => finish({ ok: false, answer: "the live socket refused the connection" });
+      socket.onclose = (event?: { code?: number; reason?: unknown }) => {
+        const code = event?.code ?? 0;
+        const reason = event?.reason ? String(event.reason).slice(0, 900) : "";
+        finish({ ok: false, answer: `${code}${reason ? ` — ${reason}` : " (no reason given)"}`, code });
+      };
+    });
+
+    if (outcome.ok) return { ok: true, model, answer: outcome.answer, why: fromTheList };
+    return { ok: false, model, answer: outcome.answer, why: fromTheList };
+  }
 
   // What the list knows, said before anything is opened: which is the whole
   // difference between “that model does not exist” and “that model is not one
@@ -1186,7 +1350,7 @@ export async function testModel(options: {
     : `the provider's list does not carry ${model} — a beta model you have access to may still work, so this was tried anyway`;
 
   const url = options.urlFor ? options.urlFor(options.key.key) : liveUrl(options.key.key);
-  const Socket = options.WebSocketImpl ?? WebSocket;
+  const Socket = (options.WebSocketImpl ?? WebSocket) as LiveSocketConstructor;
   const outcome = await new Promise<{ ok: boolean; answer: string; code?: number }>((resolve) => {
     let settled = false;
     const finish = (value: { ok: boolean; answer: string; code?: number }) => {
@@ -1205,15 +1369,8 @@ export async function testModel(options: {
     const socket = new Socket(url);
     socket.onopen = () => socket.send(JSON.stringify(liveSetup(model)));
     socket.onmessage = async (event: { data: unknown }) => {
-      const raw = event?.data;
-      const text =
-        typeof raw === "string"
-          ? raw
-          : raw instanceof Uint8Array || raw instanceof ArrayBuffer
-            ? new TextDecoder().decode(raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw)
-            : raw && typeof (raw as { text?: () => Promise<string> }).text === "function"
-              ? await (raw as { text: () => Promise<string> }).text()
-              : "";
+      const text = await decodeSocketMessage(event?.data);
+      if (text === null) return;
       let message: Record<string, unknown> = {};
       try {
         message = JSON.parse(text) as Record<string, unknown>;
@@ -1224,7 +1381,7 @@ export async function testModel(options: {
       else if (message.error) finish({ ok: false, answer: JSON.stringify(message.error).slice(0, 400) });
     };
     socket.onerror = () => finish({ ok: false, answer: "the live socket refused the connection" });
-    socket.onclose = (event: { code?: number; reason?: string }) => {
+    socket.onclose = (event?: { code?: number; reason?: unknown }) => {
       const code = event?.code ?? 0;
       // The provider's sentence is handed over in full where it fits: cutting
       // it mid-word ("… Call Mod") reads as corruption rather than as a limit.
@@ -1523,6 +1680,20 @@ export async function transcribe(options: {
 }): Promise<Transcript> {
   const doFetch = options.fetchImpl ?? fetch;
   const bytes = new Uint8Array(options.wav);
+  if (options.key.provider === "openai") {
+    const model = options.model ?? "whisper-1";
+    const form = new FormData();
+    form.append("file", new Blob([bytes], { type: "audio/wav" }), "audio.wav");
+    form.append("model", model);
+    const r = await doFetch("https://api.openai.com/v1/audio/transcriptions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${options.key.key}` },
+      body: form,
+    });
+    const j = (await r.json()) as { text?: string; error?: { message?: string } };
+    if (!r.ok) throw new Error(`openai: ${j.error?.message ?? r.status}`);
+    return { text: String(j.text ?? "").trim(), provider: "openai" };
+  }
   const model = options.model ?? "gemini-2.5-flash";
   const r = await doFetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(options.key.key)}`,
@@ -1714,56 +1885,13 @@ export function resolveLivePlans(
   return { ready, refused };
 }
 
-export interface LiveCallbacks {
-  onHeard?: (text: string) => void;
-  onText?: (text: string) => void;
-  /** The model asked for an operation. Answers with what to say back to it. */
-  onToolCall?: (name: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
-  /** Last chance to add context — recent actions with their ids and acks —
-   * to every tool result the model sees. */
-  decorateResponse?: (answer: Record<string, unknown>) => Record<string, unknown>;
-  onAudio?: (pcm: Uint8Array) => void;
-  onState?: (state: string, bad?: boolean) => void;
-  onEvent?: (event: string, details?: Record<string, unknown>) => void;
-}
-
-export interface LiveSession {
-  send(pcm: Uint8Array): void;
-  /** A typed line into the same conversation — what a summons becomes when
-   * the microphone is already standing: the model hears it, not the grammar. */
-  sendText(text: string): void;
-  close(): void;
-  readonly ready: Promise<boolean>;
-  /**
-   * **What crossed the wire, and what did not.** Three numbers on the way up
-   * because "sent" was doing two jobs at once: a frame handed to a socket that
-   * had not finished setting up, and a frame the provider actually took. The
-   * distinction is the whole of a readiness contract — without it, 48 dropped
-   * page frames and 128 premature ones are the same silence (isocan-xsh.8.4).
-   * `messagesIn` counts every provider message parsed, separately from the
-   * audio parts inside them, so a provider that keeps talking but stops sending
-   * audio is distinguishable from one that has gone quiet.
-   */
-  stats(): {
-    /** Frames the provider socket accepted — `send` returned. */
-    audioUpFrames: number;
-    /** Frames refused because `setupComplete` had not arrived yet. */
-    audioUpGatedFrames: number;
-    /** Frames refused by a socket that was not open, or whose `send` threw. */
-    audioUpLostFrames: number;
-    /** Audio parts the provider sent down. */
-    audioDownFrames: number;
-    /** Provider messages parsed, of any kind. */
-    messagesIn: number;
-  };
-}
-
 /**
- * **One live session.** Opened by the harness, fed by the page, and closed
- * when either side says so. A failure is reported in the provider's own
- * words: a key the provider rejects, a model it does not have, a quota — the
- * message is the message, and guessing at its cause on this side is how the
- * key panel came to refuse a real key.
+ * **One live session.** Dispatches to Gemini Live (`gemini.ts`) or OpenAI
+ * Realtime (`openai.ts`) by `key.provider`. Opened by the harness, fed by the
+ * page, and closed when either side says so. A failure is reported in the
+ * provider's own words: a key the provider rejects, a model it does not have,
+ * a quota — the message is the message, and guessing at its cause on this side
+ * is how the key panel came to refuse a real key.
  */
 export function startLiveSession(options: {
   key: VoiceKey;
@@ -1771,193 +1899,48 @@ export function startLiveSession(options: {
   instructions?: { source: string; text: string } | null;
   /** The rules the person has edited, if any — the inspector shows the same text. */
   rules?: string;
+  voice?: string | null;
   callbacks?: LiveCallbacks;
   urlFor?: (key: string) => string;
-  WebSocketImpl?: typeof WebSocket;
+  WebSocketImpl?: typeof WebSocket | LiveSocketConstructor;
+  sessionResumption?: boolean;
+  resumptionHandle?: string;
+  autoReconnect?: boolean;
+  maxReconnects?: number;
+  reconnectDelayMs?: number;
+  inputSampleRate?: 16000 | 24000;
 }): LiveSession {
-  const Socket = options.WebSocketImpl ?? WebSocket;
-  const callbacks = options.callbacks ?? {};
-  const url = options.urlFor
-    ? options.urlFor(options.key.key)
-    : options.key.provider === "gemini"
-      ? liveUrl(options.key.key)
-      : liveUrl(options.key.key);
-  const socket = new Socket(url);
-  let settled = false;
-  let settle: (value: boolean) => void = () => {};
-  let audioUpFrames = 0;
-  let audioUpGatedFrames = 0;
-  let audioUpLostFrames = 0;
-  let audioDownFrames = 0;
-  let messagesIn = 0;
-  /**
-   * The provider's own acknowledgement that it is ready for audio. An OPEN
-   * socket is not this: the wire measurement that filed isocan-xsh.8.5 sent 192
-   * of 208 frames before `setupComplete` keyless, and 128 before acknowledgement
-   * on a real key.
-   */
-  let setupDone = false;
-
-  callbacks.onEvent?.("socket_opening", { url: url.split("?")[0] });
-
-  const ready = new Promise<boolean>((resolve) => {
-    settle = (value: boolean) => {
-      if (!settled) {
-        settled = true;
-        resolve(value);
-      }
-    };
-    socket.onopen = () => {
-      callbacks.onEvent?.("socket_open", { model: options.model ?? LIVE_MODEL });
-      socket.send(JSON.stringify(liveSetup(options.model ?? LIVE_MODEL, options.instructions, options.rules ?? VOICE_RULES)));
-    };
-    socket.onerror = () => {
-      callbacks.onState?.("the live socket refused", true);
-      settle(false);
-    };
-    socket.onclose = (event: any) => {
-      const code = event?.code;
-      const reason = event?.reason ? String(event.reason) : "";
-      callbacks.onEvent?.("socket_closed", { code, reason, ...stats() });
-      if (code && code !== 1000) {
-        const closeMsg = `provider closed socket: code ${code}${reason ? ` — ${reason}` : ""}`;
-        callbacks.onState?.(closeMsg, true);
-      }
-      settle(false);
-    };
-    socket.onmessage = (event: { data: unknown }) => {
-      void handleMessage(event.data);
-    };
+  if (options.key.provider === "openai") {
+    return startOpenAIRealtimeSession({
+      key: options.key,
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
+      ...(options.rules !== undefined ? { rules: options.rules } : {}),
+      ...(options.voice !== undefined ? { voice: options.voice } : {}),
+      ...(options.callbacks ? { callbacks: options.callbacks } : {}),
+      ...(options.urlFor ? { urlFor: options.urlFor } : {}),
+      ...(options.WebSocketImpl ? { WebSocketImpl: options.WebSocketImpl } : {}),
+      ...(options.autoReconnect !== undefined ? { autoReconnect: options.autoReconnect } : {}),
+      ...(options.maxReconnects !== undefined ? { maxReconnects: options.maxReconnects } : {}),
+      ...(options.reconnectDelayMs !== undefined ? { reconnectDelayMs: options.reconnectDelayMs } : {}),
+      ...(options.inputSampleRate !== undefined ? { inputSampleRate: options.inputSampleRate } : {}),
+    });
+  }
+  return startGeminiLiveSession({
+    key: options.key,
+    ...(options.model ? { model: options.model } : {}),
+    ...(options.instructions !== undefined ? { instructions: options.instructions } : {}),
+    ...(options.rules !== undefined ? { rules: options.rules } : {}),
+    ...(options.voice !== undefined ? { voice: options.voice } : {}),
+    ...(options.callbacks ? { callbacks: options.callbacks } : {}),
+    ...(options.urlFor ? { urlFor: options.urlFor } : {}),
+    ...(options.WebSocketImpl ? { WebSocketImpl: options.WebSocketImpl } : {}),
+    ...(options.sessionResumption !== undefined ? { sessionResumption: options.sessionResumption } : {}),
+    ...(options.resumptionHandle !== undefined ? { resumptionHandle: options.resumptionHandle } : {}),
+    ...(options.autoReconnect !== undefined ? { autoReconnect: options.autoReconnect } : {}),
+    ...(options.maxReconnects !== undefined ? { maxReconnects: options.maxReconnects } : {}),
+    ...(options.reconnectDelayMs !== undefined ? { reconnectDelayMs: options.reconnectDelayMs } : {}),
   });
-
-  async function handleMessage(raw: unknown): Promise<void> {
-    let text: string;
-    if (typeof raw === "string") text = raw;
-    else if (raw instanceof Uint8Array || raw instanceof ArrayBuffer) {
-      text = new TextDecoder().decode(raw instanceof ArrayBuffer ? new Uint8Array(raw) : raw);
-    } else if (raw && typeof (raw as { text?: () => Promise<string> }).text === "function") {
-      text = await (raw as { text: () => Promise<string> }).text();
-    } else {
-      return;
-    }
-    let message: Record<string, any>;
-    try {
-      message = JSON.parse(text) as Record<string, any>;
-    } catch {
-      return;
-    }
-    // Every message, before any branching on what it turned out to be: the
-    // audio-part counter alone cannot tell "the provider stopped sending audio"
-    // from "the provider stopped answering".
-    messagesIn++;
-    if (message.error) {
-      // The provider's own words, verbatim: it is the judge of the key, the
-      // model and the quota, and a paraphrase here is how a real key came to
-      // be called invalid.
-      callbacks.onState?.(String(message.error.message ?? JSON.stringify(message.error)), true);
-      settle(false);
-      return;
-    }
-    if (message.setupComplete) {
-      setupDone = true;
-      callbacks.onEvent?.("setup_complete", {});
-      callbacks.onState?.("live", false);
-      settle(true);
-      return;
-    }
-    const content = message.serverContent;
-    if (content) {
-      if (content.inputTranscription?.text) callbacks.onHeard?.(content.inputTranscription.text);
-      if (content.outputTranscription?.text) callbacks.onText?.(content.outputTranscription.text);
-      for (const part of content.modelTurn?.parts ?? []) {
-        if (part.text) callbacks.onText?.(part.text);
-        if (part.inlineData?.data) {
-          audioDownFrames++;
-          const bytes = Buffer.from(part.inlineData.data, "base64");
-          callbacks.onAudio?.(bytes);
-        }
-      }
-      if (content.interrupted) callbacks.onState?.("the model was interrupted", false);
-      // **A turn boundary, as the provider reported it.** This is the one
-      // signal that says the model heard a whole utterance; without it a
-      // silent session and a slow one look identical in the log, which is
-      // exactly how a broken resampler spent a day disguised as a UI problem.
-      // Recorded, never inferred from a frame counter.
-      if (content.turnComplete) callbacks.onEvent?.("turn_complete", {});
-      // The extended-thinking model keeps reasoning (and calling tools) after
-      // `turnComplete: true` — its docs say the idle signal is this, and it is
-      // passed through for the log rather than interpreted.
-      const status = content.interaction_status ?? message.interaction_status;
-      if (status) callbacks.onEvent?.("interaction_status", { status });
-    }
-    if (message.toolCall?.functionCalls) {
-      const responses: Record<string, unknown>[] = [];
-      for (const call of message.toolCall.functionCalls) {
-        const answer = await (callbacks.onToolCall?.(call.name, call.args ?? {}) ?? Promise.resolve({ ok: true }));
-        responses.push({
-          id: call.id,
-          name: call.name,
-          response: callbacks.decorateResponse ? callbacks.decorateResponse(answer) : answer,
-        });
-      }
-      // Function calling is synchronous: the conversation waits for this, so
-      // it carries the RESULT of the operation, not a promise of one.
-      socket.send(JSON.stringify({ toolResponse: { functionResponses: responses } }));
-    }
-  }
-
-  function stats() {
-    return { audioUpFrames, audioUpGatedFrames, audioUpLostFrames, audioDownFrames, messagesIn };
-  }
-
-  return {
-    send(pcm) {
-      // **Gate on the provider's acknowledgement, not on the socket being open.**
-      // Until `setupComplete` the provider is still setting up, and a frame sent
-      // into that window is a frame it never heard — which is what made a silent
-      // turn and a slow one look identical. Dropped rather than buffered: the
-      // bead that filed this asked for readiness handling "without replaying
-      // stale effects", and audio from four seconds ago is stale by the time the
-      // provider can use it.
-      if (!setupDone) {
-        audioUpGatedFrames++;
-        return;
-      }
-      if (socket.readyState !== 1) {
-        audioUpLostFrames++;
-        return;
-      }
-      try {
-        socket.send(
-          JSON.stringify({
-            // `realtimeInput.audio` is the current field. `mediaChunks` is marked
-            // "DEPRECATED: Use one of `audio`, `video`, or `text` instead" in
-            // ai.google.dev/api/live, and this tree once carried it by accident.
-            realtimeInput: { audio: { data: Buffer.from(pcm).toString("base64"), mimeType: "audio/pcm;rate=16000" } },
-          }),
-        );
-      } catch {
-        // A throw out of `send` used to travel up into the page's audio pump.
-        // Counted as lost, because this counter means "the provider took it".
-        audioUpLostFrames++;
-        return;
-      }
-      audioUpFrames++;
-    },
-    sendText(text) {
-      if (socket.readyState !== 1 || !text.trim()) return;
-      socket.send(JSON.stringify({ realtimeInput: { text } }));
-    },
-    close() {
-      try {
-        socket.close();
-      } catch {
-        // already gone
-      }
-    },
-    ready,
-    stats,
-  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -1970,6 +1953,13 @@ export async function checkKey(
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; answer: string; provider: string }> {
   try {
+    if (key.provider === "openai") {
+      const r = await fetchImpl("https://api.openai.com/v1/models", {
+        headers: { Authorization: `Bearer ${key.key}` },
+      });
+      const body = await r.text();
+      return { ok: r.ok, answer: r.ok ? "accepted" : `${r.status} ${body.slice(0, 300)}`, provider: "openai" };
+    }
     const r = await fetchImpl(
       `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key.key)}`,
     );
@@ -2053,6 +2043,9 @@ export interface VoiceServerOptions {
    * ambient environment names. */
   daemonPort?: number;
   onLine?: (line: string) => void;
+  /** The live cloud voice provider (`gemini` or `openai`). Defaults to `gemini`,
+   * or `openai` when `--model` names an OpenAI model. */
+  provider?: VoiceProvider;
   /** The Live model, when it is not the current default. */
   model?: string;
   /** The socket address, for a test that needs a local stand-in. */
@@ -2948,11 +2941,15 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
    * is the failure this control exists to end — and a silent override is how
    * that happens.
    */
+  const activeProvider: VoiceProvider =
+    options.provider ?? (options.model && providerOf(options.model) === "openai" ? "openai" : "gemini");
+  const defaultModel = activeProvider === "openai" ? OPENAI_REALTIME_MODEL : LIVE_MODEL;
+
   const resolveModel = async (): Promise<{ model: string; source: "flag" | "stored" | "default" }> => {
     if (options.model) return { model: options.model, source: "flag" };
     const stored = await readVoiceModel(home).catch(() => null);
     if (stored?.model) return { model: stored.model, source: "stored" };
-    return { model: LIVE_MODEL, source: "default" };
+    return { model: defaultModel, source: "default" };
   };
 
   /** Everything the page — and a check — needs to say what this harness is
@@ -2961,7 +2958,7 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
    * audio goes to. Paul: "I also have no clue what project or isocan service
    * the isocan voice agent is connected to." */
   const factsFor = async () => {
-    const stored = await readVoiceKey(home).catch(() => null);
+    const stored = await readVoiceKey(home, activeProvider).catch(() => null);
     const chosen = await resolveModel();
     const config = await readConfigFile<{ home?: string }>(home).catch(() => ({}) as { home?: string });
     const enrolled = (await readRcAgents(home).catch(() => [])).some(
@@ -3330,7 +3327,7 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
         return;
       }
       if (req.method === "GET" && url.pathname === "/models") {
-        const stored = await readVoiceKey(home).catch(() => null);
+        const stored = await readVoiceKey(home, activeProvider).catch(() => null);
         if (!stored) {
           respond(200, { ok: false, models: [], answer: "no key stored, so there is no list to fetch" });
           return;
@@ -3748,10 +3745,10 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
         if (!asked) {
           await forgetVoiceModel(home);
           narrate("model choice forgotten — back to the shipped default");
-          respond(200, { ok: true, model: LIVE_MODEL, source: "default", appliesTo });
+          respond(200, { ok: true, model: defaultModel, source: "default", appliesTo });
           return;
         }
-        const shape = modelNameShape(asked);
+        const shape = modelNameShape(asked, activeProvider);
         if (!shape.ok) {
           respond(400, { error: shape.why });
           return;
@@ -3764,7 +3761,7 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
       if (url.pathname === "/model/test") {
         const posted: Record<string, unknown> = typeof body === "string" ? { model: body } : body;
         const asked = String(posted.model ?? "").trim();
-        const stored = await readVoiceKey(home).catch(() => null);
+        const stored = await readVoiceKey(home, activeProvider).catch(() => null);
         if (!stored) {
           respond(200, { ok: false, answer: "no key stored, so there is nothing to ask the provider", why: "" });
           return;
@@ -3860,28 +3857,28 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
       }
       if (url.pathname === "/key") {
         if (typeof body === "object" && body.forget === true) {
-          await forgetVoiceKey(home);
+          const forgetProvider = isVoiceProvider(body.provider) ? body.provider : activeProvider;
+          await forgetVoiceKey(home, forgetProvider);
           narrate("key forgotten");
           respond(200, { provider: null });
           return;
         }
         // Either shape: the form posts `{key, provider}`, and a bare string is
         // tolerated because a hand-made request is not a mistake worth a 400.
-        // The `provider` field is ignored now — there is one provider, and the
-        // page still sends the field for a harness that predates this.
         const posted: Record<string, unknown> = typeof body === "string" ? { key: body } : body;
         const key = String(posted.key ?? "").trim();
         if (!key) {
           respond(400, { error: "no key in that body" });
           return;
         }
-        await writeVoiceKey(home, { provider: "gemini", key });
-        narrate("key stored for gemini");
-        respond(200, { provider: "gemini", path: voiceKeyFile(home) });
+        const provider = isVoiceProvider(posted.provider) ? posted.provider : activeProvider;
+        await writeVoiceKey(home, { provider, key });
+        narrate(`key stored for ${provider}`);
+        respond(200, { provider, path: voiceKeyFile(home) });
         return;
       }
       if (url.pathname === "/key/test") {
-        const stored = await readVoiceKey(home);
+        const stored = await readVoiceKey(home, activeProvider);
         if (!stored) {
           respond(200, { ok: false, answer: "no key stored" });
           return;
@@ -3896,7 +3893,7 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
         return;
       }
       if (url.pathname === "/audio") {
-        const stored = await readVoiceKey(home);
+        const stored = await readVoiceKey(home, activeProvider);
         if (!stored) {
           respond(200, { text: "", reason: "no key stored, so the harness cannot transcribe — set one in the panel, or use the browser's own recogniser" });
           return;
@@ -4130,7 +4127,7 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
     activeAudioPage = page;
     previous?.close();
     void (async () => {
-      const stored = await readVoiceKey(home).catch((err) => {
+      const stored = await readVoiceKey(home, activeProvider).catch((err) => {
         say({ state: String((err as Error).message), bad: true });
         return null;
       });
@@ -4156,6 +4153,8 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
         instructions: parts.instructions,
         rules: parts.rules.effective,
         model: current.model,
+        sessionResumption: stored.provider === "gemini",
+        autoReconnect: true,
         ...(options.liveUrl ? { urlFor: options.liveUrl } : {}),
         ...(options.WebSocketImpl ? { WebSocketImpl: options.WebSocketImpl } : {}),
         callbacks: {

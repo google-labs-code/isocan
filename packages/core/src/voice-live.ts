@@ -886,6 +886,13 @@ export function liveSetup(
    * transcript is React state and survives that untouched.
    */
   voice?: string | null,
+  /**
+   * Gemini Live session resumption config (voice-agent phase 3): pass `{}` to
+   * request resumption tokens from the server, or `{ handle }` when
+   * reconnecting after a `goAway` / socket drop so conversation context
+   * survives the ~10–15 minute connection limit.
+   */
+  sessionResumption?: { handle?: string } | null,
 ): object {
   /**
    * The extended-thinking model needs its thinking depth named at setup
@@ -897,6 +904,14 @@ export function liveSetup(
   const thinkingConfig = model.includes("extended-thinking")
     ? { thinkingConfig: { thinkingLevel: "low" } }
     : {};
+  const resumptionField =
+    sessionResumption !== undefined && sessionResumption !== null
+      ? {
+          sessionResumption: sessionResumption.handle
+            ? { handle: sessionResumption.handle }
+            : {},
+        }
+      : {};
   return {
     setup: {
       model,
@@ -917,6 +932,7 @@ export function liveSetup(
           ),
         },
       ],
+      ...resumptionField,
     },
   };
 }
