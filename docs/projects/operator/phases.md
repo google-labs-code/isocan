@@ -24,8 +24,10 @@ open. [acceptance.md](acceptance.md) is the runbook and
 Dion approved the existing emailed-link flow; the dev operator address,
 real sign-in, second account and device/network proofs remain to be supplied.
 Operator phase 0 is the next unstarted phase, an obsolete interim proposal
-awaiting replacement by phase 7's approved words. Phase 8 remains deferred
-until a self-hosted home asks. No live operator configuration or terms changed.
+awaiting replacement by phase 7's approved words. Phase 8 is CLOSED
+(2026-12-09): self-hosted file-backed homes with no attester prove operator
+acts via `desk/operator.key`, walked end to end through the real CLI binary.
+No live hosted operator configuration or terms changed.
 
 **Sizes.** S is a day's work with its tests. M is two or three. L would be a
 week; nothing here is one.
@@ -369,16 +371,48 @@ sentence leaves this design.
 
 ## Phase 8 — A home with no attester (S, later)
 
-**Status: NOT STARTED.**
+**Status: CLOSED (2026-12-09).** Built, tested, and walked end to end through
+the real `isocan` binary against a live file-backed daemon with no attester:
+first boot mints `desk/operator.key` (`0600`, preserved across restarts),
+constant-time verified over `X-Isocan-Operator-Proof`, read via `--key-file`,
+`ISOCAN_OPERATOR_KEY_FILE`, or automatically from `<ISOCAN_HOME>/desk/operator.key`
+when targeting the host's own daemon. Every act writes its ledger row before
+answering (`desk:operator-key`, SHA-256 hash only, no badge standing),
+affected surfaces read *Contact the operator of this home.*, summoned agent
+sessions stay refused before touching any key, and any attester configuration
+causes the desk key to be ignored.
 
-The case the proof cannot reach: a self-hosted home that borrows no
-attester. The candidate is a key in the desk directory, minted at first
-boot, readable only by whoever already holds the ledgers — for a file
-store, that person can already read everything, so the key grants nothing
-they lack. Not built until a self-hosted home asks, and designed then.
+Closes journey 11 step 2.
+
+- `operatorKeyFile(home)` (`<home>/desk/operator.key`, mode `0600`), minted
+  at boot by `ensureOperatorKey` on file-backed homes with no attester
+  (`!auth && !proxyAuth && !isCloud`).
+- `proveOperatorWithDeskKey` (constant-time SHA-256 digest comparison),
+  returning `NOT_OPERATOR` on mismatch (logged) and `NO_OPERATOR_PROOF` with
+  `reason: "desk-key"` when absent.
+- CLI preflight branching on `reason === "desk-key"` so no browser opens;
+  `--key-file <path>`, `ISOCAN_OPERATOR_KEY_FILE`, and same-host
+  `<ISOCAN_HOME>/desk/operator.key` resolution across all eight operator verbs.
+- `operatorContact` in core so takedown, end, refusal, and revocation
+  sentences say *Contact the operator of this home.* instead of an unsendable
+  *Write to desk:operator-key.*.
 
 **Acceptance:** journey 11 step 2 changes from a sentence to a working
 path.
+
+**Trajectory:**
+
+- **2026-12-09** — Preflight distinguishes desk-key homes via `reason: "desk-key"`
+  on `NO_OPERATOR_PROOF` rather than a new code. Existing badge-only refusal
+  guards stay intact while the CLI avoids opening a browser at a home with no
+  sign-in page.
+- **2026-12-09** — Non-email operator proofs (`desk:operator-key`) omit *Write to …*
+  in favor of *Contact the operator of this home.* across all four notice
+  builders (`takedown`, `ended`, `refusal`, `revoked`), keeping notices honest
+  when no mailbox was attested.
+- **2026-12-09** — Any attester (`auth` or `proxyAuth`) strictly suppresses
+  desk-key minting and verification, so a self-hosted home that later borrows an
+  attester cannot be bypassed by a leftover `desk/operator.key` on disk.
 
 ---
 
