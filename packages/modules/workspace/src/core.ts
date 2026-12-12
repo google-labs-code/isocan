@@ -796,55 +796,162 @@ export function trimGmailReferences(raw: string): string {
   return tail.join(" ");
 }
 
+const EMAIL_BLOCKED_TAGS: ReadonlySet<string> = new Set([
+  "script", "iframe", "object", "embed", "form", "base", "meta", "link", "style",
+]);
+
+function isEmailAsciiWs(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+}
+
+function isEmailAttrChar(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x2d ||
+    code === 0x5f ||
+    code === 0x3a
+  );
+}
+
+function escapeEmailAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function isSafeEmailUrl(val: string): boolean {
+  const lower = val.toLowerCase();
+  return (
+    lower.startsWith("https://") ||
+    lower.startsWith("http://") ||
+    lower.startsWith("mailto:") ||
+    lower.startsWith("cid:")
+  );
+}
+
 /**
  * Linear-time email HTML sanitizer stripping active tags, event handlers, and
- * dangerous URL schemes (OS1 ADR 0370 Wave 2 `167aa398`).
+ * dangerous URL schemes without backtracking regexes (OS1 ADR 0370 Wave 2 `167aa398`).
  */
 export function sanitizeEmailHtml(html: string): string {
   if (typeof html !== "string" || !html) return "";
-  let out = html;
-  for (const tag of ["script", "iframe", "object", "embed", "form", "base", "meta", "link", "style"]) {
-    const lowerTag = tag.toLowerCase();
-    // Single-pass indexOf loop avoids regex backtracking on hostile email HTML.
-    let result = "";
-    let cursor = 0;
-    const lowerOut = out.toLowerCase();
-    const openNeedle = `<${lowerTag}`;
-    const closeNeedle = `</${lowerTag}`;
-    while (cursor < out.length) {
-      const idx = lowerOut.indexOf(openNeedle, cursor);
-      if (idx === -1) {
-        result += out.slice(cursor);
-        break;
-      }
-      const nextCh = lowerOut[idx + openNeedle.length];
-      if (nextCh && !/[\s/>]/.test(nextCh)) {
-        result += out.slice(cursor, idx + openNeedle.length);
-        cursor = idx + openNeedle.length;
+  const out: string[] = [];
+  const len = html.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      out.push(html.slice(i));
+      break;
+    }
+    if (lt > i) out.push(html.slice(i, lt));
+
+    if (html.startsWith("<!--", lt)) {
+      const endComment = html.indexOf("-->", lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    const gt = html.indexOf(">", lt + 1);
+    if (gt === -1) break;
+
+    let pos = lt + 1;
+    while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+    const isClose = pos < gt && html.charCodeAt(pos) === 0x2f;
+    if (isClose) pos++;
+
+    const nameStart = pos;
+    while (pos < gt && isEmailAttrChar(html.charCodeAt(pos))) pos++;
+    const tagName = html.slice(nameStart, pos).toLowerCase();
+    if (!tagName) {
+      i = gt + 1;
+      continue;
+    }
+
+    if (EMAIL_BLOCKED_TAGS.has(tagName)) {
+      if (isClose) {
+        i = gt + 1;
         continue;
       }
-      result += out.slice(cursor, idx);
-      const closeStart = lowerOut.indexOf(closeNeedle, idx + openNeedle.length);
-      if (closeStart !== -1) {
-        const closeEnd = out.indexOf(">", closeStart + closeNeedle.length);
-        cursor = closeEnd === -1 ? out.length : closeEnd + 1;
+      const closeNeedle = `</${tagName}`;
+      const relClose = html.slice(gt + 1).toLowerCase().indexOf(closeNeedle);
+      if (relClose !== -1) {
+        const closeEnd = html.indexOf(">", gt + 1 + relClose + closeNeedle.length);
+        i = closeEnd === -1 ? len : closeEnd + 1;
       } else {
-        const selfEnd = out.indexOf(">", idx + openNeedle.length);
-        cursor = selfEnd === -1 ? out.length : selfEnd + 1;
+        i = gt + 1;
+      }
+      continue;
+    }
+
+    if (isClose) {
+      out.push(`</${tagName}>`);
+      i = gt + 1;
+      continue;
+    }
+
+    const keptAttrs: string[] = [];
+    let selfClosing = false;
+    while (pos < gt) {
+      while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+      if (pos >= gt) break;
+      if (html.charCodeAt(pos) === 0x2f) {
+        selfClosing = true;
+        pos++;
+        continue;
+      }
+      const attrStart = pos;
+      while (pos < gt && isEmailAttrChar(html.charCodeAt(pos))) pos++;
+      const attrName = html.slice(attrStart, pos).toLowerCase();
+      if (!attrName) {
+        pos++;
+        continue;
+      }
+      while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+      let hasVal = false;
+      let attrVal = "";
+      if (pos < gt && html.charCodeAt(pos) === 0x3d) {
+        hasVal = true;
+        pos++;
+        while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+        if (pos < gt) {
+          const q = html.charCodeAt(pos);
+          if (q === 0x22 || q === 0x27) {
+            const closeQ = html.indexOf(html[pos]!, pos + 1);
+            if (closeQ !== -1 && closeQ < gt) {
+              attrVal = html.slice(pos + 1, closeQ);
+              pos = closeQ + 1;
+            } else {
+              attrVal = html.slice(pos + 1, gt);
+              pos = gt;
+            }
+          } else {
+            const valStart = pos;
+            while (pos < gt && !isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+            attrVal = html.slice(valStart, pos);
+          }
+        }
+      }
+
+      if (attrName.startsWith("on") || attrName === "srcdoc" || attrName === "formaction") continue;
+      if (attrName === "href" || attrName === "src") {
+        const trimmed = attrVal.trim();
+        const safe = isSafeEmailUrl(trimmed) ? trimmed : "";
+        keptAttrs.push(`${attrName}="${escapeEmailAttr(safe)}"`);
+      } else if (hasVal) {
+        keptAttrs.push(`${attrName}="${escapeEmailAttr(attrVal)}"`);
+      } else {
+        keptAttrs.push(attrName);
       }
     }
-    out = result;
+
+    const attrStr = keptAttrs.length > 0 ? ` ${keptAttrs.join(" ")}` : "";
+    out.push(`<${tagName}${attrStr}${selfClosing ? " /" : ""}>`);
+    i = gt + 1;
   }
-  out = out.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  out = out.replace(
-    /\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
-    (full, attr: string, dq?: string, sq?: string, bare?: string) => {
-      const val = (dq ?? sq ?? bare ?? "").trim();
-      if (/^(?:https?:|mailto:|cid:)/i.test(val)) return full;
-      return `${attr}=""`;
-    },
-  );
-  return out;
+
+  return out.join("");
 }
 
 /**

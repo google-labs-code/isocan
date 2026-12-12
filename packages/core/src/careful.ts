@@ -875,6 +875,191 @@ export const SEARCH_SUGGESTIONS_CSP =
   `default-src 'none'; style-src 'unsafe-inline'; img-src ${SEARCH_SUGGESTIONS_IMAGE_HOSTS.join(" ")} data:; font-src ${SEARCH_SUGGESTIONS_FONT_HOSTS.join(" ")}`;
 
 const SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
+const SEARCH_SUGGESTIONS_BLOCKED_TAGS: ReadonlySet<string> = new Set([
+  "script", "iframe", "object", "embed", "form", "svg", "math", "meta", "base", "link",
+]);
+
+function isAsciiWs(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+}
+
+function isAttrNameChar(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x2d ||
+    code === 0x5f ||
+    code === 0x3a
+  );
+}
+
+function escapeAttrVal(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function sanitizeInlineCssLinear(css: string): string {
+  const lower = css.toLowerCase();
+  if (
+    lower.includes("expression(") ||
+    lower.includes("javascript:") ||
+    lower.includes("@import") ||
+    lower.includes("url(") ||
+    lower.includes("-moz-binding") ||
+    lower.includes("behavior:")
+  ) {
+    return "";
+  }
+  return css;
+}
+
+/**
+ * Single-pass, zero-backtracking HTML tag/attribute sanitizer:
+ * strips blocked element subtrees, drops all `on*` event attributes,
+ * enforces a strict URL predicate on `href`/`src`/`action`/`formaction`,
+ * and scrubs `style` attributes in O(n) time.
+ */
+function sanitizeHtmlLinear(
+  raw: string,
+  blockedTags: ReadonlySet<string>,
+  isSafeUrl: (val: string) => boolean,
+  scrubStyleBlocks: boolean,
+): string {
+  const out: string[] = [];
+  const len = raw.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = raw.indexOf("<", i);
+    if (lt === -1) {
+      out.push(raw.slice(i));
+      break;
+    }
+    if (lt > i) out.push(raw.slice(i, lt));
+
+    // Skip HTML comments (`<!-- ... -->`) outright so split-tag comments cannot survive.
+    if (raw.startsWith("<!--", lt)) {
+      const endComment = raw.indexOf("-->", lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    const gt = raw.indexOf(">", lt + 1);
+    if (gt === -1) break;
+
+    let pos = lt + 1;
+    while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+    const isClose = pos < gt && raw.charCodeAt(pos) === 0x2f; // '/'
+    if (isClose) pos++;
+
+    const nameStart = pos;
+    while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
+    const tagName = raw.slice(nameStart, pos).toLowerCase();
+    if (!tagName) {
+      i = gt + 1;
+      continue;
+    }
+
+    if (blockedTags.has(tagName)) {
+      if (isClose) {
+        i = gt + 1;
+        continue;
+      }
+      // Advance past matching closing tag if present.
+      const closeNeedle = `</${tagName}`;
+      const lowerRest = raw.slice(gt + 1).toLowerCase();
+      const relClose = lowerRest.indexOf(closeNeedle);
+      if (relClose !== -1) {
+        const closeEnd = raw.indexOf(">", gt + 1 + relClose + closeNeedle.length);
+        i = closeEnd === -1 ? len : closeEnd + 1;
+      } else {
+        i = gt + 1;
+      }
+      continue;
+    }
+
+    if (isClose) {
+      out.push(`</${tagName}>`);
+      i = gt + 1;
+      continue;
+    }
+
+    // Parse attributes cleanly without regexes.
+    const keptAttrs: string[] = [];
+    let selfClosing = false;
+    while (pos < gt) {
+      while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+      if (pos >= gt) break;
+      if (raw.charCodeAt(pos) === 0x2f) {
+        selfClosing = true;
+        pos++;
+        continue;
+      }
+      const attrStart = pos;
+      while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
+      const attrName = raw.slice(attrStart, pos).toLowerCase();
+      if (!attrName) {
+        pos++;
+        continue;
+      }
+      while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+      let hasVal = false;
+      let attrVal = "";
+      if (pos < gt && raw.charCodeAt(pos) === 0x3d) {
+        hasVal = true;
+        pos++;
+        while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+        if (pos < gt) {
+          const q = raw.charCodeAt(pos);
+          if (q === 0x22 || q === 0x27) {
+            const closeQ = raw.indexOf(raw[pos]!, pos + 1);
+            if (closeQ !== -1 && closeQ < gt) {
+              attrVal = raw.slice(pos + 1, closeQ);
+              pos = closeQ + 1;
+            } else {
+              attrVal = raw.slice(pos + 1, gt);
+              pos = gt;
+            }
+          } else {
+            const valStart = pos;
+            while (pos < gt && !isAsciiWs(raw.charCodeAt(pos))) pos++;
+            attrVal = raw.slice(valStart, pos);
+          }
+        }
+      }
+
+      // Drop every event handler (`on*`) and `srcdoc`.
+      if (attrName.startsWith("on") || attrName === "srcdoc") continue;
+
+      if (attrName === "href" || attrName === "src" || attrName === "action" || attrName === "formaction") {
+        const safe = isSafeUrl(attrVal.trim()) ? attrVal.trim() : "";
+        keptAttrs.push(`${attrName}="${escapeAttrVal(safe)}"`);
+      } else if (attrName === "style") {
+        const cleanStyle = sanitizeInlineCssLinear(attrVal);
+        if (cleanStyle) keptAttrs.push(`style="${escapeAttrVal(cleanStyle)}"`);
+      } else if (hasVal) {
+        keptAttrs.push(`${attrName}="${escapeAttrVal(attrVal)}"`);
+      } else {
+        keptAttrs.push(attrName);
+      }
+    }
+
+    const attrStr = keptAttrs.length > 0 ? ` ${keptAttrs.join(" ")}` : "";
+    out.push(`<${tagName}${attrStr}${selfClosing ? " /" : ""}>`);
+    i = gt + 1;
+
+    // For `<style>` blocks in suggestion chips, scrub CSS text in linear time.
+    if (scrubStyleBlocks && tagName === "style" && !selfClosing) {
+      const lowerRest = raw.slice(i).toLowerCase();
+      const closeIdx = lowerRest.indexOf("</style");
+      const cssEnd = closeIdx === -1 ? len : i + closeIdx;
+      out.push(sanitizeInlineCssLinear(raw.slice(i, cssEnd)));
+      i = cssEnd;
+    }
+  }
+
+  return out.join("");
+}
 
 /**
  * Strip active content, event handlers, script URLs, and remote CSS loads from
@@ -883,28 +1068,12 @@ const SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
 export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string {
   if (typeof raw !== "string" || !raw) return "";
   if (raw.length > SEARCH_SUGGESTIONS_MAX_CHARS) return "";
-  let out = raw;
-  // Drop dangerous element subtrees first.
-  for (const tag of ["script", "iframe", "object", "embed", "form", "svg", "math", "meta", "base", "link"]) {
-    const pairRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, "gi");
-    const singleRe = new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi");
-    out = out.replace(pairRe, "").replace(singleRe, "");
-  }
-  // Strip inline event handlers (`on*=...`) and dangerous href/src schemes.
-  out = out.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  out = out.replace(
-    /\b(href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
-    (full, attr: string, dq?: string, sq?: string, bare?: string) => {
-      const val = (dq ?? sq ?? bare ?? "").trim();
-      if (/^(?:https:\/\/)/i.test(val)) return full;
-      return `${attr}=""`;
-    },
-  );
-  // Strip remote CSS fetches inside `<style>` or `style="..."`.
-  out = out.replace(/@import[^;]*;?/gi, "");
-  out = out.replace(/url\s*\([^)]*\)/gi, "none");
-  out = out.replace(/expression\s*\([^)]*\)/gi, "none");
-  return out.trim();
+  return sanitizeHtmlLinear(
+    raw,
+    SEARCH_SUGGESTIONS_BLOCKED_TAGS,
+    (val) => val.toLowerCase().startsWith("https://"),
+    true,
+  ).trim();
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1099,7 +1268,9 @@ function isSafeWorkspaceReadPath(rawPath: string, workspaceDir?: string): boolea
   if (p.startsWith("/")) {
     if (p === "/tmp" || p.startsWith("/tmp/")) return true;
     if (workspaceDir) {
-      const normWs = workspaceDir.replace(/\/+$/, "");
+      let end = workspaceDir.length;
+      while (end > 0 && workspaceDir.charCodeAt(end - 1) === 0x2f) end--;
+      const normWs = workspaceDir.slice(0, end);
       if (normWs && (p === normWs || p.startsWith(`${normWs}/`))) return true;
     }
     return false;
