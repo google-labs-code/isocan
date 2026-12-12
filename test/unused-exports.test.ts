@@ -81,8 +81,14 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
  * turn-taking/delegation/perception, `careful` private-create/Allow bounds,
  * `models` `LIVE_VISION_TRANSPORT`, `sizing` `hiDpiScaleFor`, `safe-viewport`
  * `shouldPreserveZoomOnFrame`, and `canvas-groups` `isAutoLayoutPulledOut`).
+ *
+ * Raised 126 -> 135 on 12 Dec 2026 for the deliberate public `@isocan/core` rule
+ * helpers ported in the 11 Dec Open Stitch sync (ADR 0371 & Release 0381:
+ * `careful` SVG attachment CSP/MIME check, Search suggestions sandbox/CSP/sanitizer,
+ * pflag short-cluster parser & Workspace read-only classifier; `models`
+ * per-model Vertex image locations).
  */
-const CEILING = 126;
+const CEILING = 135;
 
 describe("exports that promise something to nobody", () => {
   it("is no more than the last number somebody agreed to", () => {

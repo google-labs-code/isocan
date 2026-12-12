@@ -77,6 +77,8 @@ interface ContextGraphItem {
   agentDescription?: string;
   /** Prototype / workstation builder tag (`[workbench-app, source on <ws>]` or `[prototype]`; OS1 ADR 0330). */
   prototypeTag?: string;
+  /** Compact one-line summary of image data sources (`image.dataSources`, OS1 ADR 0371 `80369e25`). */
+  dataSourcesTag?: string;
   /** Canonical reference pin role and plain-language meaning (OS1 ADR 0366). */
   pin?: {
     role: string;
@@ -357,6 +359,8 @@ export function buildContextGraph(
       item.description?.trim() ||
       undefined;
     const prototypeTag = itemPrototypeTag(item);
+    const rawDataSources = item.properties?.["image.dataSources"];
+    const dataSourcesTag = rawDataSources ? cleanDisplayLine(rawDataSources, 120) : undefined;
     const pinInfo = readPinRole(item);
     const failure = itemFailureLine(item);
     const lease = leaseByItem.get(item.id);
@@ -373,6 +377,7 @@ export function buildContextGraph(
       currentVersionId: item.currentVersionId,
       ...(mode === "full" && desc ? { agentDescription: desc } : {}),
       ...(prototypeTag ? { prototypeTag } : {}),
+      ...(dataSourcesTag ? { dataSourcesTag } : {}),
       ...(pinInfo
         ? {
             pin: {
@@ -595,13 +600,14 @@ export function renderContextGraph(graph: ContextGraph): string {
     for (const item of contentItems) {
       const leaseTag = item.leasedByHandle ? ` [leased:@${item.leasedByHandle}]` : "";
       const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
+      const sourcesTag = item.dataSourcesTag ? ` [data: ${item.dataSourcesTag}]` : "";
       const failTag = item.failure ? ` ${item.failure}` : "";
       const pos = `(${Math.round(item.x)},${Math.round(item.y)} ${Math.round(item.width)}x${Math.round(item.height)})`;
       const desc =
         graph.mode === "full" && item.agentDescription
           ? ` — ${item.agentDescription}`
           : "";
-      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${leaseTag}${failTag}${desc}`);
+      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${sourcesTag}${leaseTag}${failTag}${desc}`);
     }
   }
 

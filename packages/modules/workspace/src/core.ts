@@ -595,6 +595,357 @@ export async function refreshStaleWorkspaceItems(
   return { refreshedIds, skippedIds, errors };
 }
 
+/* -------------------------------------------------------------------------- */
+/* Zero-cache Google Chat & private-only Gmail contracts (OS1 ADR 0370)       */
+/* -------------------------------------------------------------------------- */
+
+/** Structural-only keys allowed on a live Google Chat canvas item (OS1 ADR 0370 Wave 3). */
+export const CHAT_ALLOWED_DATA_KEYS: ReadonlySet<string> = new Set([
+  "spaceId",
+  "threadName",
+  "displayTitle",
+]);
+
+const CHAT_FORBIDDEN_DATA_KEYS: ReadonlySet<string> = new Set([
+  "messages",
+  "body",
+  "text",
+  "content",
+  "sender",
+  "senderemail",
+  "authoremail",
+  "email",
+  "attachments",
+  "transcript",
+  "snippet",
+  "html",
+]);
+
+/** Validated zero-cache Google Chat reference persisted on canvas items. */
+export interface ZeroCacheChatNodeData {
+  readonly spaceId: string;
+  readonly threadName?: string;
+  readonly displayTitle: string;
+}
+
+/**
+ * Strictly validate and strip a Google Chat item's persisted data so **zero**
+ * message bodies, sender emails, or attachments ever enter canvas ops,
+ * snapshots, or shared exports (OS1 ADR 0370 Wave 3 `87f5147f` / `8c55c2ad`).
+ */
+export function sanitizeChatNodeData(
+  raw: unknown,
+): { ok: true; data: ZeroCacheChatNodeData } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "chat node data must be an object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (CHAT_FORBIDDEN_DATA_KEYS.has(key.toLowerCase())) {
+      return { ok: false, error: `chat node data must not persist cached field "${key}"` };
+    }
+    if (!CHAT_ALLOWED_DATA_KEYS.has(key)) {
+      return { ok: false, error: `unexpected chat node data field "${key}"` };
+    }
+  }
+  const spaceId = typeof obj.spaceId === "string" ? obj.spaceId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{4,128}$/.test(spaceId)) {
+    return { ok: false, error: "chat node spaceId must be a valid Google Chat space id" };
+  }
+  const displayTitle = typeof obj.displayTitle === "string" ? obj.displayTitle.trim().slice(0, 160) : "";
+  if (!displayTitle) {
+    return { ok: false, error: "chat node displayTitle must be non-empty" };
+  }
+  let threadName: string | undefined;
+  if (obj.threadName !== undefined && obj.threadName !== null && obj.threadName !== "") {
+    if (typeof obj.threadName !== "string") {
+      return { ok: false, error: "chat node threadName must be a string" };
+    }
+    const trimmedThread = obj.threadName.trim();
+    if (!/^spaces\/[A-Za-z0-9_-]{4,128}\/threads\/[A-Za-z0-9_.-]{1,128}$/.test(trimmedThread)) {
+      return { ok: false, error: "chat node threadName must match spaces/<spaceId>/threads/<threadId>" };
+    }
+    threadName = trimmedThread;
+  }
+  return {
+    ok: true,
+    data: {
+      spaceId,
+      ...(threadName ? { threadName } : {}),
+      displayTitle,
+    },
+  };
+}
+
+/**
+ * Strip forbidden cached Chat fields from an item property map before sharing
+ * or persisting a `kind: "chat"` item (OS1 `8c55c2ad`).
+ */
+export function stripForbiddenChatProps(
+  props: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(props)) {
+    const suffix = k.startsWith("chat.") ? k.slice(5).toLowerCase() : k.toLowerCase();
+    if (CHAT_FORBIDDEN_DATA_KEYS.has(suffix)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Parsed Google Chat space/thread URL (`https://chat.google.com/...` or `https://mail.google.com/chat/...`). */
+export interface ParsedGoogleChatUrl {
+  readonly spaceId: string;
+  readonly threadId?: string;
+  readonly canonicalUrl: string;
+}
+
+export function parseGoogleChatUrl(raw: string | null | undefined): ParsedGoogleChatUrl | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\p{Cc}]/u.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "chat.google.com" && host !== "mail.google.com") return null;
+
+  // Match `/room/<spaceId>/<threadId?>` or `#chat/space/<spaceId>/<threadId?>`
+  const source = `${parsed.pathname}${parsed.hash}`;
+  const match = /(?:\/room\/|\/dm\/|#chat\/(?:space|dm)\/)([A-Za-z0-9_-]{4,128})(?:\/([A-Za-z0-9_.-]{1,128}))?/i.exec(source);
+  if (!match) return null;
+  const spaceId = match[1]!;
+  const threadId = match[2];
+  const canonicalUrl = threadId
+    ? `https://chat.google.com/room/${encodeURIComponent(spaceId)}/${encodeURIComponent(threadId)}`
+    : `https://chat.google.com/room/${encodeURIComponent(spaceId)}`;
+  return {
+    spaceId,
+    ...(threadId ? { threadId } : {}),
+    canonicalUrl,
+  };
+}
+
+/** Explicit confirmation header required for human-initiated Gmail send (OS1 ADR 0370 Wave 2). */
+export const GMAIL_USER_CONFIRM_SEND_HEADER = "x-isocan-user-confirm-send";
+export const GMAIL_MAX_REFERENCES_CHARS = 8_192;
+export const GMAIL_MAX_REFERENCES_TOKENS = 20;
+
+/** Parsed Gmail thread/message URL (`https://mail.google.com/mail/...`). */
+export interface ParsedGmailUrl {
+  readonly threadId: string;
+  readonly canonicalUrl: string;
+}
+
+export function parseGmailUrl(raw: string | null | undefined): ParsedGmailUrl | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\p{Cc}]/u.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+  if (parsed.hostname.toLowerCase() !== "mail.google.com") return null;
+  if (!parsed.pathname.startsWith("/mail/")) return null;
+  const hashMatch = /^#[a-z0-9/_-]+\/([A-Za-z0-9_-]{10,128})$/i.exec(parsed.hash);
+  const queryId = parsed.searchParams.get("th")?.trim();
+  const threadId = hashMatch?.[1] ?? (queryId && /^[A-Za-z0-9_-]{10,128}$/.test(queryId) ? queryId : null);
+  if (!threadId) return null;
+  return {
+    threadId,
+    canonicalUrl: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(threadId)}`,
+  };
+}
+
+/**
+ * Linear-time RFC 2822 header sanitizer rejecting CR/LF/NUL header injection
+ * (OS1 ADR 0370 Wave 2 `e51383ee` / `167aa398`).
+ */
+export function sanitizeMimeHeader(raw: string, maxLen = 998): string | null {
+  if (typeof raw !== "string") return null;
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x0d || code === 0x0a || code === 0x00 || (code < 0x20 && code !== 0x09) || code === 0x7f) {
+      return null;
+    }
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLen) return null;
+  return trimmed;
+}
+
+/**
+ * Bound an email `References` header to the last 20 message-id tokens and at
+ * most 8,192 characters (OS1 Release 0381 `8c55c2ad`).
+ */
+export function trimGmailReferences(raw: string): string {
+  const clean = sanitizeMimeHeader(raw, 65_536);
+  if (!clean) return "";
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  const tail = tokens.slice(-GMAIL_MAX_REFERENCES_TOKENS);
+  while (tail.length > 0 && tail.join(" ").length > GMAIL_MAX_REFERENCES_CHARS) {
+    tail.shift();
+  }
+  return tail.join(" ");
+}
+
+/**
+ * Linear-time email HTML sanitizer stripping active tags, event handlers, and
+ * dangerous URL schemes (OS1 ADR 0370 Wave 2 `167aa398`).
+ */
+export function sanitizeEmailHtml(html: string): string {
+  if (typeof html !== "string" || !html) return "";
+  let out = html;
+  for (const tag of ["script", "iframe", "object", "embed", "form", "base", "meta", "link", "style"]) {
+    const lowerTag = tag.toLowerCase();
+    // Single-pass indexOf loop avoids regex backtracking on hostile email HTML.
+    let result = "";
+    let cursor = 0;
+    const lowerOut = out.toLowerCase();
+    const openNeedle = `<${lowerTag}`;
+    const closeNeedle = `</${lowerTag}`;
+    while (cursor < out.length) {
+      const idx = lowerOut.indexOf(openNeedle, cursor);
+      if (idx === -1) {
+        result += out.slice(cursor);
+        break;
+      }
+      const nextCh = lowerOut[idx + openNeedle.length];
+      if (nextCh && !/[\s/>]/.test(nextCh)) {
+        result += out.slice(cursor, idx + openNeedle.length);
+        cursor = idx + openNeedle.length;
+        continue;
+      }
+      result += out.slice(cursor, idx);
+      const closeStart = lowerOut.indexOf(closeNeedle, idx + openNeedle.length);
+      if (closeStart !== -1) {
+        const closeEnd = out.indexOf(">", closeStart + closeNeedle.length);
+        cursor = closeEnd === -1 ? out.length : closeEnd + 1;
+      } else {
+        const selfEnd = out.indexOf(">", idx + openNeedle.length);
+        cursor = selfEnd === -1 ? out.length : selfEnd + 1;
+      }
+    }
+    out = result;
+  }
+  out = out.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  out = out.replace(
+    /\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (full, attr: string, dq?: string, sq?: string, bare?: string) => {
+      const val = (dq ?? sq ?? bare ?? "").trim();
+      if (/^(?:https?:|mailto:|cid:)/i.test(val)) return full;
+      return `${attr}=""`;
+    },
+  );
+  return out;
+}
+
+/**
+ * Enforce ADR 0370 Wave 2 send policy: agent tools are strictly **draft-only**
+ * and may never invoke direct Gmail send; human sends require an explicit
+ * `x-isocan-user-confirm-send: true` confirmation header.
+ */
+export function canSendGmailDirect(opts: {
+  readonly actorKind: "person" | "agent";
+  readonly confirmHeader?: string | null;
+}): boolean {
+  if (opts.actorKind !== "person") return false;
+  return (opts.confirmHeader ?? "").trim().toLowerCase() === "true";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bounded Drive visual image recall (OS1 ADR 0371 G4, `32dbb998`, `527b68cf`)*/
+/* -------------------------------------------------------------------------- */
+
+/** Maximum Drive image candidates fetched for multimodal ranking (ADR 0371 G4). */
+export const DRIVE_IMAGE_RECALL_CANDIDATE_CAP = 50;
+/** Maximum ranked Drive image matches returned to the picker (ADR 0371 G4). */
+export const DRIVE_IMAGE_RECALL_TOP_K = 4;
+
+/** Build a Drive v3 `q` query for image recall with escaped keywords and optional ISO time bounds. */
+export function buildDriveImageSearchQuery(opts: {
+  readonly keywords?: readonly string[];
+  readonly afterIso?: string;
+  readonly beforeIso?: string;
+}): string {
+  const clauses: string[] = ["trashed = false", "mimeType contains 'image/'"];
+  const escapeQ = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  if (opts.keywords && opts.keywords.length > 0) {
+    const terms = opts.keywords
+      .map((k) => k.trim())
+      .filter((k) => k.length > 0)
+      .slice(0, 6);
+    if (terms.length > 0) {
+      const termClauses = terms.map((t) => {
+        const esc = escapeQ(t);
+        return `(name contains '${esc}' or fullText contains '${esc}')`;
+      });
+      clauses.push(`(${termClauses.join(" or ")})`);
+    }
+  }
+  if (opts.afterIso && Number.isFinite(Date.parse(opts.afterIso))) {
+    clauses.push(`modifiedTime >= '${escapeQ(new Date(opts.afterIso).toISOString())}'`);
+  }
+  if (opts.beforeIso && Number.isFinite(Date.parse(opts.beforeIso))) {
+    clauses.push(`modifiedTime <= '${escapeQ(new Date(opts.beforeIso).toISOString())}'`);
+  }
+  return clauses.join(" and ");
+}
+
+/** Ranked Drive image candidate returned for picker selection (placed as an owned copy; `527b68cf`). */
+export interface RankedDriveImageCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly score: number;
+  readonly modifiedTime?: string;
+  readonly placementPolicy: "owned-copy";
+}
+
+/**
+ * Bound Drive image candidates to `DRIVE_IMAGE_RECALL_CANDIDATE_CAP` (50),
+ * rank by vision score (breaking ties by recency then id), and return at most
+ * `DRIVE_IMAGE_RECALL_TOP_K` (4) matches marked `placementPolicy: "owned-copy"`
+ * so chosen Drive images are copied into canvas blob storage (`527b68cf`).
+ */
+export function rankDriveImageCandidates(
+  candidates: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly modifiedTime?: string;
+  }[],
+  scoresById: Readonly<Record<string, number>>,
+): RankedDriveImageCandidate[] {
+  const bounded = candidates.slice(0, DRIVE_IMAGE_RECALL_CANDIDATE_CAP);
+  return bounded
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      mimeType: c.mimeType,
+      score: Object.prototype.hasOwnProperty.call(scoresById, c.id) && Number.isFinite(scoresById[c.id])
+        ? scoresById[c.id]!
+        : 0,
+      ...(c.modifiedTime ? { modifiedTime: c.modifiedTime } : {}),
+      placementPolicy: "owned-copy" as const,
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const ma = a.modifiedTime ? Date.parse(a.modifiedTime) : 0;
+      const mb = b.modifiedTime ? Date.parse(b.modifiedTime) : 0;
+      if (mb !== ma) return mb - ma;
+      return a.id.localeCompare(b.id);
+    })
+    .slice(0, DRIVE_IMAGE_RECALL_TOP_K);
+}
+
 export const workspaceModule: CoreModule = {
   name: "@isocan/workspace",
   propertyKeys: [

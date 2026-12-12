@@ -660,7 +660,7 @@ export function isPrivateCreateEligible(
 /* Solo object sharing, unshareable kinds & standalone open-tab (Rel 0369)    */
 /* -------------------------------------------------------------------------- */
 
-/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`). */
+/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`, ADR 0370). */
 export const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string> = new Set([
   "session",
   "terminal",
@@ -668,6 +668,8 @@ export const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string> = new Set([
   "knowledge_graph",
   "character",
   "agent",
+  "gmail",
+  "admin",
 ]);
 
 /**
@@ -788,4 +790,387 @@ export function resolveStandalonePrototypeTarget(
   }
 
   return null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* SVG/XML attachment headers, Search grounding & Suggestions CSP (ADR 0371)  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Sandbox CSP for SVG/XML attachment responses (OS1 ADR 0371 P1-1 `83c234b3`):
+ * blocks script, frames, and every network fetch while allowing inline styles
+ * and raster `data:` images so a saved SVG still renders when opened locally.
+ */
+export const ASSET_ATTACHMENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
+const ATTACHMENT_ASSET_EXT: Readonly<Record<string, string>> = {
+  "image/svg+xml": "svg",
+  "application/xhtml+xml": "xhtml",
+  "application/xml": "xml",
+  "text/xml": "xml",
+};
+
+/**
+ * True when a blob MIME type can execute active script if opened directly as a
+ * top-level document and must therefore be served as an attachment under
+ * `ASSET_ATTACHMENT_CSP` (`<img>` and `fetch()` ignore `Content-Disposition`).
+ */
+export function isAttachmentAssetMime(contentType: string | null | undefined): boolean {
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return Object.prototype.hasOwnProperty.call(ATTACHMENT_ASSET_EXT, mime);
+}
+
+/**
+ * Build attachment response headers for active-document asset MIME types
+ * (`image/svg+xml`, XML, XHTML), or `null` for passive/HTML content whose
+ * route manages its own headers (OS1 ADR 0371 `83c234b3`).
+ */
+export function attachmentAssetHeaders(
+  contentType: string | null | undefined,
+  id: string,
+): Readonly<Record<string, string>> | null {
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const ext = Object.prototype.hasOwnProperty.call(ATTACHMENT_ASSET_EXT, mime)
+    ? ATTACHMENT_ASSET_EXT[mime]
+    : undefined;
+  if (!ext) return null;
+  const safeId = /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "asset";
+  return {
+    "content-security-policy": ASSET_ATTACHMENT_CSP,
+    "x-content-type-options": "nosniff",
+    "content-disposition": `attachment; filename="${safeId}.${ext}"`,
+  };
+}
+
+/**
+ * Decide whether `google_search` grounding may be attached alongside function
+ * tools on a chat turn (OS1 ADR 0371 G1 `32dbb998` & `8a07de32`):
+ * - **Never** attached inside a Careful Mode request (fail closed).
+ * - Permitted on Gemini 3.8+ / Gemini 4 models (retiring the older assumption
+ *   that `google_search` had to be the sole tool).
+ */
+export function canAttachChatSearchGrounding(opts: {
+  readonly modelId: string;
+  readonly enabled?: boolean | undefined;
+  readonly carefulMode?: boolean | undefined;
+}): boolean {
+  if (opts.carefulMode) return false;
+  if (opts.enabled === false) return false;
+  const bare = opts.modelId.trim().replace(/^(?:gemini|google):/, "").replace(/^models\//, "").toLowerCase();
+  if (!bare) return false;
+  if (/(?:image|tts|transcribe|embedding|nano-banana|omni|decision|live)/.test(bare)) return false;
+  return /^gemini-4(?:-|\b)/.test(bare) || /^gemini-3\.[89](?:-|\b)/.test(bare);
+}
+
+/** Sandbox attribute for isolated Google Search suggestion chips (OS1 ADR 0371 P3-2 `83c234b3`). */
+export const SEARCH_SUGGESTIONS_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
+
+/** Host-pinned `gstatic` allowlist so shared-canvas editors cannot plant tracking pixels. */
+const SEARCH_SUGGESTIONS_IMAGE_HOSTS = ["https://www.gstatic.com", "https://ssl.gstatic.com"] as const;
+const SEARCH_SUGGESTIONS_FONT_HOSTS = ["https://fonts.gstatic.com", "https://www.gstatic.com"] as const;
+
+/** Strict CSP for Google Search suggestion chip `srcDoc` iframes (OS1 `83c234b3`). */
+export const SEARCH_SUGGESTIONS_CSP =
+  `default-src 'none'; style-src 'unsafe-inline'; img-src ${SEARCH_SUGGESTIONS_IMAGE_HOSTS.join(" ")} data:; font-src ${SEARCH_SUGGESTIONS_FONT_HOSTS.join(" ")}`;
+
+const SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
+
+/**
+ * Strip active content, event handlers, script URLs, and remote CSS loads from
+ * provider-returned Google Search suggestion HTML (OS1 ADR 0371 P3-2 `83c234b3`).
+ */
+export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string {
+  if (typeof raw !== "string" || !raw) return "";
+  if (raw.length > SEARCH_SUGGESTIONS_MAX_CHARS) return "";
+  let out = raw;
+  // Drop dangerous element subtrees first.
+  for (const tag of ["script", "iframe", "object", "embed", "form", "svg", "math", "meta", "base", "link"]) {
+    const pairRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, "gi");
+    const singleRe = new RegExp(`<${tag}\\b[^>]*\\/?>`, "gi");
+    out = out.replace(pairRe, "").replace(singleRe, "");
+  }
+  // Strip inline event handlers (`on*=...`) and dangerous href/src schemes.
+  out = out.replace(/\s+on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+  out = out.replace(
+    /\b(href|src|action|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (full, attr: string, dq?: string, sq?: string, bare?: string) => {
+      const val = (dq ?? sq ?? bare ?? "").trim();
+      if (/^(?:https:\/\/)/i.test(val)) return full;
+      return `${attr}=""`;
+    },
+  );
+  // Strip remote CSS fetches inside `<style>` or `style="..."`.
+  out = out.replace(/@import[^;]*;?/gi, "");
+  out = out.replace(/url\s*\([^)]*\)/gi, "none");
+  out = out.replace(/expression\s*\([^)]*\)/gi, "none");
+  return out.trim();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Careful Mode pflag short-cluster parser & Workspace read vetting (Rel 0381)*/
+/* -------------------------------------------------------------------------- */
+
+/** Per-flag arity metadata for pflag-style CLI vetting (OS1 Release 0381 `9134d575`). */
+interface PflagSpec {
+  readonly long: string;
+  readonly short?: string;
+  readonly takesValue: boolean;
+}
+
+/** Parsed canonical flag entry emitted by `parsePflagTokens`. */
+interface ParsedPflagOccurrence {
+  readonly long: string;
+  readonly value: string | true;
+}
+
+/** Result of parsing CLI arguments with strict pflag short-cluster rules. */
+type PflagParseResult =
+  | {
+      readonly ok: true;
+      readonly flags: readonly ParsedPflagOccurrence[];
+      readonly lastValues: Readonly<Record<string, string | true>>;
+      readonly positionals: readonly string[];
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Parse pflag-style arguments (`--flag`, `--flag=v`, `-oV`, `-o=V`, `-o V`,
+ * `-hoV`) against a known flag snapshot (OS1 Release 0381 `9134d575`).
+ *
+ * - Rejects unknown long flags, unknown shorthands, and malformed single-dash
+ *   long flags (`-mark-read`) so they route to approval instead of falling
+ *   through as inert tokens.
+ * - Tracks `lastValues` under pflag last-value-wins semantics so an earlier
+ *   safe flag value cannot mask a later unsafe override.
+ */
+export function parsePflagTokens(
+  args: readonly string[],
+  specs: readonly PflagSpec[],
+): PflagParseResult {
+  const byLong = new Map<string, PflagSpec>();
+  const byShort = new Map<string, PflagSpec>();
+  for (const spec of specs) {
+    byLong.set(spec.long, spec);
+    if (spec.short) byShort.set(spec.short, spec);
+  }
+
+  const flags: ParsedPflagOccurrence[] = [];
+  const lastValues: Record<string, string | true> = Object.create(null);
+  const positionals: string[] = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (afterDoubleDash) {
+      positionals.push(tok);
+      continue;
+    }
+    if (tok === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      const eq = tok.indexOf("=");
+      const name = eq === -1 ? tok : tok.slice(0, eq);
+      const spec = byLong.get(name);
+      if (!spec) return { ok: false, reason: `unknown flag "${name}"` };
+      if (spec.takesValue) {
+        let val: string;
+        if (eq !== -1) {
+          val = tok.slice(eq + 1);
+        } else {
+          if (i + 1 >= args.length) return { ok: false, reason: `missing value for "${name}"` };
+          val = args[++i]!;
+        }
+        flags.push({ long: spec.long, value: val });
+        lastValues[spec.long] = val;
+      } else {
+        if (eq !== -1) {
+          const rawBool = tok.slice(eq + 1).toLowerCase();
+          if (rawBool !== "true" && rawBool !== "false") {
+            return { ok: false, reason: `unexpected value on boolean flag "${name}"` };
+          }
+          flags.push({ long: spec.long, value: rawBool });
+          lastValues[spec.long] = rawBool;
+        } else {
+          flags.push({ long: spec.long, value: true });
+          lastValues[spec.long] = true;
+        }
+      }
+      continue;
+    }
+    if (tok.startsWith("-") && tok.length > 1) {
+      const cluster = tok.slice(1);
+      for (let j = 0; j < cluster.length; j++) {
+        const ch = cluster[j]!;
+        const spec = byShort.get(ch);
+        if (!spec) {
+          return { ok: false, reason: `unknown shorthand "-${ch}" in "${tok}"` };
+        }
+        if (spec.takesValue) {
+          const rest = cluster.slice(j + 1);
+          let val: string;
+          if (rest.startsWith("=")) {
+            val = rest.slice(1);
+          } else if (rest.length > 0) {
+            val = rest;
+          } else {
+            if (i + 1 >= args.length) return { ok: false, reason: `missing value for "-${ch}"` };
+            val = args[++i]!;
+          }
+          flags.push({ long: spec.long, value: val });
+          lastValues[spec.long] = val;
+          break; // rest of short cluster consumed as flag value
+        }
+        flags.push({ long: spec.long, value: true });
+        lastValues[spec.long] = true;
+      }
+      continue;
+    }
+    positionals.push(tok);
+  }
+
+  return { ok: true, flags, lastValues, positionals };
+}
+
+/** Decision returned by `classifyWorkspaceReadonlyCommand` (OS1 Release 0381). */
+type CarefulCommandVerdict = "allow" | "approve" | "block";
+
+const WORKSPACE_READONLY_SUBVERBS: Readonly<Record<string, ReadonlySet<string>>> = {
+  gdrive: new Set(["list", "ls", "search", "get", "info", "stat", "export", "download", "get-context", "cat"]),
+  gdocs: new Set(["get", "read", "cat", "export", "list", "info"]),
+  gsheets: new Set(["get", "read", "list", "info", "export"]),
+  gslides: new Set(["get", "read", "list", "info", "export"]),
+  gcalendar: new Set(["list", "get", "search", "events"]),
+  gmail: new Set(["list", "search", "get", "read", "threads"]),
+  gchat: new Set(["list", "spaces", "messages", "get", "read"]),
+  mfs: new Set(["search", "similar", "status"]),
+};
+
+const DENIED_CAREFUL_FLAGS: ReadonlySet<string> = new Set([
+  "--mark-read",
+  "--forward",
+  "--add-labels",
+  "--remove-labels",
+  "--ignore-sharing-checks",
+  "--kopi-target",
+  "--quota_project_id",
+  "--quota-project-id",
+  "--enable_local_proxy",
+  "--enable-local-proxy",
+  "--target_user",
+  "--target-user",
+  "--impersonate",
+  "--config",
+]);
+
+const GENERIC_READONLY_FLAGS: readonly PflagSpec[] = [
+  { long: "--limit", short: "n", takesValue: true },
+  { long: "--max", takesValue: true },
+  { long: "--format", short: "f", takesValue: true },
+  { long: "--query", short: "q", takesValue: true },
+  { long: "--sort-by-date", takesValue: false },
+  { long: "--json", takesValue: false },
+  { long: "--markdown", takesValue: false },
+  { long: "--help", short: "h", takesValue: false },
+  { long: "--id", takesValue: true },
+  { long: "--output", short: "o", takesValue: true },
+  { long: "--out", takesValue: true },
+  { long: "--input", short: "i", takesValue: true },
+  { long: "--input-dir", takesValue: true },
+  { long: "--content-format", takesValue: true },
+];
+
+const PATH_CHECKED_FLAGS: ReadonlySet<string> = new Set([
+  "--output",
+  "--out",
+  "--input",
+  "--input-dir",
+]);
+
+const PROTECTED_PATH_RE =
+  /(?:^|\/)(?:\.env(?:\.|$)|\.ssh(?:\/|$)|\.git\/hooks(?:\/|$)|pinned(?:\/|$)|memory(?:\/|$))|\.\.(?:\/|$)/i;
+
+function isSafeWorkspaceReadPath(rawPath: string, workspaceDir?: string): boolean {
+  const p = rawPath.trim();
+  if (!p || PROTECTED_PATH_RE.test(p)) return false;
+  if (p.startsWith("~")) return false;
+  if (p.startsWith("/")) {
+    if (p === "/tmp" || p.startsWith("/tmp/")) return true;
+    if (workspaceDir) {
+      const normWs = workspaceDir.replace(/\/+$/, "");
+      if (normWs && (p === normWs || p.startsWith(`${normWs}/`))) return true;
+    }
+    return false;
+  }
+  return true; // relative path without `..` or protected segments
+}
+
+/**
+ * Vet own-account read-only Google Workspace CLIs and `mfs search|similar|status`
+ * under Careful Mode using strict pflag short-cluster parsing (OS1 Release 0381
+ * `29515d82` + `9134d575`):
+ * - Hard `"block"` on protected paths (`.env*`, `~/.ssh`, `~/memory`, hooks,
+ *   traversal, or absolute paths outside `workspaceDir` and `/tmp`).
+ * - `"approve"` on shell chaining, unknown CLIs/subverbs/flags, denied side-effect
+ *   or bypass flags (`--mark-read`, `--forward`, `--add-labels`, `--ignore-sharing-checks`,
+ *   `--kopi-target`, `--target_user`, `--quota_project_id`, `--config`), or
+ *   non-`TEXT` final `--content-format` (last-value-wins).
+ * - `"allow"` only for vetted own-account read-only invocations.
+ */
+export function classifyWorkspaceReadonlyCommand(
+  commandLine: string,
+  opts: {
+    readonly workspaceDir?: string;
+    readonly extraFlags?: readonly PflagSpec[];
+    readonly requiredFlagValues?: Readonly<Record<string, string>>;
+  } = {},
+): CarefulCommandVerdict {
+  const trimmed = commandLine.trim();
+  if (!trimmed || trimmed.length > RUN_COMMAND_LINE_MAX) return "approve";
+  if (SHELL_METACHAR_RE.test(trimmed)) return "approve";
+
+  const tokens = tokenizeStrictShellLine(trimmed);
+  if (!tokens || tokens.length < 2) return "approve";
+
+  const bin = tokens[0]!;
+  if (bin.includes("/")) return "approve";
+  const allowedSubverbs = Object.prototype.hasOwnProperty.call(WORKSPACE_READONLY_SUBVERBS, bin)
+    ? WORKSPACE_READONLY_SUBVERBS[bin]
+    : undefined;
+  if (!allowedSubverbs) return "approve";
+
+  const subverb = tokens[1]!;
+  if (!allowedSubverbs.has(subverb)) return "approve";
+
+  // Check raw tokens for explicitly denied long flags before pflag parsing.
+  for (const tok of tokens.slice(2)) {
+    const bare = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
+    if (DENIED_CAREFUL_FLAGS.has(bare.toLowerCase())) return "approve";
+  }
+
+  const specs = opts.extraFlags ? [...GENERIC_READONLY_FLAGS, ...opts.extraFlags] : GENERIC_READONLY_FLAGS;
+  const parsed = parsePflagTokens(tokens.slice(2), specs);
+  if (!parsed.ok) return "approve";
+
+  for (const occ of parsed.flags) {
+    if (DENIED_CAREFUL_FLAGS.has(occ.long.toLowerCase())) return "approve";
+    if (PATH_CHECKED_FLAGS.has(occ.long) && typeof occ.value === "string") {
+      if (!isSafeWorkspaceReadPath(occ.value, opts.workspaceDir)) {
+        return "block";
+      }
+    }
+  }
+
+  if (opts.requiredFlagValues) {
+    for (const [flag, expected] of Object.entries(opts.requiredFlagValues)) {
+      const finalVal = parsed.lastValues[flag];
+      if (typeof finalVal !== "string" || finalVal.toUpperCase() !== expected.toUpperCase()) {
+        return "approve";
+      }
+    }
+  }
+
+  return "allow";
 }

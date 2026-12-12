@@ -136,7 +136,14 @@ describe("providerOf", () => {
 describe("modelFor", () => {
   it("answers the manifest's default with no environment", () => {
     const image = modelFor("image");
-    expect(image).toEqual({ role: "image", id: "gemini-nano-banana-2.1", provider: "gemini", fallbacks: ["gemini-3-pro-image"], implemented: true, source: "default" });
+    expect(image).toEqual({
+      role: "image",
+      id: "gemini-nano-banana-3",
+      provider: "gemini",
+      fallbacks: ["gemini-3.1-flash-image", "gemini-3-pro-image"],
+      implemented: true,
+      source: "default",
+    });
     const judge = modelFor("judge", { env: {} });
     expect(judge.id).toBe("jev-latest");
     expect(judge.provider).toBe("typesafe");
@@ -148,7 +155,7 @@ describe("modelFor", () => {
     const got = modelFor("image", { env: { ISOCAN_MODEL_IMAGE: " gemini-3-pro-image " } });
     expect(got).toMatchObject({ id: "gemini-3-pro-image", provider: "gemini", source: "env", variable: "ISOCAN_MODEL_IMAGE" });
     // The manifest's default and its other fallbacks become the ladder behind the override.
-    expect(got.fallbacks).toEqual(["gemini-nano-banana-2.1"]);
+    expect(got.fallbacks).toEqual(["gemini-nano-banana-3", "gemini-3.1-flash-image"]);
   });
 
   it("re-reads the provider from an override that changes vendor", () => {
@@ -192,13 +199,13 @@ describe("describeModelCatalog", () => {
     expect(lines[1]).toBe("|---|---|---|---|---|");
     expect(lines.length).toBe(2 + MODEL_ROLES.length);
     for (const role of MODEL_ROLES) expect(text).toMatch(new RegExp(`^\\| ${role} \\| \`${MODELS[role].id.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\` \\|`, "m"));
-    expect(text).toContain("| image | `gemini-nano-banana-2.1` | gemini | `gemini-3-pro-image` | wired |");
+    expect(text).toContain("| image | `gemini-nano-banana-3` | gemini | `gemini-3.1-flash-image`, `gemini-3-pro-image` | wired |");
     expect(text).toContain("| video | `gemini-omni-1.2-flash` | gemini | `veo-3.1-fast-generate-001` | wired |");
   });
 
   it("shows the environment's answer and which variable gave it", () => {
     const text = describeModelCatalog({ env: { ISOCAN_MODEL_IMAGE: "gemini-3-pro-image" } });
-    expect(text).toContain("| image | `gemini-3-pro-image` | gemini | `gemini-nano-banana-2.1` | wired (ISOCAN_MODEL_IMAGE) |");
+    expect(text).toContain("| image | `gemini-3-pro-image` | gemini | `gemini-nano-banana-3`, `gemini-3.1-flash-image` | wired (ISOCAN_MODEL_IMAGE) |");
   });
 
   it("is short enough for a system prompt", () => {
@@ -210,7 +217,7 @@ describe("the spenders read the manifest, and nothing moved", () => {
   const was: Record<ModelRole, string | undefined> = {
     text: "claude-opus-5-5",
     summary: "claude-haiku-5-5",
-    image: "gemini-nano-banana-2.1",
+    image: "gemini-nano-banana-3",
     live: "models/gemini-3.8-live",
     judge: "jev-latest",
     chat: undefined,
@@ -232,7 +239,7 @@ describe("the spenders read the manifest, and nothing moved", () => {
     expect(CLAUDE_TEXT_MODEL).toBe("claude-opus-5-5");
     expect(OPENAI_TEXT_MODEL).toBe("gpt-4o-mini");
     expect(SUMMARY_MODEL).toBe("claude-haiku-5-5");
-    expect(IMAGE_MODEL_DEFAULT).toBe("gemini-nano-banana-2.1");
+    expect(IMAGE_MODEL_DEFAULT).toBe("gemini-nano-banana-3");
     expect(JEV_MODEL).toBe("jev-latest");
     expect(CLAUDE_TEXT_MODEL).toBe(modelFor("text").id);
     expect(OPENAI_TEXT_MODEL).toBe(modelFor("text").fallbacks[0]);

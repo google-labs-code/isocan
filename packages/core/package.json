@@ -83,7 +83,8 @@
     "./careful": "./src/careful.ts",
     "./follow-up-questions": "./src/follow-up-questions.ts",
     "./toolbar-placement": "./src/toolbar-placement.ts",
-    "./pin-roles": "./src/pin-roles.ts"
+    "./pin-roles": "./src/pin-roles.ts",
+    "./svg-sanitize": "./src/svg-sanitize.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
