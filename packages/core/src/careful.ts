@@ -1062,8 +1062,36 @@ function sanitizeHtmlLinear(
 }
 
 /**
- * Strip active content, event handlers, script URLs, and remote CSS loads from
- * provider-returned Google Search suggestion HTML (OS1 ADR 0371 P3-2 `83c234b3`).
+ * Validate that a URL inside provider-returned Google Search suggestion chips
+ * targets an approved Google Search / Vertex grounding host over strict HTTPS
+ * with no userinfo (OS1 WKL-30).
+ */
+export function isAllowedSearchSuggestionHref(raw: string | null | undefined): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  return (
+    host === "google.com" ||
+    host.endsWith(".google.com") ||
+    host === "gstatic.com" ||
+    host.endsWith(".gstatic.com") ||
+    host === "vertexaisearch.cloud.google.com"
+  );
+}
+
+/**
+ * Strip active content, event handlers, script URLs, non-Google phishing links,
+ * and remote CSS loads from provider-returned Google Search suggestion HTML
+ * (OS1 ADR 0371 P3-2 `83c234b3` + WKL-30 host allowlist).
  */
 export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string {
   if (typeof raw !== "string" || !raw) return "";
@@ -1071,7 +1099,7 @@ export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): s
   return sanitizeHtmlLinear(
     raw,
     SEARCH_SUGGESTIONS_BLOCKED_TAGS,
-    (val) => val.toLowerCase().startsWith("https://"),
+    isAllowedSearchSuggestionHref,
     true,
   ).trim();
 }

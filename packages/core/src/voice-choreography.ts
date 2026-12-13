@@ -1185,6 +1185,29 @@ export function evaluateVoiceBellAction(item: {
   return { allowed: true };
 }
 
+/**
+ * Guard BOTH `bell_act` and `bell_dismiss` voice controls (OS1 WKL-06):
+ * permission, Careful Mode draft, and approval Bell cards may never be acted on
+ * OR dismissed/suppressed by voice. Non-approval cards may be dismissed by voice
+ * while actions still require explicit `voiceSafe: true`.
+ */
+export function evaluateVoiceBellControl(
+  action: "bell_act" | "bell_dismiss",
+  item: {
+    readonly id: string;
+    readonly kind?: string;
+    readonly voiceSafe?: boolean;
+  },
+): { readonly allowed: true } | { readonly allowed: false; readonly reason: "click_only" | "not_voice_safe" } {
+  if (isClickOnlyBellAction(item.id) || isClickOnlyBellAction(item.kind)) {
+    return { allowed: false, reason: "click_only" };
+  }
+  if (action === "bell_dismiss") {
+    return { allowed: true };
+  }
+  return evaluateVoiceBellAction(item);
+}
+
 const PEEK_URGENT_KINDS = new Set([
   "needs-you",
   "attention",

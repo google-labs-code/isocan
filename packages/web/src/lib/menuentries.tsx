@@ -30,6 +30,12 @@ import {
   planPinRoleUpdate,
   readPinRole,
 } from "@isocan/core/pin-roles";
+import {
+  OUTPUT_ROLES,
+  planOutputRoleUpdate,
+  readOutputRole,
+  type OutputRole,
+} from "@isocan/core/output-mode";
 import { CURSORS, cursorLabel, contextMark, isGroupItem, isNote, isSlide, itemKind, itemPath, markPatch, newGroupId, nodeCapabilitiesFor, noteFor, THEMES, themeLabel, ALIGN_EDGES, alignLabel, slideIntent, slidePatch, workbenchItemPath, keyFor, SLIDE_EMOJI, sprintState } from "@isocan/core";
 import type { ReactNode } from "react";
 import type { MenuEntry } from "../components/ContextMenu.tsx";
@@ -663,10 +669,58 @@ function contextEntries(item: Item, ctx: MenuContext): MenuEntry[] {
     ...(followRoles.length > 0 && workRoles.length > 0 ? [{ separator: "Work" }] : []),
     ...workRoles.map(roleRow),
   ];
+  const currentOutputRole = readOutputRole(item);
+  const OUTPUT_ROLE_LABELS: Record<OutputRole, string> = {
+    primary: "Primary output",
+    deliverable: "Include in outputs",
+    work: "Work only",
+  };
+  const applyOutputRole = (role: OutputRole | null) => {
+    const canvas = useCanvasStore.getState().canvas;
+    if (!canvas) return;
+    const plan = planOutputRoleUpdate(canvas, item.id, role);
+    const group = plan.ops.length > 1 ? newGroupId() : undefined;
+    void (async () => {
+      for (const op of plan.ops) {
+        await sendEchoed(ctx.canvasId, ctx.actor, op, group);
+      }
+    })();
+    flashNotice(
+      plan.note ??
+        (role === null
+          ? `Cleared output role on "${item.title}"`
+          : `Marked "${item.title}" as ${OUTPUT_ROLE_LABELS[role]}`),
+    );
+  };
+  const outputSubmenu: MenuEntry[] = [
+    ...OUTPUT_ROLES.map((role): MenuEntry => ({
+      label: OUTPUT_ROLE_LABELS[role],
+      checked: currentOutputRole === role,
+      writes: true,
+      run: () => applyOutputRole(currentOutputRole === role ? null : role),
+    })),
+    ...(currentOutputRole
+      ? [
+          { separator: "" },
+          {
+            label: "Clear output role",
+            writes: true,
+            run: () => applyOutputRole(null),
+          },
+        ]
+      : []),
+  ];
   return [
     { separator: "For agents" },
     { label: "Agents always read this", checked: now === "pinned", writes: true, run: () => toggle("pinned") },
     { label: "Pin as", ...(currentPin ? { value: currentPin.label } : {}), writes: true, submenu: pinSubmenu, run: () => {} },
+    {
+      label: "Output role",
+      ...(currentOutputRole ? { value: OUTPUT_ROLE_LABELS[currentOutputRole] } : {}),
+      writes: true,
+      submenu: outputSubmenu,
+      run: () => {},
+    },
     { label: "Agents skip this", checked: now === "excluded", writes: true, run: () => toggle("excluded") },
   ];
 }

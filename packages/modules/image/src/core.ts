@@ -268,6 +268,9 @@ export function buildImageGenerationConfig(opts: {
 /** Maximum number of reference input items accepted on one image generation call (OS1 ADR 0335). */
 export const IMAGE_MAX_INPUTS = 6;
 
+/** Maximum byte size of any single input image blob read into `/api/m/image/generate` (25 MiB; OS1 WKL-16). */
+export const IMAGE_MAX_INPUT_BYTES = 25 * 1024 * 1024;
+
 /** Parse an optional `@vN` (1-based) version suffix on a canvas item reference. */
 export function parseVersionedItemRef(raw: string): { itemId: string; versionNumber?: number } {
   const trimmed = raw.trim().replace(/^#/, "");
