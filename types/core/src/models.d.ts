@@ -202,4 +202,11 @@ type LiveVisionTransport = "function_response" | "none";
 export declare const LIVE_VISION_TRANSPORT: Readonly<Record<string, LiveVisionTransport>>;
 /** Resolve the Live vision transport for a model id (strips `models/` prefix; defaults to `"none"` for non-`3.8-live` models). */
 export declare function liveVisionTransportFor(modelId?: string): LiveVisionTransport;
+/**
+ * Per-model Vertex AI image locations (OS1 ADR 0371 M2): Nano Banana 3 is
+ * served on `global` only (regional endpoints return 404).
+ */
+export declare const VERTEX_IMAGE_LOCATIONS_BY_MODEL: Readonly<Record<string, readonly string[]>>;
+/** Ordered Vertex AI locations an image model may be called in. */
+export declare function vertexImageLocations(modelId: string): readonly string[];
 export {};

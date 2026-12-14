@@ -49,6 +49,8 @@ interface ContextGraphItem {
     agentDescription?: string;
     /** Prototype / workstation builder tag (`[workbench-app, source on <ws>]` or `[prototype]`; OS1 ADR 0330). */
     prototypeTag?: string;
+    /** Compact one-line summary of image data sources (`image.dataSources`, OS1 ADR 0371 `80369e25`). */
+    dataSourcesTag?: string;
     /** Canonical reference pin role and plain-language meaning (OS1 ADR 0366). */
     pin?: {
         role: string;

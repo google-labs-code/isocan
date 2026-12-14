@@ -138,7 +138,7 @@ export declare const PRIVATE_CREATE_CLIS: ReadonlySet<string>;
 export declare function isPrivateCreateEligible(commandLine: string, opts?: {
     sharedCanvas?: boolean;
 }): boolean;
-/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`). */
+/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`, ADR 0370). */
 export declare const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string>;
 /**
  * True when an item cannot be shared as a standalone object link: private
@@ -177,3 +177,94 @@ export declare function resolveStandalonePrototypeTarget(item: Pick<Item, "id" |
     readonly isSharedCanvas?: boolean;
     readonly canvasId?: string;
 }): StandalonePrototypeTarget | null;
+/**
+ * Sandbox CSP for SVG/XML attachment responses (OS1 ADR 0371 P1-1 `83c234b3`):
+ * blocks script, frames, and every network fetch while allowing inline styles
+ * and raster `data:` images so a saved SVG still renders when opened locally.
+ */
+export declare const ASSET_ATTACHMENT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+/**
+ * True when a blob MIME type can execute active script if opened directly as a
+ * top-level document and must therefore be served as an attachment under
+ * `ASSET_ATTACHMENT_CSP` (`<img>` and `fetch()` ignore `Content-Disposition`).
+ */
+export declare function isAttachmentAssetMime(contentType: string | null | undefined): boolean;
+/**
+ * Build attachment response headers for active-document asset MIME types
+ * (`image/svg+xml`, XML, XHTML), or `null` for passive/HTML content whose
+ * route manages its own headers (OS1 ADR 0371 `83c234b3`).
+ */
+export declare function attachmentAssetHeaders(contentType: string | null | undefined, id: string): Readonly<Record<string, string>> | null;
+/**
+ * Decide whether `google_search` grounding may be attached alongside function
+ * tools on a chat turn (OS1 ADR 0371 G1 `32dbb998` & `8a07de32`):
+ * - **Never** attached inside a Careful Mode request (fail closed).
+ * - Permitted on Gemini 3.8+ / Gemini 4 models (retiring the older assumption
+ *   that `google_search` had to be the sole tool).
+ */
+export declare function canAttachChatSearchGrounding(opts: {
+    readonly modelId: string;
+    readonly enabled?: boolean | undefined;
+    readonly carefulMode?: boolean | undefined;
+}): boolean;
+/** Sandbox attribute for isolated Google Search suggestion chips (OS1 ADR 0371 P3-2 `83c234b3`). */
+export declare const SEARCH_SUGGESTIONS_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
+/** Strict CSP for Google Search suggestion chip `srcDoc` iframes (OS1 `83c234b3`). */
+export declare const SEARCH_SUGGESTIONS_CSP: string;
+/**
+ * Strip active content, event handlers, script URLs, and remote CSS loads from
+ * provider-returned Google Search suggestion HTML (OS1 ADR 0371 P3-2 `83c234b3`).
+ */
+export declare function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string;
+/** Per-flag arity metadata for pflag-style CLI vetting (OS1 Release 0381 `9134d575`). */
+interface PflagSpec {
+    readonly long: string;
+    readonly short?: string;
+    readonly takesValue: boolean;
+}
+/** Parsed canonical flag entry emitted by `parsePflagTokens`. */
+interface ParsedPflagOccurrence {
+    readonly long: string;
+    readonly value: string | true;
+}
+/** Result of parsing CLI arguments with strict pflag short-cluster rules. */
+type PflagParseResult = {
+    readonly ok: true;
+    readonly flags: readonly ParsedPflagOccurrence[];
+    readonly lastValues: Readonly<Record<string, string | true>>;
+    readonly positionals: readonly string[];
+} | {
+    readonly ok: false;
+    readonly reason: string;
+};
+/**
+ * Parse pflag-style arguments (`--flag`, `--flag=v`, `-oV`, `-o=V`, `-o V`,
+ * `-hoV`) against a known flag snapshot (OS1 Release 0381 `9134d575`).
+ *
+ * - Rejects unknown long flags, unknown shorthands, and malformed single-dash
+ *   long flags (`-mark-read`) so they route to approval instead of falling
+ *   through as inert tokens.
+ * - Tracks `lastValues` under pflag last-value-wins semantics so an earlier
+ *   safe flag value cannot mask a later unsafe override.
+ */
+export declare function parsePflagTokens(args: readonly string[], specs: readonly PflagSpec[]): PflagParseResult;
+/** Decision returned by `classifyWorkspaceReadonlyCommand` (OS1 Release 0381). */
+type CarefulCommandVerdict = "allow" | "approve" | "block";
+/**
+ * Vet own-account read-only Google Workspace CLIs and `mfs search|similar|status`
+ * under Careful Mode using strict pflag short-cluster parsing (OS1 Release 0381
+ * `29515d82` + `9134d575`):
+ * - Hard `"block"` on protected paths (`.env*`, `~/.ssh`, `~/memory`, hooks,
+ *   traversal, or absolute paths outside `workspaceDir` and `/tmp`).
+ * - `"approve"` on shell chaining, unknown CLIs/subverbs/flags, denied side-effect
+ *   or bypass flags (`--mark-read`, `--forward`, `--add-labels`, `--ignore-sharing-checks`,
+ *   `--kopi-target`, `--target_user`, `--quota_project_id`, `--config`), or
+ *   non-`TEXT` final `--content-format` (last-value-wins).
+ * - `"allow"` only for vetted own-account read-only invocations.
+ */
+export declare function classifyWorkspaceReadonlyCommand(commandLine: string, opts?: {
+    readonly workspaceDir?: string;
+    readonly extraFlags?: readonly PflagSpec[];
+    readonly requiredFlagValues?: Readonly<Record<string, string>>;
+}): CarefulCommandVerdict;
+export {};

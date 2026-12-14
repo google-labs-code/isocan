@@ -3106,7 +3106,7 @@ var init_home_activity = __esm({
 });
 
 // packages/core/src/careful.ts
-var CAREFUL_IFRAME_CSP;
+var CAREFUL_IFRAME_CSP, SEARCH_SUGGESTIONS_IMAGE_HOSTS, SEARCH_SUGGESTIONS_FONT_HOSTS, SEARCH_SUGGESTIONS_CSP, SEARCH_SUGGESTIONS_MAX_CHARS;
 var init_careful = __esm({
   "packages/core/src/careful.ts"() {
     "use strict";
@@ -3123,6 +3123,10 @@ var init_careful = __esm({
       "base-uri 'none'",
       "form-action 'none'"
     ].join("; ");
+    SEARCH_SUGGESTIONS_IMAGE_HOSTS = ["https://www.gstatic.com", "https://ssl.gstatic.com"];
+    SEARCH_SUGGESTIONS_FONT_HOSTS = ["https://fonts.gstatic.com", "https://www.gstatic.com"];
+    SEARCH_SUGGESTIONS_CSP = `default-src 'none'; style-src 'unsafe-inline'; img-src ${SEARCH_SUGGESTIONS_IMAGE_HOSTS.join(" ")} data:; font-src ${SEARCH_SUGGESTIONS_FONT_HOSTS.join(" ")}`;
+    SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
   }
 });
 
