@@ -6,7 +6,7 @@ mechanism. Each phase ends with something a person can do and undo.
 **Ordered by what could kill it soonest.** First whether Pi Durable is
 what the sample says, and what a turn costs in time and money, because
 sheep's lesson is that the numbers decide. Then the harness, then the
-critic that proves the dollar cap, then the runner in the cloud, which
+critics on it, proving their own dollar stop, then the runner in the cloud, which
 waits on a decision.
 
 **Phase citations name their project**: `durable-agents phase 1`.
@@ -55,8 +55,8 @@ dollars of Workers and model).
   phase 0, and `isocan critic add <pack> --harness durable`.
 - **Proof:** Scene 1 and Scene 2 on a scratch canvas: two durable critics'
   pins and read match a local run's shape. A critic capped at $0.10 is
-  cancelled at the cap mid-turn and says so. This closes **critique phase
-  1**'s dollar cap if it is still owed.
+  cancelled at the cap mid-turn and says so. Critique phase 1's dollar cap
+  is already closed. This is the durable critic's own stop.
 
 ## Phase 3 — A person's walk
 

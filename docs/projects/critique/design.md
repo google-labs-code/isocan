@@ -180,8 +180,10 @@ the critic it answers. When proactive phase 0 lands, they become proposals.
 
 A critique spends the person's model key on their runner. Each critic's
 `budget` bounds one critique: turns and dollars, read from the runner's own
-accounting, stopped at the cap with a note saying so. The default for the
-shipped roster is six turns and $0.40.
+accounting, stopped at the cap with a note saying so. When the harness
+sends tokens and no dollars, the runner prices them at standard list — a
+cache write at the 12-hour rate — and says the number was priced. The
+default for the shipped roster is six turns and $0.40.
 
 ## What exists, and what is new
 
