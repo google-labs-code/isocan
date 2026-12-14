@@ -1,7 +1,7 @@
 ---
-status: partial
-since: 2026-10-23
-note: "Phase 113 PART-DONE: bounded install diagnostics and conservative retry planning pass corrected local gates and independent source review; hosted proof and parent review remain."
+status: built
+since: 2026-12-09
+note: "Phase 113 CLOSED: bounded install diagnostics and conservative retry planning merged in PR #514 and proved in hosted PR/release CI."
 ---
 
 # Install evidence before the job deadline
