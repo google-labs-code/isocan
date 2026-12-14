@@ -954,6 +954,36 @@ export function sanitizeEmailHtml(html: string): string {
   return out.join("");
 }
 
+/** Default strict CSP for email preview iframes: blocks remote tracking pixels (OS1 WKL-15). */
+export const EMAIL_PREVIEW_DEFAULT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:;";
+
+/** Opt-in CSP for email preview iframes after the person clicks "Load remote images" (OS1 WKL-15). */
+export const EMAIL_PREVIEW_REMOTE_IMAGES_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:;";
+
+/**
+ * Wrap sanitized email HTML in a full preview document that ALWAYS injects
+ * `<meta name="referrer" content="no-referrer">` and a strict CSP (defaulting
+ * to `img-src data:` so remote tracking pixels never auto-load; OS1 WKL-15/WKL-40).
+ */
+export function wrapEmailPreviewHtml(
+  html: string,
+  opts: { readonly allowRemoteImages?: boolean } = {},
+): string {
+  const clean = sanitizeEmailHtml(html);
+  const csp = opts.allowRemoteImages ? EMAIL_PREVIEW_REMOTE_IMAGES_CSP : EMAIL_PREVIEW_DEFAULT_CSP;
+  return [
+    "<!doctype html>",
+    "<html>",
+    "<head>",
+    `<meta charset="utf-8">`,
+    `<meta name="referrer" content="no-referrer">`,
+    `<meta http-equiv="Content-Security-Policy" content="${escapeEmailAttr(csp)}">`,
+    "</head>",
+    `<body>${clean}</body>`,
+    "</html>",
+  ].join("");
+}
+
 /**
  * Enforce ADR 0370 Wave 2 send policy: agent tools are strictly **draft-only**
  * and may never invoke direct Gmail send; human sends require an explicit

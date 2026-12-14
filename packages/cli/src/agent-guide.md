@@ -2505,6 +2505,11 @@ it:
   stays on the canvas with its versions and its comments, and only what a
   reader assembling context is told changes.
 - `isocan context unmark <item>` takes either back.
+- `isocan context output <item> <primary|deliverable|work|clear>` — tag an
+  item's Output Mode role (`primary` moves primary output atomically off any
+  prior primary item; `deliverable` includes it in Output Mode and
+  `outputs_only` shares; `work` keeps it as proof-of-work only; `clear` removes
+  the tag).
 
 Both are `item.update` with a property, so they replicate, undo and are visible
 to everybody like any other fact. The same two verbs are on an item's menu in

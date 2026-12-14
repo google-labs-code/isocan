@@ -41,6 +41,10 @@ export const SVG_MAX_ATTRIBUTE_CHARS = 256 * 1024;
 
 const MAX_ELEMENTS = 50_000;
 const MAX_DEPTH = 64;
+/** Maximum expanded `<use>` instances permitted before rejecting a billion-laughs SVG bomb (OS1 WKL-29). */
+export const SVG_MAX_USE_EXPANSIONS = 256;
+/** Maximum nested `<use>` reference chain depth (OS1 WKL-29). */
+const SVG_MAX_USE_DEPTH = 8;
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XLINK_NS = "http://www.w3.org/1999/xlink";
@@ -292,6 +296,12 @@ export function sanitizeSvg(input: string): string | null {
   let elements = 0;
   let overflow = false;
   const out: string[] = [];
+  // Track `<element id="...">` -> nested `<use href="#target">` edges to catch
+  // cyclic or exponential `<use>` billion-laughs expansion bombs (OS1 WKL-29).
+  const definedIds = new Set<string>();
+  const useEdgesByOwner = new Map<string, string[]>();
+  const rootUseTargets: string[] = [];
+  const ownerIdStack: string[] = [];
 
   const walk = (node: P5Child, depth: number): void => {
     if (overflow) return;
@@ -312,6 +322,8 @@ export function sanitizeSvg(input: string): string | null {
     if (depth === 0) {
       attrs.push(`xmlns="${SVG_NS}"`, `xmlns:xlink="${XLINK_NS}"`);
     }
+    let nodeId: string | null = null;
+    let useTargetId: string | null = null;
     for (const a of node.attrs) {
       const fullName = a.prefix ? `${a.prefix}:${a.name}` : a.name;
       const lower = fullName.toLowerCase();
@@ -327,27 +339,85 @@ export function sanitizeSvg(input: string): string | null {
       if (isHref) {
         if (!hrefSafe(canonicalName, value)) continue;
         value = value.trim().replace(/\s+/g, "");
+        if (canonicalName === "use" && value.startsWith("#")) {
+          useTargetId = value.slice(1);
+        }
       } else {
         value = cssValueSafe(value);
         if (value === null) continue;
         if (canonicalAttr === "style") value = sanitizeSvgCss(value);
+        if (canonicalAttr === "id" && value.trim()) {
+          nodeId = value.trim();
+        }
       }
       attrs.push(`${canonicalAttr}="${escAttr(value)}"`);
+    }
+
+    if (nodeId) definedIds.add(nodeId);
+    if (useTargetId) {
+      if (ownerIdStack.length === 0) {
+        rootUseTargets.push(useTargetId);
+      } else {
+        for (const ownerId of ownerIdStack) {
+          let list = useEdgesByOwner.get(ownerId);
+          if (!list) {
+            list = [];
+            useEdgesByOwner.set(ownerId, list);
+          }
+          list.push(useTargetId);
+        }
+      }
     }
 
     out.push(`<${canonicalName}${attrs.length ? ` ${attrs.join(" ")}` : ""}>`);
     if (canonicalName === "style") {
       out.push(escText(styleSheetText(node)));
     } else {
+      if (nodeId) ownerIdStack.push(nodeId);
       for (const child of node.childNodes) {
         walk(child, depth + 1);
       }
+      if (nodeId) ownerIdStack.pop();
     }
     out.push(`</${canonicalName}>`);
   };
 
   walk(root, 0);
   if (overflow) return null;
+
+  // Reject cyclic or exponential `<use>` expansion chains (OS1 WKL-29).
+  let totalUseExpansions = 0;
+  const memoCost = new Map<string, number>();
+  const visiting = new Set<string>();
+  const measureUseTarget = (targetId: string, chainDepth: number): number | null => {
+    if (chainDepth > SVG_MAX_USE_DEPTH) return null;
+    if (visiting.has(targetId)) return null; // cycle
+    const cached = memoCost.get(targetId);
+    if (cached !== undefined) return cached;
+    visiting.add(targetId);
+    let cost = 1;
+    const refs = useEdgesByOwner.get(targetId) ?? [];
+    for (const ref of refs) {
+      const sub = measureUseTarget(ref, chainDepth + 1);
+      if (sub === null) return null;
+      cost += sub;
+      if (cost > SVG_MAX_USE_EXPANSIONS) return null;
+    }
+    visiting.delete(targetId);
+    memoCost.set(targetId, cost);
+    return cost;
+  };
+  for (const id of definedIds) {
+    if (!useEdgesByOwner.has(id)) continue;
+    if (measureUseTarget(id, 0) === null) return null;
+  }
+  for (const target of rootUseTargets) {
+    const cost = measureUseTarget(target, 1);
+    if (cost === null) return null;
+    totalUseExpansions += cost;
+    if (totalUseExpansions > SVG_MAX_USE_EXPANSIONS) return null;
+  }
+
   return out.join("");
 }
 

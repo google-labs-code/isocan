@@ -30,6 +30,7 @@ import { sanitizeSvgBytes } from "@isocan/core/svg-sanitize";
 import {
   IMAGE_BACKGROUNDS,
   IMAGE_MAX_IDEMPOTENCY_KEY_LENGTH,
+  IMAGE_MAX_INPUT_BYTES,
   IMAGE_MAX_INPUTS,
   IMAGE_PROPS,
   IMAGE_SIZES,
@@ -290,11 +291,29 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         body: { error: `item ${editItemId} has no version to edit`, code: IMAGE_BAD_REQUEST },
       };
     }
+    if (typeof ver.size === "number" && ver.size > IMAGE_MAX_INPUT_BYTES) {
+      return {
+        status: 413,
+        body: {
+          error: `source blob for item ${editItemId} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+          code: IMAGE_BAD_REQUEST,
+        },
+      };
+    }
     const sourceBytes = await host.readBlob(canvasId, ver.blobHash);
     if (!sourceBytes) {
       return {
         status: 404,
         body: { error: `source blob missing for item ${editItemId}`, code: IMAGE_BAD_REQUEST },
+      };
+    }
+    if (sourceBytes.byteLength > IMAGE_MAX_INPUT_BYTES) {
+      return {
+        status: 413,
+        body: {
+          error: `source blob for item ${editItemId} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+          code: IMAGE_BAD_REQUEST,
+        },
       };
     }
     parts.push({
@@ -326,11 +345,29 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           body: { error: `input item ${rawRef} has no matching version on ${canvasId}`, code: IMAGE_BAD_REQUEST },
         };
       }
+      if (typeof ver.size === "number" && ver.size > IMAGE_MAX_INPUT_BYTES) {
+        return {
+          status: 413,
+          body: {
+            error: `input blob for item ${rawRef} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+            code: IMAGE_BAD_REQUEST,
+          },
+        };
+      }
       const refBytes = await host.readBlob(canvasId, ver.blobHash);
       if (!refBytes) {
         return {
           status: 404,
           body: { error: `input blob missing for item ${rawRef}`, code: IMAGE_BAD_REQUEST },
+        };
+      }
+      if (refBytes.byteLength > IMAGE_MAX_INPUT_BYTES) {
+        return {
+          status: 413,
+          body: {
+            error: `input blob for item ${rawRef} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+            code: IMAGE_BAD_REQUEST,
+          },
         };
       }
       parts.push({

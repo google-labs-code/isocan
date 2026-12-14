@@ -26,6 +26,7 @@ import { describeStation, isAgentStation, isAgentTrace, readStationMeta } from "
 import { summarizeOp } from "./work-visible.ts";
 import { instructionsItem, instructionsSummary } from "./instructions.ts";
 import { formatCanonLine, readPinRole } from "./pin-roles.ts";
+import { readOutputRole, type OutputRole } from "./output-mode.ts";
 
 /**
  * **Context Graph serializer** (Open Stitch Phase 2A, OS1 `src/graph.ts` &
@@ -86,6 +87,8 @@ interface ContextGraphItem {
     meaning: string;
     notes?: string;
   };
+  /** Explicit Output Mode role (`primary` | `deliverable` | `work`; OS1 ADR 0374). */
+  outputRole?: OutputRole;
   failure?: string;
   leasedByHandle?: string;
   isStation?: boolean;
@@ -351,7 +354,11 @@ export function buildContextGraph(
     }
   }
 
-  const visibleContentItems = sortedItems.filter((item) => !isAgentTrace(item));
+  // Exclude raw agent traces and non-content `ink` strokes (OS1 WKL-19), while
+  // keeping group members and canonical pins visible even when collapsed.
+  const visibleContentItems = sortedItems.filter(
+    (item) => !isAgentTrace(item) && item.properties?.kind?.trim().toLowerCase() !== "ink",
+  );
 
   const graphItems: ContextGraphItem[] = visibleContentItems.map((item) => {
     const desc =
@@ -362,6 +369,7 @@ export function buildContextGraph(
     const rawDataSources = item.properties?.["image.dataSources"];
     const dataSourcesTag = rawDataSources ? cleanDisplayLine(rawDataSources, 120) : undefined;
     const pinInfo = readPinRole(item);
+    const outputRole = readOutputRole(item);
     const failure = itemFailureLine(item);
     const lease = leaseByItem.get(item.id);
     const isStation = stationIds.has(item.id);
@@ -388,6 +396,7 @@ export function buildContextGraph(
             },
           }
         : {}),
+      ...(outputRole ? { outputRole } : {}),
       ...(failure ? { failure } : {}),
       ...(lease ? { leasedByHandle: lease.handle } : {}),
       ...(isStation ? { isStation: true } : {}),
@@ -599,6 +608,7 @@ export function renderContextGraph(graph: ContextGraph): string {
     lines.push("", "## Items");
     for (const item of contentItems) {
       const leaseTag = item.leasedByHandle ? ` [leased:@${item.leasedByHandle}]` : "";
+      const outputTag = item.outputRole ? ` [output:${item.outputRole}]` : "";
       const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
       const sourcesTag = item.dataSourcesTag ? ` [data: ${item.dataSourcesTag}]` : "";
       const failTag = item.failure ? ` ${item.failure}` : "";
@@ -607,7 +617,7 @@ export function renderContextGraph(graph: ContextGraph): string {
         graph.mode === "full" && item.agentDescription
           ? ` — ${item.agentDescription}`
           : "";
-      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${sourcesTag}${leaseTag}${failTag}${desc}`);
+      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${outputTag}${protoTag}${sourcesTag}${leaseTag}${failTag}${desc}`);
     }
   }
 
