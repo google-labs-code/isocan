@@ -17,6 +17,8 @@
 export declare const SVG_MAX_BYTES: number;
 /** Maximum non-raster attribute or `<style>` text length (256 KiB). */
 export declare const SVG_MAX_ATTRIBUTE_CHARS: number;
+/** Maximum expanded `<use>` instances permitted before rejecting a billion-laughs SVG bomb (OS1 WKL-29). */
+export declare const SVG_MAX_USE_EXPANSIONS = 256;
 /** Canonical SVG elements permitted in sanitized output. */
 export declare const SVG_ALLOWED_ELEMENTS: ReadonlySet<string>;
 /** Canonical SVG attributes permitted in sanitized output. */

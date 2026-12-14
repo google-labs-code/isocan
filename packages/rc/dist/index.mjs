@@ -3099,9 +3099,19 @@ var init_session_title = __esm({
 });
 
 // packages/core/src/home-activity.ts
+var _PREPARED_SHELF_STATES, AUTONOMY_CONFIRM_ACTIONS, CONFIRM_ACTION_SET, PREPARED_SHELF_STATE_SET;
 var init_home_activity = __esm({
   "packages/core/src/home-activity.ts"() {
     "use strict";
+    _PREPARED_SHELF_STATES = ["prepared", "active", "dismissed"];
+    AUTONOMY_CONFIRM_ACTIONS = [
+      "send_external_message",
+      "share_canvas",
+      "write_external_doc",
+      "archive_canvas"
+    ];
+    CONFIRM_ACTION_SET = new Set(AUTONOMY_CONFIRM_ACTIONS);
+    PREPARED_SHELF_STATE_SET = new Set(_PREPARED_SHELF_STATES);
   }
 });
 

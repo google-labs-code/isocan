@@ -433,6 +433,22 @@ export declare function evaluateVoiceBellAction(item: {
     readonly reason: "click_only" | "not_voice_safe";
 };
 /**
+ * Guard BOTH `bell_act` and `bell_dismiss` voice controls (OS1 WKL-06):
+ * permission, Careful Mode draft, and approval Bell cards may never be acted on
+ * OR dismissed/suppressed by voice. Non-approval cards may be dismissed by voice
+ * while actions still require explicit `voiceSafe: true`.
+ */
+export declare function evaluateVoiceBellControl(action: "bell_act" | "bell_dismiss", item: {
+    readonly id: string;
+    readonly kind?: string;
+    readonly voiceSafe?: boolean;
+}): {
+    readonly allowed: true;
+} | {
+    readonly allowed: false;
+    readonly reason: "click_only" | "not_voice_safe";
+};
+/**
  * Decide whether a Bell notification should peek below the Bell for ~5 s
  * before tucking into the list (`needs-you` / `attention` / `error` / `auth`),
  * vs incrementing the unread badge silently (`task-complete` / `info`; ADR 0362 N3).

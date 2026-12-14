@@ -212,8 +212,15 @@ export declare const SEARCH_SUGGESTIONS_SANDBOX = "allow-popups allow-popups-to-
 /** Strict CSP for Google Search suggestion chip `srcDoc` iframes (OS1 `83c234b3`). */
 export declare const SEARCH_SUGGESTIONS_CSP: string;
 /**
- * Strip active content, event handlers, script URLs, and remote CSS loads from
- * provider-returned Google Search suggestion HTML (OS1 ADR 0371 P3-2 `83c234b3`).
+ * Validate that a URL inside provider-returned Google Search suggestion chips
+ * targets an approved Google Search / Vertex grounding host over strict HTTPS
+ * with no userinfo (OS1 WKL-30).
+ */
+export declare function isAllowedSearchSuggestionHref(raw: string | null | undefined): boolean;
+/**
+ * Strip active content, event handlers, script URLs, non-Google phishing links,
+ * and remote CSS loads from provider-returned Google Search suggestion HTML
+ * (OS1 ADR 0371 P3-2 `83c234b3` + WKL-30 host allowlist).
  */
 export declare function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string;
 /** Per-flag arity metadata for pflag-style CLI vetting (OS1 Release 0381 `9134d575`). */

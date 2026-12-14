@@ -16,6 +16,7 @@
 import type { CanvasState, Item } from "./model.js";
 import type { LogEntry } from "./ops.js";
 import type { NodeLease, PresenceSession, PresenceViewport } from "./protocol.js";
+import { type OutputRole } from "./output-mode.js";
 /** Serialization detail level: full context graph or compact navigation index. */
 type ContextGraphMode = "full" | "nav";
 /** Options accepted by {@link buildContextGraph}. */
@@ -58,6 +59,8 @@ interface ContextGraphItem {
         meaning: string;
         notes?: string;
     };
+    /** Explicit Output Mode role (`primary` | `deliverable` | `work`; OS1 ADR 0374). */
+    outputRole?: OutputRole;
     failure?: string;
     leasedByHandle?: string;
     isStation?: boolean;

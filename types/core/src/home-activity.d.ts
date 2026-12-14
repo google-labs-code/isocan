@@ -131,3 +131,88 @@ export declare function parseCollapsedIds(raw: string | null | undefined): strin
 export declare function serializeCollapsedIds(ids: readonly string[]): string;
 /** Toggle one group ID in an immutable collapsed-IDs list. */
 export declare function toggleCollapsedId(ids: readonly string[], id: string): string[];
+/** Hard cap of active proactive `"prepared"` canvases per account (OS1 ADR 0373 B3). */
+export declare const MAX_PREPARED_CANVASES = 2;
+/** Exhaustive autonomous proactive trigger kinds permitted in v1 (ADR 0373 B4). */
+export declare const CHIEF_TRIGGER_KINDS: readonly ["morning_brief", "task_completion", "canvas_hygiene"];
+/** Exhaustive Global Thread routing shapes (ADR 0373 B2). */
+export declare const GLOBAL_TASK_ROUTES: readonly ["inline_qa", "foreground_canvas", "background_canvas"];
+/** Actions that ALWAYS require explicit user click confirmation and fail closed in autonomous runs (ADR 0373 B6). */
+export declare const AUTONOMY_CONFIRM_ACTIONS: readonly ["send_external_message", "share_canvas", "write_external_doc", "archive_canvas"];
+/** Return active `"prepared"` canvases capped at {@link MAX_PREPARED_CANVASES} in recency order. */
+export declare function selectPreparedShelfCanvases<T extends Pick<Canvas, "id" | "updatedAt" | "createdAt" | "properties">>(canvases: readonly T[]): T[];
+/** True when a proactive job may create another `"prepared"` canvas without exceeding {@link MAX_PREPARED_CANVASES}. */
+export declare function canAddPreparedCanvas(canvases: readonly Pick<Canvas, "id" | "properties">[]): boolean;
+/** Deliverable target resolved by {@link resolveDeliverableLink}. */
+interface DeliverableLinkResolution {
+    readonly primaryUrl: string;
+    readonly primaryLabel: string;
+    readonly kind: "site" | "workspace" | "output" | "focus" | "canvas";
+    readonly canvasUrl: string;
+}
+/**
+ * Link-first deliverable resolver (OS1 ADR 0373 B5): prioritizes direct usable
+ * outputs before the raw canvas so notifications and summaries open the finished
+ * deliverable in one click:
+ * 1. Published standalone site / prototype URL (`https:`)
+ * 2. Primary linked Google Doc / Slides URL (`https:`)
+ * 3. Canvas Output Mode URL (`?view=output`, when `outputModeEnabled` is true)
+ * 4. Focused primary artifact deep link
+ * 5. Canvas URL fallback
+ */
+export declare function resolveDeliverableLink(opts: {
+    readonly canvasUrl: string;
+    readonly siteUrl?: string | null;
+    readonly workspaceUrl?: string | null;
+    readonly focusItemUrl?: string | null;
+    readonly outputModeEnabled?: boolean;
+}): DeliverableLinkResolution;
+/**
+ * Enforce the Chief-of-Staff autonomy boundary (OS1 ADR 0373 B6): external
+ * non-owner messages, canvas sharing, external doc edits, and canvas archiving
+ * fail closed in autonomous runs unless backed by an explicit user click
+ * confirmation token bound to `(action, targetId, actorId)`.
+ */
+export declare function evaluateChiefAutonomyAction(opts: {
+    readonly action: string;
+    readonly autonomous: boolean;
+    readonly targetId: string;
+    readonly actorId: string;
+    readonly confirmation?: {
+        readonly action: string;
+        readonly targetId: string;
+        readonly actorId: string;
+        readonly confirmedByClick: boolean;
+    } | null;
+}): {
+    readonly allowed: true;
+} | {
+    readonly allowed: false;
+    readonly reason: "confirmation_required" | "confirmation_mismatch";
+};
+/** Quiet-hours window configuration (OS1 ADR 0373 B6). */
+interface QuietHoursWindow {
+    readonly enabled: boolean;
+    /** Hour of day `[0..23]` when quiet hours begin. */
+    readonly startHour: number;
+    /** Hour of day `[0..23]` when quiet hours end. */
+    readonly endHour: number;
+}
+/** True when `localHour` (`0..23`) falls inside an enabled quiet-hours window (supports midnight wrap). */
+export declare function isWithinQuietHours(window: QuietHoursWindow | null | undefined, localHour: number): boolean;
+/**
+ * Calm notification batching rule (OS1 ADR 0373 B6): immediate outbound pings
+ * may fire only for `task_completion` and blocking `agent_question` events, and
+ * non-blocking pings generated during quiet hours defer to the morning brief.
+ */
+export declare function shouldSendImmediatePing(opts: {
+    readonly eventKind: "task_completion" | "agent_question" | "morning_brief" | "hygiene_digest" | "proactive_suggestion";
+    readonly quietHours?: QuietHoursWindow | null;
+    readonly localHour?: number;
+    /** True when the user is already active on the target canvas (presence-mute). */
+    readonly activeOnCanvas?: boolean;
+}): {
+    readonly sendNow: boolean;
+    readonly reason: "deliver" | "batched_to_brief" | "deferred_quiet_hours" | "presence_muted";
+};
+export {};
