@@ -285,6 +285,286 @@ export function formatCameraPose(pose: CameraPose): string {
   return `${round(pose.azimuth)},${round(pose.elevation)},${round(pose.distance)}`;
 }
 
+/** Maximum reference inputs accepted by a 3D model build (photo, silhouette, depth, normals, masks; OS1 ADR 0371). */
+export const MODEL3D_MAX_INPUTS = 6;
+
+/** Hard overall deadline (ms) for server-side Make 3D GLB builds (OS1 `33bf15b7`). */
+export const MAKE3D_DEADLINE_MS = 120_000;
+
+/** Maximum concurrent server-side Make 3D builds per instance (OS1 `33bf15b7`). */
+export const MAKE3D_MAX_CONCURRENT_BUILDS = 2;
+
+/**
+ * Official NB3 rainbow depth palette anchors from near (0) to far (1)
+ * (OS1 ADR 0371 `b3db9f22`).
+ */
+const DEPTH_RAINBOW_ANCHORS: readonly (readonly [number, number, number, number])[] = [
+  [0, 0, 0, 0.0],       // near: black
+  [128, 0, 255, 0.16],  // violet
+  [0, 0, 255, 0.32],    // blue
+  [0, 255, 255, 0.48],  // cyan
+  [0, 255, 0, 0.64],    // green
+  [255, 255, 0, 0.78],  // yellow
+  [255, 0, 0, 0.90],    // red
+  [255, 255, 255, 1.0], // far: white
+];
+
+/**
+ * Decode an NB3 rainbow depth pixel `(r, g, b)` onto `[0, 1]` by nearest point
+ * on the anchor polyline (OS1 ADR 0371 `b3db9f22`).
+ */
+export function decodeDepthRainbowPixel(r: number, g: number, b: number): number {
+  let bestDistSq = Infinity;
+  let bestT = 0;
+  for (let i = 0; i < DEPTH_RAINBOW_ANCHORS.length - 1; i++) {
+    const [r0, g0, b0, t0] = DEPTH_RAINBOW_ANCHORS[i]!;
+    const [r1, g1, b1, t1] = DEPTH_RAINBOW_ANCHORS[i + 1]!;
+    const dr = r1 - r0;
+    const dg = g1 - g0;
+    const db = b1 - b0;
+    const lenSq = dr * dr + dg * dg + db * db;
+    const proj = lenSq > 0 ? Math.max(0, Math.min(1, ((r - r0) * dr + (g - g0) * dg + (b - b0) * db) / lenSq)) : 0;
+    const pr = r0 + proj * dr;
+    const pg = g0 + proj * dg;
+    const pb = b0 + proj * db;
+    const distSq = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestT = t0 + proj * (t1 - t0);
+    }
+  }
+  return bestT;
+}
+
+/**
+ * Decode an NB3 surface-normal pixel via `R=(1-nx)/2, G=(1+ny)/2, B=(1+nz)/2`
+ * into a unit-length 3D normal vector (OS1 ADR 0371).
+ */
+export function decodeNormalMapPixel(
+  r: number,
+  g: number,
+  b: number,
+): { readonly nx: number; readonly ny: number; readonly nz: number } {
+  const nx = 1 - (2 * r) / 255;
+  const ny = (2 * g) / 255 - 1;
+  const nz = (2 * b) / 255 - 1;
+  const mag = Math.hypot(nx, ny, nz);
+  if (mag <= 1e-6) return { nx: 0, ny: 0, nz: 1 };
+  return { nx: nx / mag, ny: ny / mag, nz: nz / mag };
+}
+
+/** Input grid for building a deterministic relief GLB mesh (OS1 ADR 0371 `b3db9f22`). */
+export interface ReliefGlbInput {
+  /** Grid columns (>= 2, <= 256). */
+  readonly width: number;
+  /** Grid rows (>= 2, <= 256). */
+  readonly height: number;
+  /** Normalized `[0, 1]` height samples in row-major order (`width * height`). */
+  readonly heights: ArrayLike<number>;
+  /** Physical width of the mesh in scene units (default `1.0`). */
+  readonly widthUnits?: number;
+  /** Relief depth amplitude in scene units (default `0.2`). */
+  readonly depthScale?: number;
+  /** Optional embedded PNG texture bytes (`image/png`, self-contained in BIN chunk). */
+  readonly pngTexture?: Uint8Array;
+}
+
+function pad4(n: number): number {
+  return (n + 3) & ~3;
+}
+
+/**
+ * Minimal, dependency-free glTF 2.0 binary (`GLB`) relief mesh writer
+ * (OS1 ADR 0371 `b3db9f22`): converts a height grid (and optional embedded PNG
+ * texture) into a self-contained GLB validated with `parseGlbHeader`, with zero
+ * headless browser or Three.js dependencies.
+ */
+export function buildReliefGlb(input: ReliefGlbInput): Uint8Array {
+  const cols = Math.trunc(input.width);
+  const rows = Math.trunc(input.height);
+  if (cols < 2 || rows < 2 || cols > 256 || rows > 256) {
+    throw new Error(`relief grid dimensions must be between 2x2 and 256x256 (got ${cols}x${rows})`);
+  }
+  const vertexCount = cols * rows;
+  if (input.heights.length < vertexCount) {
+    throw new Error(`relief heights length (${input.heights.length}) is smaller than ${cols}x${rows}`);
+  }
+  const widthUnits = input.widthUnits && Number.isFinite(input.widthUnits) && input.widthUnits > 0 ? input.widthUnits : 1.0;
+  const heightUnits = widthUnits * (rows / cols);
+  const depthScale = input.depthScale !== undefined && Number.isFinite(input.depthScale) ? input.depthScale : 0.2;
+
+  const positions = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+
+  for (let row = 0; row < rows; row++) {
+    const v = row / (rows - 1);
+    const y = (0.5 - v) * heightUnits;
+    for (let col = 0; col < cols; col++) {
+      const u = col / (cols - 1);
+      const x = (u - 0.5) * widthUnits;
+      const idx = row * cols + col;
+      const rawH = Number(input.heights[idx] ?? 0);
+      const clampedH = Number.isFinite(rawH) ? Math.max(0, Math.min(1, rawH)) : 0;
+      const z = clampedH * depthScale;
+
+      positions[idx * 3] = x;
+      positions[idx * 3 + 1] = y;
+      positions[idx * 3 + 2] = z;
+      uvs[idx * 2] = u;
+      uvs[idx * 2 + 1] = v;
+
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (z < minZ) minZ = z;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      if (z > maxZ) maxZ = z;
+    }
+  }
+
+  const quadCount = (cols - 1) * (rows - 1);
+  const indices = new Uint32Array(quadCount * 6);
+  let ptr = 0;
+  for (let row = 0; row < rows - 1; row++) {
+    for (let col = 0; col < cols - 1; col++) {
+      const a = row * cols + col;
+      const b = a + 1;
+      const c = a + cols;
+      const d = c + 1;
+      indices[ptr++] = a;
+      indices[ptr++] = c;
+      indices[ptr++] = b;
+      indices[ptr++] = b;
+      indices[ptr++] = c;
+      indices[ptr++] = d;
+    }
+  }
+
+  const posBytes = new Uint8Array(positions.buffer, positions.byteOffset, positions.byteLength);
+  const uvBytes = new Uint8Array(uvs.buffer, uvs.byteOffset, uvs.byteLength);
+  const idxBytes = new Uint8Array(indices.buffer, indices.byteOffset, indices.byteLength);
+  const texBytes = input.pngTexture && input.pngTexture.byteLength > 0 ? input.pngTexture : null;
+
+  const posOffset = 0;
+  const uvOffset = pad4(posOffset + posBytes.byteLength);
+  const idxOffset = pad4(uvOffset + uvBytes.byteLength);
+  const texOffset = pad4(idxOffset + idxBytes.byteLength);
+  const binByteLength = pad4(texOffset + (texBytes ? texBytes.byteLength : 0));
+
+  const binChunk = new Uint8Array(binByteLength);
+  binChunk.set(posBytes, posOffset);
+  binChunk.set(uvBytes, uvOffset);
+  binChunk.set(idxBytes, idxOffset);
+  if (texBytes) binChunk.set(texBytes, texOffset);
+
+  const bufferViews: Array<Record<string, unknown>> = [
+    { buffer: 0, byteOffset: posOffset, byteLength: posBytes.byteLength, target: 34962 },
+    { buffer: 0, byteOffset: uvOffset, byteLength: uvBytes.byteLength, target: 34962 },
+    { buffer: 0, byteOffset: idxOffset, byteLength: idxBytes.byteLength, target: 34963 },
+  ];
+  if (texBytes) {
+    bufferViews.push({ buffer: 0, byteOffset: texOffset, byteLength: texBytes.byteLength });
+  }
+
+  const gltf: Record<string, unknown> = {
+    asset: { version: "2.0", generator: "@isocan/model3d relief-writer" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: "relief" }],
+    meshes: [
+      {
+        name: "relief",
+        primitives: [
+          {
+            attributes: { POSITION: 0, TEXCOORD_0: 1 },
+            indices: 2,
+            ...(texBytes ? { material: 0 } : {}),
+          },
+        ],
+      },
+    ],
+    buffers: [{ byteLength: binByteLength }],
+    bufferViews,
+    accessors: [
+      {
+        bufferView: 0,
+        componentType: 5126,
+        count: vertexCount,
+        type: "VEC3",
+        min: [minX, minY, minZ],
+        max: [maxX, maxY, maxZ],
+      },
+      {
+        bufferView: 1,
+        componentType: 5126,
+        count: vertexCount,
+        type: "VEC2",
+      },
+      {
+        bufferView: 2,
+        componentType: 5125,
+        count: indices.length,
+        type: "SCALAR",
+      },
+    ],
+  };
+
+  if (texBytes) {
+    gltf.images = [{ bufferView: 3, mimeType: "image/png" }];
+    gltf.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }];
+    gltf.textures = [{ sampler: 0, source: 0 }];
+    gltf.materials = [
+      {
+        name: "relief-surface",
+        pbrMetallicRoughness: {
+          baseColorTexture: { index: 0 },
+          metallicFactor: 0.0,
+          roughnessFactor: 0.85,
+        },
+        doubleSided: true,
+      },
+    ];
+  }
+
+  const rawJson = new TextEncoder().encode(JSON.stringify(gltf));
+  const jsonPaddedLen = pad4(rawJson.byteLength);
+  const jsonChunk = new Uint8Array(jsonPaddedLen);
+  jsonChunk.fill(0x20); // glTF 2.0 §4.4 requires space padding on JSON chunk
+  jsonChunk.set(rawJson, 0);
+
+  const totalLength = 12 + 8 + jsonPaddedLen + 8 + binByteLength;
+  const glb = new Uint8Array(totalLength);
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+
+  // 12-byte GLB header
+  view.setUint32(0, GLB_MAGIC, true);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, totalLength, true);
+
+  // JSON chunk header + payload
+  view.setUint32(12, jsonPaddedLen, true);
+  view.setUint32(16, GLB_JSON_CHUNK_TYPE, true);
+  glb.set(jsonChunk, 20);
+
+  // BIN chunk header + payload
+  const binHeaderOffset = 20 + jsonPaddedLen;
+  view.setUint32(binHeaderOffset, binByteLength, true);
+  view.setUint32(binHeaderOffset + 4, GLB_BIN_CHUNK_TYPE, true);
+  glb.set(binChunk, binHeaderOffset + 8);
+
+  const check = parseGlbHeader(glb);
+  if (!check.valid) {
+    throw new Error(`generated relief GLB failed validation: ${check.error ?? "unknown error"}`);
+  }
+  return glb;
+}
+
 /**
  * **The record both surfaces register** (Open Stitch phase 3).
  *

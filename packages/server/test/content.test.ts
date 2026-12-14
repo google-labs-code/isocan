@@ -202,6 +202,28 @@ describe("invariant 1: the app origin after the extraction is the app origin bef
     expect(app.headers.get("content-security-policy")).toBe("sandbox allow-scripts");
   });
 
+  it("serves SVG blobs as attachments under strict sandbox CSP on both origins (OS1 ADR 0371)", async () => {
+    const up = await fetch(`${base}/api/projects/prj_1/blobs`, {
+      method: "POST",
+      headers: { "Content-Type": "image/svg+xml", "X-Isocan-Filename": "diagram.svg", ...badge.headers },
+      body: '<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>',
+    });
+    expect(up.status).toBe(200);
+    const { blobHash } = (await up.json()) as { blobHash: string };
+    const appRes = await fetch(`${base}/api/projects/prj_1/blobs/${blobHash}`, { headers: badge.headers });
+    expect(appRes.status).toBe(200);
+    expect(appRes.headers.get("content-disposition")).toBe(`attachment; filename="${blobHash}.svg"`);
+    expect(appRes.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+    );
+    const contentRes = await fetch(`${daemon.contentBase}/api/projects/prj_1/blobs/${blobHash}`);
+    expect(contentRes.status).toBe(200);
+    expect(contentRes.headers.get("content-disposition")).toBe(`attachment; filename="${blobHash}.svg"`);
+    expect(contentRes.headers.get("content-security-policy")).toBe(
+      "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+    );
+  });
+
   it("the served app CSP carries frame-src naming the content base, while CONTENT_CSP keeps connect-src 'none'", async () => {
     const page = await fetch(`${base}/`, { headers: badge.headers });
     expect(page.status).toBe(200);

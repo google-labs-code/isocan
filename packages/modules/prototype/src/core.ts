@@ -448,6 +448,30 @@ export function buildPrototypeOverflowMenu(opts: {
   return out;
 }
 
+/** Build adherence mode for frame-first prototypes (OS1 ADR 0371 G5 Amendment). */
+export type PrototypeAdherenceMode = "standard" | "faithful";
+
+const FAITHFUL_SCREEN_NOTE_RE = /\bmatch\s+(?:this|the)\s+(?:screen|frame|mockup|image)\b|\bfaithful\b/i;
+
+/**
+ * Derive prototype adherence mode from input image notes without adding extra
+ * tool schema fields (OS1 ADR 0371 G5 Amendment): when any image input carries
+ * a note asking to `"match this screen"`, mark the build `"faithful"`.
+ */
+export function resolvePrototypeAdherenceMode(
+  inputs: readonly { readonly kind?: string; readonly note?: string }[] | null | undefined,
+): PrototypeAdherenceMode {
+  if (!inputs || inputs.length === 0) return "standard";
+  for (const input of inputs) {
+    if (!input) continue;
+    const isImage = !input.kind || input.kind === "image" || input.kind === "drawing";
+    if (isImage && typeof input.note === "string" && FAITHFUL_SCREEN_NOTE_RE.test(input.note)) {
+      return "faithful";
+    }
+  }
+  return "standard";
+}
+
 export const prototypeModule: CoreModule = {
   name: "@isocan/prototype",
   propertyKeys: [
