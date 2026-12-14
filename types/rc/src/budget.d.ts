@@ -22,7 +22,9 @@ import type { RcAgentRow } from "./rows.js";
  * because a turn is the unit it already counts (`gateTurn`'s ceiling), and
  * reads dollars from the one place a harness reports them: ACP's
  * `usage_update`, whose `cost` the adapter may or may not send. A harness
- * that sends none is bounded by turns alone, and the room says so.
+ * that sends tokens and no dollars is priced from those tokens at standard
+ * list (`rates.ts`), and the room says the number was priced. A harness
+ * that sends neither is bounded by turns alone, and the room says so.
  *
  * Pure: the room gathers, this decides, and the words are here so the
  * thread and the narration say the same thing.
@@ -31,9 +33,13 @@ type Budget = NonNullable<RcAgentRow["budget"]>;
 /** What one run has spent so far, kept under the room's state. */
 export interface RunSpend {
     turns: number;
-    /** Dollars the harness reported, summed over the run's turns; null while
-     *  no turn has reported any. */
+    /** Dollars the harness reported, or that were priced from its tokens,
+     *  summed over the run's turns; null while no turn has produced a figure. */
     usd: number | null;
+    /** True when any dollar in this run was priced from reported tokens at
+     *  standard list, rather than taken from a harness cost. Absent on a run
+     *  written before the field: treated as not priced. */
+    priced?: boolean;
     /** The run's own session — a run starts fresh, and resumes only itself. */
     session: string | null;
     /** The cap was met and the thread was told, so it is not told twice. */
@@ -47,8 +53,9 @@ export declare function runKeyOf(thread: {
 } | null | undefined, commentId: string | null): string;
 /** Which cap a run has met, or null while it may take another turn. */
 export declare function capMet(spend: RunSpend, budget: Budget): "turns" | "usd" | null;
-/** "2 of 6 turns, $0.12 of $0.40" — or, with no dollars reported, the turns
- *  and the sentence that says why there is no second number. */
+/** "2 of 6 turns, $0.12 of $0.40" — or, when the dollars were priced from
+ *  tokens, that sentence plus where the price came from. With no dollars
+ *  at all, the turns and the sentence that says why there is no second number. */
 export declare function spendWords(spend: RunSpend, budget: Budget, harness: string): string;
 /** The one line the thread reads when a run stops at its cap. */
 export declare function capLine(name: string, cap: "turns" | "usd", spend: RunSpend, budget: Budget): string;

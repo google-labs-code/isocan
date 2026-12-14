@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 import type { Actor, ActorBindingRecord, ActorClaimOp, Canvas, CanvasSnapshotResponse, CreateSessionResponse, LogEntry, Operation, ParkAdvanceRequest, ParkClaimRequest, ParkClaimResponse, ParkDeliveredRequest, PostOpResponse, RcAsk, RcHoldRequest, RcHoldResponse, UpdateSessionRequest, WatchLogRequest, WatchLogResponse } from "../../core/src/index.js";
+import { type TokenCharge } from "./rates.js";
 import { type GuardLimits } from "./guards.js";
 import type { RcAgentRow } from "./rows.js";
 /**
@@ -103,6 +104,10 @@ export interface RoomTurnEvent {
     /** `kind: "usage"`: the dollars this turn has cost so far, when the
      *  harness reports a cost (ACP's `usage_update`). */
     usd?: number;
+    /** `kind: "usage"`: per-model token lines when the harness reported
+     *  tokens and no dollars. Priced here; a line that cannot be priced
+     *  leaves the turn with no dollar figure. */
+    tokens?: TokenCharge[];
 }
 /** What runs one turn: the shape `AcpAgentProcess` has. */
 export interface RoomAdapter {

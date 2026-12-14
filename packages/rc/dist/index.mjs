@@ -4924,7 +4924,7 @@ function humanizeToolStatus(rawTitle, canvasItems) {
 init_src();
 
 // packages/rc/src/budget.ts
-var freshRun = () => ({ turns: 0, usd: null, session: null, said: false });
+var freshRun = () => ({ turns: 0, usd: null, priced: false, session: null, said: false });
 function runKeyOf(thread, commentId) {
   if (thread && !thread.main) return thread.id;
   return commentId ?? thread?.id ?? "none";
@@ -4937,11 +4937,82 @@ function capMet(spend, budget) {
 var dollars = (n) => `$${n.toFixed(2)}`;
 function spendWords(spend, budget, harness) {
   const turns = budget.turnsPerRun !== void 0 ? `${spend.turns} of ${budget.turnsPerRun} turns` : `${spend.turns} ${spend.turns === 1 ? "turn" : "turns"}`;
-  if (spend.usd !== null) return `${turns}, ${dollars(spend.usd)}${budget.usdPerRun !== void 0 ? ` of ${dollars(budget.usdPerRun)}` : ""}`;
+  if (spend.usd !== null) {
+    const money = `${dollars(spend.usd)}${budget.usdPerRun !== void 0 ? ` of ${dollars(budget.usdPerRun)}` : ""}`;
+    const priced = spend.priced ? `, priced from the tokens ${harness} reported, at standard list price` : "";
+    return `${turns}, ${money}${priced}`;
+  }
   return `${turns}; ${harness} reports no spend, so turns are the only bound`;
 }
 function capLine(name, cap, spend, budget) {
   return cap === "usd" ? `${name} stopped at its budget \u2014 ${dollars(spend.usd ?? 0)} of ${dollars(budget.usdPerRun ?? 0)} for this run. Ask again in a new thread for a new run.` : `${name} stopped at its budget \u2014 ${spend.turns} of ${budget.turnsPerRun} turns for this run. Ask again in a new thread for a new run.`;
+}
+
+// packages/rc/src/rates.ts
+var rate = (input, cached, write30m, output) => ({
+  input,
+  cached,
+  write30m,
+  output
+});
+var RATES = {
+  "gpt-6.2-astra": rate(8, 0.4, 10, 40),
+  "gpt-6.2-sol": rate(2, 0.1, 2.5, 10),
+  "gpt-6-astra": rate(10, 1, 12.5, 50),
+  "gpt-6.1-sol": rate(2, 0.1, 2.5, 10),
+  "gpt-6.1-terra": rate(1, 0.05, 1.25, 5),
+  "gpt-6-luna": rate(0.1, 0.01, 0.125, 0.5),
+  "gpt-6-sol": rate(2, 0.2, 2.5, 10),
+  "gpt-5.6-sol": rate(5, 0.5, 6.25, 30),
+  "gpt-5.6-terra": rate(2, 0.2, 2.5, 12),
+  "gpt-5.6-luna": rate(0.2, 0.02, 0.25, 1.2),
+  "gpt-5.5": rate(5, 0.5, null, 30),
+  "gpt-5.5-pro": rate(30, null, null, 180),
+  "gpt-5.4": rate(2.5, 0.25, null, 15),
+  "gpt-5.4-pro": rate(30, null, null, 180),
+  "gpt-5.4-mini": rate(0.75, 0.075, null, 4.5),
+  "gpt-5.4-nano": rate(0.2, 0.02, null, 1.25),
+  "gpt-5.2": rate(1.75, 0.175, null, 14),
+  "gpt-5.2-pro": rate(21, null, null, 168),
+  "gpt-5.1": rate(1.25, 0.125, null, 10),
+  "gpt-5": rate(1.25, 0.125, null, 10),
+  "gpt-5-mini": rate(0.25, 0.025, null, 2),
+  "gpt-5-nano": rate(0.05, 5e-3, null, 0.4),
+  "gpt-5-pro": rate(15, null, null, 120),
+  "gpt-4.1": rate(2, 0.5, null, 8),
+  "gpt-4.1-mini": rate(0.4, 0.1, null, 1.6),
+  "gpt-4o": rate(2.5, 1.25, null, 10),
+  "gpt-4o-mini": rate(0.15, 0.075, null, 0.6),
+  "o3-pro": rate(20, null, null, 80),
+  "o3": rate(2, 0.5, null, 8)
+};
+function modelKey(model) {
+  let id = model.trim().toLowerCase().replace(/\[.*?]$/, "");
+  const slash = id.lastIndexOf("/");
+  if (slash >= 0) id = id.slice(slash + 1);
+  return id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+}
+var countable = (n) => typeof n === "number" && Number.isFinite(n) && n >= 0;
+function priceLine(line) {
+  const priced = RATES[modelKey(line.model)];
+  if (!priced) return null;
+  const { inputTokens, cachedReadTokens, cachedWriteTokens, outputTokens } = line;
+  if (!countable(inputTokens) || !countable(cachedReadTokens) || !countable(cachedWriteTokens) || !countable(outputTokens)) return null;
+  if (cachedReadTokens > 0 && priced.cached === null) return null;
+  if (cachedWriteTokens > 0 && priced.write30m === null) return null;
+  const cached = priced.cached ?? 0;
+  const write = priced.write30m === null ? 0 : priced.write30m * 2;
+  return (inputTokens * priced.input + cachedReadTokens * cached + cachedWriteTokens * write + outputTokens * priced.output) / 1e6;
+}
+function priceTurn(lines) {
+  if (lines.length === 0) return null;
+  let total = 0;
+  for (const line of lines) {
+    const priced = priceLine(line);
+    if (priced === null) return null;
+    total += priced;
+  }
+  return total;
 }
 
 // packages/rc/src/room.ts
@@ -5564,13 +5635,19 @@ async function room(deps, life, announce, onLeave) {
         session.sessionId,
         summonsPrompt(p.title, record2.actor.name, { reason, entries: flagged }, summonsContext),
         (event) => {
-          if (event.kind === "usage" && typeof event.usd === "number" && spend && budget) {
-            turnUsd = Math.max(turnUsd ?? 0, event.usd);
-            spend.usd = (usdBefore ?? 0) + turnUsd;
-            if (!cancelled && capMet(spend, budget) === "usd") {
-              cancelled = true;
-              say(`at its budget mid-turn \u2014 ${spendWords(spend, budget, harness.harness)}; stopping the turn`);
-              agent?.cancel?.(session.sessionId);
+          if (event.kind === "usage" && spend && budget) {
+            const reported = typeof event.usd === "number" ? event.usd : null;
+            const fromTokens = reported === null && event.tokens ? priceTurn(event.tokens) : null;
+            const next = reported ?? fromTokens;
+            if (next !== null) {
+              turnUsd = Math.max(turnUsd ?? 0, next);
+              spend.usd = (usdBefore ?? 0) + turnUsd;
+              if (fromTokens !== null) spend.priced = true;
+              if (!cancelled && capMet(spend, budget) === "usd") {
+                cancelled = true;
+                say(`at its budget mid-turn \u2014 ${spendWords(spend, budget, harness.harness)}; stopping the turn`);
+                agent?.cancel?.(session.sessionId);
+              }
             }
           }
           if (event.kind === "permission") say(`permission ${event.detail}`);
