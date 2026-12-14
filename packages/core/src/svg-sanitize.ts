@@ -43,6 +43,8 @@ const MAX_ELEMENTS = 50_000;
 const MAX_DEPTH = 64;
 /** Maximum expanded `<use>` instances permitted before rejecting a billion-laughs SVG bomb (OS1 WKL-29). */
 export const SVG_MAX_USE_EXPANSIONS = 256;
+/** Maximum expanded SVG element nodes across all `<use>` clones (OS1 `e37a6af0` P2-3). */
+export const SVG_MAX_USE_EXPANDED_NODES = 200_000;
 /** Maximum nested `<use>` reference chain depth (OS1 WKL-29). */
 const SVG_MAX_USE_DEPTH = 8;
 
@@ -296,10 +298,12 @@ export function sanitizeSvg(input: string): string | null {
   let elements = 0;
   let overflow = false;
   const out: string[] = [];
-  // Track `<element id="...">` -> nested `<use href="#target">` edges to catch
-  // cyclic or exponential `<use>` billion-laughs expansion bombs (OS1 WKL-29).
+  // Track `<element id="...">` -> nested `<use href="#target">` edges and
+  // direct subtree node counts to catch cyclic, exponential, or wide-clone
+  // `<use>` billion-laughs expansion bombs (OS1 WKL-29 + `e37a6af0` P2-3).
   const definedIds = new Set<string>();
   const useEdgesByOwner = new Map<string, string[]>();
+  const subtreeNodesByOwner = new Map<string, number>();
   const rootUseTargets: string[] = [];
   const ownerIdStack: string[] = [];
 
@@ -316,6 +320,9 @@ export function sanitizeSvg(input: string): string | null {
     if (++elements > MAX_ELEMENTS || depth > MAX_DEPTH) {
       overflow = true;
       return;
+    }
+    for (const ownerId of ownerIdStack) {
+      subtreeNodesByOwner.set(ownerId, (subtreeNodesByOwner.get(ownerId) ?? 0) + 1);
     }
 
     const attrs: string[] = [];
@@ -353,19 +360,23 @@ export function sanitizeSvg(input: string): string | null {
       attrs.push(`${canonicalAttr}="${escAttr(value)}"`);
     }
 
-    if (nodeId) definedIds.add(nodeId);
+    if (nodeId) {
+      definedIds.add(nodeId);
+      if (!subtreeNodesByOwner.has(nodeId)) subtreeNodesByOwner.set(nodeId, 1);
+    }
     if (useTargetId) {
       if (ownerIdStack.length === 0) {
         rootUseTargets.push(useTargetId);
       } else {
-        for (const ownerId of ownerIdStack) {
-          let list = useEdgesByOwner.get(ownerId);
-          if (!list) {
-            list = [];
-            useEdgesByOwner.set(ownerId, list);
-          }
-          list.push(useTargetId);
+        // Attach `<use>` to its immediate enclosing `id` owner so nested `<g id="a"><g id="b"><use/></g></g>`
+        // does not double-count, while still propagating up via `ownerIdStack` when outer `<g>` has direct `<use>`.
+        const immediateOwner = ownerIdStack[ownerIdStack.length - 1]!;
+        let list = useEdgesByOwner.get(immediateOwner);
+        if (!list) {
+          list = [];
+          useEdgesByOwner.set(immediateOwner, list);
         }
+        list.push(useTargetId);
       }
     }
 
@@ -385,27 +396,34 @@ export function sanitizeSvg(input: string): string | null {
   walk(root, 0);
   if (overflow) return null;
 
-  // Reject cyclic or exponential `<use>` expansion chains (OS1 WKL-29).
+  // Reject cyclic, exponential, or wide-subtree `<use>` expansion chains (OS1 WKL-29 + `e37a6af0` P2-3).
   let totalUseExpansions = 0;
-  const memoCost = new Map<string, number>();
+  let totalExpandedNodes = elements;
+  const memoCost = new Map<string, { instances: number; nodes: number }>();
   const visiting = new Set<string>();
-  const measureUseTarget = (targetId: string, chainDepth: number): number | null => {
+  const measureUseTarget = (
+    targetId: string,
+    chainDepth: number,
+  ): { instances: number; nodes: number } | null => {
     if (chainDepth > SVG_MAX_USE_DEPTH) return null;
     if (visiting.has(targetId)) return null; // cycle
     const cached = memoCost.get(targetId);
     if (cached !== undefined) return cached;
     visiting.add(targetId);
-    let cost = 1;
+    let instances = 1;
+    let nodes = subtreeNodesByOwner.get(targetId) ?? 1;
     const refs = useEdgesByOwner.get(targetId) ?? [];
     for (const ref of refs) {
       const sub = measureUseTarget(ref, chainDepth + 1);
       if (sub === null) return null;
-      cost += sub;
-      if (cost > SVG_MAX_USE_EXPANSIONS) return null;
+      instances += sub.instances;
+      nodes += sub.nodes;
+      if (instances > SVG_MAX_USE_EXPANSIONS || nodes > SVG_MAX_USE_EXPANDED_NODES) return null;
     }
     visiting.delete(targetId);
-    memoCost.set(targetId, cost);
-    return cost;
+    const result = { instances, nodes };
+    memoCost.set(targetId, result);
+    return result;
   };
   for (const id of definedIds) {
     if (!useEdgesByOwner.has(id)) continue;
@@ -414,8 +432,14 @@ export function sanitizeSvg(input: string): string | null {
   for (const target of rootUseTargets) {
     const cost = measureUseTarget(target, 1);
     if (cost === null) return null;
-    totalUseExpansions += cost;
-    if (totalUseExpansions > SVG_MAX_USE_EXPANSIONS) return null;
+    totalUseExpansions += cost.instances;
+    totalExpandedNodes += cost.nodes;
+    if (
+      totalUseExpansions > SVG_MAX_USE_EXPANSIONS ||
+      totalExpandedNodes > SVG_MAX_USE_EXPANDED_NODES
+    ) {
+      return null;
+    }
   }
 
   return out.join("");

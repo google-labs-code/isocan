@@ -1185,6 +1185,62 @@ export function evaluateVoiceBellAction(item: {
   return { allowed: true };
 }
 
+/* -------------------------------------------------------------------------- */
+/* Live Voice recall resilience & Private Whisper Mode (ADRs 0377 & 0378)     */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * HTTP status codes from memory recall endpoints that are **non-fatal** for an
+ * active Live Voice call (OS1 ADR 0377 Phase 0 `cb6dec13`): a declined scope or
+ * empty personal profile must return a graceful tool response rather than
+ * calling `stop()` and disconnecting Live mid-sentence.
+ */
+export function isNonFatalVoiceRecallStatus(status: number): boolean {
+  return status === 400 || status === 403 || status === 404;
+}
+
+/** Private Whisper Mode policy when persistent Live Voice crosses onto a shared canvas (OS1 ADR 0378 D6B). */
+interface WhisperModeState {
+  readonly keepConnected: boolean;
+  readonly whisperMode: boolean;
+  readonly broadcastToCollaborators: boolean;
+  readonly writeCanvasReceipts: boolean;
+}
+
+/**
+ * Evaluate ADR 0378 D6B Private Whisper Mode: entering a shared canvas while
+ * Live Voice is active keeps the owner's Live call connected in private whisper
+ * mode without broadcasting speech or leaking private receipts into the shared
+ * canvas.
+ */
+export function evaluateWhisperMode(opts: {
+  readonly liveActive: boolean;
+  readonly isSharedCanvas: boolean;
+}): WhisperModeState {
+  if (!opts.liveActive) {
+    return {
+      keepConnected: false,
+      whisperMode: false,
+      broadcastToCollaborators: false,
+      writeCanvasReceipts: false,
+    };
+  }
+  if (opts.isSharedCanvas) {
+    return {
+      keepConnected: true,
+      whisperMode: true,
+      broadcastToCollaborators: false,
+      writeCanvasReceipts: false,
+    };
+  }
+  return {
+    keepConnected: true,
+    whisperMode: false,
+    broadcastToCollaborators: false,
+    writeCanvasReceipts: true,
+  };
+}
+
 /**
  * Guard BOTH `bell_act` and `bell_dismiss` voice controls (OS1 WKL-06):
  * permission, Careful Mode draft, and approval Bell cards may never be acted on

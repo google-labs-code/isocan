@@ -108,15 +108,20 @@ function register(host: CliHost): void {
     .command("search <query>")
     .description("Search admitted canvases with 3-way RRF (k=60) within CONTEXT_BUDGETS.history")
     .option("--limit <n>", "maximum hits to return")
+    .option("--kind <kind>", "partition to search (project|personal|all)")
     .option("--canvas <canvas>")
     .action(
-      host.run(async (query: string, opts: { limit?: string; canvas?: string }, cmd: Command) => {
+      host.run(async (query: string, opts: { limit?: string; kind?: string; canvas?: string }, cmd: Command) => {
+        if (opts.kind && !["project", "personal", "all"].includes(opts.kind)) {
+          throw new Error("--kind must be project, personal, or all");
+        }
         const ctx = await host.ctxOf(cmd);
         const canvas = await host.resolveCanvas(ctx);
         const answer = await ctx.client.moduleRequest<MemorySearchResponse>("POST", MEMORY_SEARCH_ROUTE, {
           canvasId: canvas.id,
           query,
           ...(opts.limit !== undefined ? { limit: Number(opts.limit) } : {}),
+          ...(opts.kind ? { kind: opts.kind as "project" | "personal" | "all" } : {}),
           actor: ctx.actor,
         });
         if (ctx.json) return host.printJson(answer);
@@ -282,8 +287,9 @@ export const memoryCli: CliModule = {
       inputSchema: {
         query: z.string().trim().min(1).describe("Search query across admitted canvases."),
         limit: z.number().int().positive().max(25).optional().describe("Maximum number of hits to return."),
+        kind: z.enum(["project", "personal", "all"]).optional().describe("Partition filter: project, personal, or all."),
       },
-      run: async ({ query, limit }: { query: string; limit?: number }, host) => {
+      run: async ({ query, limit, kind }: { query: string; limit?: number; kind?: "project" | "personal" | "all" }, host) => {
         const canvas = await host.canvas();
         return canvas.ctx.client.moduleRequest<MemorySearchResponse>(
           "POST",
@@ -292,6 +298,7 @@ export const memoryCli: CliModule = {
             canvasId: canvas.id,
             query,
             ...(limit !== undefined ? { limit } : {}),
+            ...(kind ? { kind } : {}),
             actor: canvas.ctx.actor,
           },
           host.signal,

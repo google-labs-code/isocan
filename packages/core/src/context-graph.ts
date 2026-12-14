@@ -27,6 +27,11 @@ import { summarizeOp } from "./work-visible.ts";
 import { instructionsItem, instructionsSummary } from "./instructions.ts";
 import { formatCanonLine, readPinRole } from "./pin-roles.ts";
 import { readOutputRole, type OutputRole } from "./output-mode.ts";
+import {
+  resolveRecentComposeFocus,
+  type ComposeFocusHint,
+  type ComposerCaretRecord,
+} from "./compose-caret.ts";
 
 /**
  * **Context Graph serializer** (Open Stitch Phase 2A, OS1 `src/graph.ts` &
@@ -62,6 +67,10 @@ interface ContextGraphOptions {
   selection?: readonly string[] | undefined;
   /** Optional decoded Markdown content of the canvas's `INSTRUCTIONS.md` item. */
   instructionsText?: string | undefined;
+  /** Optional recent composer caret record for IDs-only `COMPOSE CURSOR` hints (OS1 ADR 0382 D10). */
+  composeCaret?: ComposerCaretRecord | null | undefined;
+  /** Clock override for deterministic caret freshness evaluation. */
+  nowMs?: number | undefined;
 }
 
 /** One typed item node inside a {@link ContextGraph}. */
@@ -161,6 +170,8 @@ export interface ContextGraph {
   suggestedFreeRegions: FreeRegion[];
   /** Formatted CANON reference lines for pinned items (OS1 ADR 0366). */
   canon?: string[] | undefined;
+  /** IDs-only recent composer cursor hint (never contains draft text; OS1 ADR 0382 D10). */
+  composeFocus?: ComposeFocusHint | undefined;
   /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
   instructions?: {
     itemId: string;
@@ -515,6 +526,15 @@ export function buildContextGraph(
       }
     : undefined;
 
+  const visibleIds = new Set(visibleContentItems.map((i) => i.id));
+  const kindById = new Map(graphItems.map((i) => [i.id, i.kind]));
+  const composeFocus = resolveRecentComposeFocus({
+    caret: opts.composeCaret,
+    visibleItemIds: visibleIds,
+    itemKindById: kindById,
+    ...(opts.nowMs !== undefined ? { nowMs: opts.nowMs } : {}),
+  });
+
   return {
     mode,
     canvas: {
@@ -535,6 +555,7 @@ export function buildContextGraph(
     recentActivity,
     suggestedFreeRegions,
     ...(canon.length > 0 ? { canon } : {}),
+    ...(composeFocus ? { composeFocus } : {}),
     ...(instructions ? { instructions } : {}),
   };
 }
@@ -552,6 +573,12 @@ export function renderContextGraph(graph: ContextGraph): string {
 
   if (graph.selection.length > 0) {
     lines.push(`Selection: ${graph.selection.join(", ")}`);
+  }
+
+  if (graph.composeFocus) {
+    lines.push(
+      `COMPOSE CURSOR: ${graph.composeFocus.itemId} (${graph.composeFocus.kind} · ${graph.composeFocus.field})`,
+    );
   }
 
   if (graph.instructions) {

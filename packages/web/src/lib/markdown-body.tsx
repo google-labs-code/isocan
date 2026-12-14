@@ -74,15 +74,24 @@ interface Resolver {
   canvasId: string | null;
   prefix: string;
   careful: boolean;
+  /** Force all images (including canvas assets) to render as click-to-open links on `/share` or clipped cards (OS1 `d28bdfd2`). */
+  linkOnlyImages: boolean;
 }
-const ResolveIn = createContext<Resolver>({ resolve: () => null, canvasId: null, prefix: "", careful: false });
+const ResolveIn = createContext<Resolver>({
+  resolve: () => null,
+  canvasId: null,
+  prefix: "",
+  careful: false,
+  linkOnlyImages: false,
+});
 
 function MarkdownImage({ node: _node, ...props }: ComponentProps<"img"> & ExtraProps) {
-  const { resolve, canvasId, careful } = useContext(ResolveIn);
-  if (!props.src || props.src.startsWith("data:")) return <img {...props} />;
+  const { resolve, canvasId, careful, linkOnlyImages } = useContext(ResolveIn);
+  if (!props.src) return <img {...props} />;
+  if (props.src.startsWith("data:")) return <img {...props} />;
   const resource = resolve(props.src);
   if (!resource || resource.kind === "external") {
-    if (careful && /^https?:\/\//i.test(props.src)) {
+    if ((careful || linkOnlyImages) && /^https?:\/\//i.test(props.src)) {
       return (
         <a
           href={props.src}
@@ -97,7 +106,17 @@ function MarkdownImage({ node: _node, ...props }: ComponentProps<"img"> & ExtraP
     }
     return <img {...props} />;
   }
-  if (resource.kind === "item" && resource.mimeType.startsWith("image/") && canvasId) return <img {...props} src={blobUrl(canvasId, resource.blobHash)} />;
+  if (resource.kind === "item" && resource.mimeType.startsWith("image/") && canvasId) {
+    const src = blobUrl(canvasId, resource.blobHash);
+    if (linkOnlyImages) {
+      return (
+        <a href={src} target="_blank" rel="noopener noreferrer" className="markdown-external-image-link">
+          {props.alt ? `[Image: ${props.alt}]` : `[Image]`}
+        </a>
+      );
+    }
+    return <img {...props} src={src} />;
+  }
   return <img alt={props.alt} title={`Image unavailable on this canvas: ${props.src}`} className="markdown-resource-missing" />;
 }
 
@@ -144,6 +163,7 @@ export default function MarkdownBody({
   attention,
   plain = false,
   careful,
+  linkOnlyImages = false,
 }: {
   children: string;
   attention?: AttentionDocument | undefined;
@@ -153,6 +173,8 @@ export default function MarkdownBody({
   breaks?: boolean | undefined;
   rehypePlugins?: PluggableList | undefined;
   careful?: boolean | undefined;
+  /** Keep `/share` and clipped markdown cards link-only for images (OS1 `d28bdfd2`). */
+  linkOnlyImages?: boolean | undefined;
 }) {
   /**
    * **Subscribed to the canvas only once a link here needs it** (26 Sep 2026).
@@ -210,7 +232,7 @@ export default function MarkdownBody({
         )
       : false);
   const content = plain ? <span style={{ whiteSpace: "pre-wrap" }}>{children}</span> : (
-    <ResolveIn.Provider value={{ resolve, canvasId, prefix, careful: carefulMode }}>
+    <ResolveIn.Provider value={{ resolve, canvasId, prefix, careful: carefulMode, linkOnlyImages }}>
       <ReactMarkdown
         remarkPlugins={breaks ? BREAKS_PLUGINS : PLUGINS}
         urlTransform={safeUrlTransform}

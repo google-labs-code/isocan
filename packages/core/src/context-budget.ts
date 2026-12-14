@@ -32,17 +32,125 @@ export const CONTEXT_BUDGETS = {
 
 type MemoryTier = keyof typeof CONTEXT_BUDGETS;
 
-/** Five facets for personal observations on a person's private "About you" canvas. */
+/** Six facets for the Living User Model on a person's private "About you" canvas (OS1 ADR 0377 P2). */
 export const MEMORY_FACETS = [
   "identity_and_domains",
+  "goals_and_active_bets",
   "problem_solving_and_cognition",
+  "social_and_communication",
   "quality_and_taste_bar",
-  "workflow_and_modality_patterns",
-  "collaboration_intuition",
+  "skills_and_growth_edges",
 ] as const;
 
-/** Union of the five personal memory facet keys. */
+/** Union of the six personal memory facet keys. */
 export type MemoryFacet = (typeof MEMORY_FACETS)[number];
+
+const MEMORY_FACET_SET: ReadonlySet<string> = new Set(MEMORY_FACETS);
+const LEGACY_FACET_MAP: ReadonlyMap<string, MemoryFacet> = new Map([
+  ["workflow_and_modality_patterns", "quality_and_taste_bar"],
+  ["collaboration_intuition", "social_and_communication"],
+]);
+
+/**
+ * Normalize a personal memory facet key to the 6-facet Living User Model
+ * (OS1 ADR 0377 P2), remapping legacy 5-facet keys cleanly.
+ */
+export function normalizeMemoryFacet(raw: string | null | undefined): MemoryFacet | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (MEMORY_FACET_SET.has(trimmed)) return trimmed as MemoryFacet;
+  return LEGACY_FACET_MAP.get(trimmed);
+}
+
+/** Minimum distinct sessions before a style habit may enter automatically (OS1 ADR 0377 P7). */
+export const AUTO_HABIT_MIN_SESSIONS = 3;
+
+/** Opt-in candid coaching intensity levels (OS1 ADR 0377 P6). */
+export const COACHING_INTENSITIES = ["off", "gentle", "candid"] as const;
+type CoachingIntensity = (typeof COACHING_INTENSITIES)[number];
+
+/** Two-tier consent status for learned personalization rules (OS1 ADR 0377 P7). */
+type PreferenceTrustTier = "auto_habit" | "pending_confirmation" | "confirmed";
+
+/** Category of a candidate learned preference (OS1 ADR 0377 P7). */
+type PreferenceCategory =
+  | "style_habit"
+  | "goal"
+  | "hard_constraint"
+  | "growth_edge"
+  | "character_dial";
+
+/** One situational `"when X -> do Y"` collaboration rule inside Tier-0 `<working_agreement>` (OS1 ADR 0377 P3). */
+interface WorkingAgreementRule {
+  readonly id?: string;
+  readonly when: string;
+  readonly then: string;
+  readonly trustTier: PreferenceTrustTier;
+  readonly sessionCount?: number;
+}
+
+/**
+ * Classify a learned preference under ADR 0377 P7 two-tier trust & consent:
+ * - Core goals, hard constraints, growth edges, and character dial changes
+ *   ALWAYS land as `"pending_confirmation"` unless explicitly confirmed.
+ * - Style habits become `"auto_habit"` only after corroboration across
+ *   `>= AUTO_HABIT_MIN_SESSIONS` (3) distinct sessions.
+ */
+export function classifyPreferenceTrustTier(opts: {
+  readonly category: PreferenceCategory;
+  readonly sessionCount: number;
+  readonly confirmedByUser?: boolean;
+}): PreferenceTrustTier {
+  if (opts.confirmedByUser) return "confirmed";
+  if (opts.category !== "style_habit") return "pending_confirmation";
+  return opts.sessionCount >= AUTO_HABIT_MIN_SESSIONS ? "auto_habit" : "pending_confirmation";
+}
+
+const VOICE_CHATTER_EXACT_RE =
+  /^(?:no|nope|nah|yes|yeah|yep|ok|okay|sure|thanks|thank you|got it|sounds good|no worries|never mind|nevermind|all good|cool|great|nice|please|use it|make it|do it)[.!?, ]*$/i;
+const DURABLE_PREFERENCE_SIGNAL_RE =
+  /\b(?:prefer|always|never|avoid|default to|don't ever|do not ever|keep .* concise|keep .* brief|format as|write in|speak in|push back|call out)\b/i;
+
+/**
+ * Filter implicit preference capture so casual voice chatter (`"No worries..."`,
+ * bare `"no"`, `"please"`, `"use"`) is never saved as a learned preference
+ * (OS1 ADR 0377 Phase 0 `cb6dec13`).
+ */
+export function shouldSaveImplicitPreference(utterance: string | null | undefined): boolean {
+  if (typeof utterance !== "string") return false;
+  const trimmed = utterance.trim().replace(/\s+/g, " ");
+  if (trimmed.length < 14 || trimmed.length > 280) return false;
+  if (VOICE_CHATTER_EXACT_RE.test(trimmed)) return false;
+  if (/^(?:no worries|all good|sounds good|yeah no|oh no)\b/i.test(trimmed)) return false;
+  return DURABLE_PREFERENCE_SIGNAL_RE.test(trimmed);
+}
+
+/**
+ * Render active Tier-0 `<working_agreement>` guidance for Chat/Live prompts
+ * (OS1 ADR 0377 P3/P6/P7). Excludes `"pending_confirmation"` rules until
+ * explicitly accepted by the user.
+ */
+export function formatWorkingAgreementPrompt(opts: {
+  readonly rules: readonly WorkingAgreementRule[];
+  readonly coachingIntensity?: CoachingIntensity;
+  readonly userRole?: string;
+}): string {
+  const active = opts.rules.filter(
+    (r) => (r.trustTier === "confirmed" || r.trustTier === "auto_habit") && r.when.trim() && r.then.trim(),
+  );
+  const lines: string[] = [];
+  if (opts.userRole?.trim()) {
+    lines.push(`Role: ${opts.userRole.trim()}`);
+  }
+  if (opts.coachingIntensity && opts.coachingIntensity !== "off") {
+    lines.push(`Coaching: ${opts.coachingIntensity}`);
+  }
+  for (const rule of active) {
+    lines.push(`- When ${rule.when.trim()} -> ${rule.then.trim()}`);
+  }
+  if (lines.length === 0) return "";
+  return `<working_agreement>\n${lines.join("\n")}\n</working_agreement>`;
+}
 
 /** Structured working-profile entry kind (OS1 Chief-of-Staff Stage 1). */
 type WorkingProfileKind = "objective" | "constraint" | "decision";
