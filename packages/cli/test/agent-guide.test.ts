@@ -172,6 +172,14 @@ describe("`--agent-help <word>`", () => {
     expect(got.out).toMatch(/^\(`teleport` is taught in topic `homes`/);
   });
 
+  it("surfaces data-sticky in the cold-start index and routes `--agent-help data-sticky` to `present`", () => {
+    expect(coldStart(guideTopics(modules))).toContain("data-sticky");
+    const got = agentHelp("data-sticky", modules);
+    expect(got.code).toBe(0);
+    expect(got.out).toMatch(/^\(`data-sticky` is taught in topic `present`/);
+    expect(got.out).toContain("`data-sticky`");
+  });
+
   it("finds a module's topic by its verb", () => {
     expect(agentHelp("map", modules).out).toContain("## Mind maps");
   });

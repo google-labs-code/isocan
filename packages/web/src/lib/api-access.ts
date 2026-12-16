@@ -152,11 +152,22 @@ export function createBar(
 // dialog drive these; `isocan space` and `isocan share --space` drive the
 // same routes, spelled once in core. A space is at the home, like a grant.
 
+function currentBrowserActorId(): string | undefined {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem("isocan.identity") : null;
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as { id?: unknown };
+    return typeof parsed?.id === "string" && parsed.id.trim() !== "" ? parsed.id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The spaces this badge may see — made by an actor it claims, or named by
  * a live row it satisfies — each with its `canvasIds`, which the canvas list
  * joins to `GET /api/projects`. A badge admitted to one canvas sees none. */
-export function listSpaces(signal?: AbortSignal): Promise<SpacesResponse> {
-  return request("GET", SPACES_ROUTE, undefined, signal);
+export function listSpaces(signal?: AbortSignal, actorId?: string): Promise<SpacesResponse> {
+  return request("GET", spaceActingRoute(SPACES_ROUTE, actorId ?? currentBrowserActorId()), undefined, signal);
 }
 
 export function createSpace(name: string, actorId?: string): Promise<SpaceResponse> {

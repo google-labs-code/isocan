@@ -368,7 +368,7 @@ export interface HomeConnection {
   holds(canvasId: string, signal?: AbortSignal): Promise<boolean>;
   seen(actor?: Actor, canvasId?: string, signal?: AbortSignal): Promise<SeenMarksResponse>;
   markSeen(canvasId: string, seq: number, actor?: Actor): Promise<SeenResponse>;
-  spaces(): Promise<SpacesResponse>;
+  spaces(actorId?: string): Promise<SpacesResponse>;
   createSpace(name: string, actor?: Actor): Promise<SpaceResponse>;
   renameSpace(spaceId: string, name: string, actor?: Actor): Promise<SpaceResponse>;
   deleteSpace(spaceId: string, actor?: Actor): Promise<SpaceCanvasResponse>;
@@ -2068,8 +2068,8 @@ export class HomeLink implements HomeConnection {
   // the home checks the actor is among this badge's claims and then asks
   // `own` of that person. Reads carry nothing — a space is about badges.
 
-  spaces(): Promise<SpacesResponse> {
-    return this.api<SpacesResponse>("GET", SPACES_ROUTE);
+  spaces(actorId?: string): Promise<SpacesResponse> {
+    return this.api<SpacesResponse>("GET", spaceActingRoute(SPACES_ROUTE, actorId));
   }
 
   async createSpace(name: string, actor?: Actor): Promise<SpaceResponse> {

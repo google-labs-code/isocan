@@ -59,12 +59,37 @@ export const PURGE_HORIZONS = {
   exportRetentionDays: 90,
 } as const;
 
-/** The three, as the lines the verb prints — rendered by the home, so a
- * terminal running an older bundle still prints what this home's
- * infrastructure says today. */
-export function hostedPurgeHorizons(): PurgeHorizon[] {
-  const { bucketSoftDeleteDays, databaseRewindDays, exportRetentionDays } = PURGE_HORIZONS;
-  return [
+const NON_NEGATIVE_INT = /^\d+$/;
+
+/**
+ * Read the deployment's backup-export retention horizon in days from
+ * `ISOCAN_EXPORT_RETENTION_DAYS`. Defaults to `PURGE_HORIZONS.exportRetentionDays`
+ * when unset or malformed (failing honest rather than under-reporting), and
+ * returns `0` when a deployment configures no nightly export bucket.
+ */
+export function exportRetentionDaysFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+  warn: (message: string) => void = (message) => console.warn(message),
+): number {
+  const raw = env["ISOCAN_EXPORT_RETENTION_DAYS"]?.trim() ?? "";
+  if (raw === "") return PURGE_HORIZONS.exportRetentionDays;
+  const parsed = NON_NEGATIVE_INT.test(raw) ? Number(raw) : NaN;
+  if (!Number.isSafeInteger(parsed)) {
+    warn(
+      `isocan: ignoring invalid ISOCAN_EXPORT_RETENTION_DAYS=${JSON.stringify(env["ISOCAN_EXPORT_RETENTION_DAYS"])} (expected safe non-negative integer days)`,
+    );
+    return PURGE_HORIZONS.exportRetentionDays;
+  }
+  return parsed;
+}
+
+/** The horizons rendered by the home, so a terminal running an older bundle
+ * still prints what this home's infrastructure says today. */
+export function hostedPurgeHorizons(
+  exportRetentionDays: number = exportRetentionDaysFromEnv(),
+): PurgeHorizon[] {
+  const { bucketSoftDeleteDays, databaseRewindDays } = PURGE_HORIZONS;
+  const horizons: PurgeHorizon[] = [
     {
       kind: "bucket",
       days: bucketSoftDeleteDays,
@@ -79,12 +104,15 @@ export function hostedPurgeHorizons(): PurgeHorizon[] {
         `the database can be rewound ${databaseRewindDays} days (point-in-time recovery), ` +
         "then the log entries and blob records are gone",
     },
-    {
+  ];
+  if (exportRetentionDays > 0) {
+    horizons.push({
       kind: "exports",
       days: exportRetentionDays,
       sentence:
         `the nightly exports hold the op text for up to ${exportRetentionDays} days, ` +
         "then age out",
-    },
-  ];
+    });
+  }
+  return horizons;
 }

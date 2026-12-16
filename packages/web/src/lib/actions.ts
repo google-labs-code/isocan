@@ -18,7 +18,7 @@ import { isGroupItem, keyFor, stackToggle } from "@isocan/core";
 import { changeCanvasGroup, groupsEnabled, enterCanvasGroup, groupTask, openGroupCreation, openGroupMigration, openGroupAddition, selectParentGroup } from "./canvasgroups.ts";
 import type { NavigateFunction } from "react-router-dom";
 import type { Actor, AlignEdge } from "@isocan/core";
-import { groupArrangeAction, groupScopeRoots, alignMoves, canvasPath, deckPath, itemPath, modulePagePath, nodeCapabilitiesFor, workbenchItemPath } from "@isocan/core";
+import { deck, groupArrangeAction, groupScopeRoots, alignMoves, canvasPath, deckPath, itemPath, modulePagePath, nodeCapabilitiesFor, workbenchItemPath } from "@isocan/core";
 import { sendEchoed, setNotice, useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { chatHiddenNow, extensionPanelKey, openPanel } from "./panels.ts";
@@ -101,6 +101,24 @@ export const ACTIONS: readonly Action[] = [
   { id: "migrate-canvas-groups", name: "Preview group conversion…", group: "Canvas", available: (ctx) => onCanvas(ctx) && !groupsEnabled(), run: openGroupMigration },
   { id: "new-canvas-group", name: "New group", group: "Canvas", writes: true, available: onCanvas, run: () => openGroupCreation() },
   { id: "ungroup-selection", name: "Ungroup", keys: keyFor("Ungroup") ?? "", group: "Canvas", writes: true, available: (ctx) => ctx.selection.some((id) => { const item = useCanvasStore.getState().canvas?.items[id]; return item && isGroupItem(item); }), run: (ctx) => groupTask(() => changeCanvasGroup(ctx.canvasId!, ctx.actor, { kind: "ungroup", itemIds: ctx.selection.filter((id) => { const item = useCanvasStore.getState().canvas?.items[id]; return item && isGroupItem(item); }) })) },
+  {
+    id: "present-group",
+    name: "Present group",
+    hint: "present the selected group from its first slide",
+    keys: "↵",
+    group: "Open",
+    available: (ctx) => {
+      if (!onCanvas(ctx) || ctx.selection.length !== 1) return false;
+      const canvas = useCanvasStore.getState().canvas;
+      const item = canvas?.items[ctx.selection[0]!];
+      return !!canvas && !!item && isGroupItem(item) && deck(canvas, item.id).length > 0;
+    },
+    run: (ctx) => {
+      const canvas = useCanvasStore.getState().canvas;
+      const first = canvas ? deck(canvas, ctx.selection[0]!)[0] : undefined;
+      if (first) ctx.navigate(itemPath(ctx.canvasId!, first.id));
+    },
+  },
   { id: "enter-group", name: "Enter group", group: "Open", available: (ctx) => ctx.selection.length === 1 && !!useCanvasStore.getState().canvas?.items[ctx.selection[0]!] && isGroupItem(useCanvasStore.getState().canvas!.items[ctx.selection[0]!]!), run: (ctx) => enterCanvasGroup(ctx.selection[0]!) },
   { id: "parent-group", name: "Select parent group", group: "Open", available: (ctx) => ctx.selection.length === 1 && !!useCanvasStore.getState().canvas?.items[ctx.selection[0]!]?.containerId, run: (ctx) => selectParentGroup(ctx.selection[0]!) },
   { id: "add-to-group", name: "Add to group…", group: "Canvas", writes: true, available: (ctx) => onCanvas(ctx) && withSelection(ctx), run: (ctx) => openGroupAddition([...ctx.selection]) },
@@ -117,6 +135,21 @@ export const ACTIONS: readonly Action[] = [
     // The same popover the rail's one Add button opens: two doors to one
     // dialog, and the dialog reads what you give it.
     run: () => useUiStore.getState().setAdding("any"),
+  },
+  {
+    id: "copy-canvas",
+    name: "Copy canvas…",
+    hint: "make your own copy of this canvas with a new name",
+    group: "Canvas",
+    available: onCanvas,
+    run: (ctx) => {
+      if (!ctx.canvasId) return;
+      const record = useCanvasStore.getState().record;
+      useUiStore.getState().setCopyCanvasTarget({
+        canvasId: ctx.canvasId,
+        title: record?.title ?? "Untitled",
+      });
+    },
   },
   // ---- View ----
   {

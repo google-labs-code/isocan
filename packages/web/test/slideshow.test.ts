@@ -237,3 +237,22 @@ describe("full screen gives the slide the whole stage", () => {
     expect(fs).toContain('window.addEventListener("keydown", typingWake)');
   });
 });
+
+describe("groups present from their first slide on Enter and scope counters", () => {
+  it("pressing Enter on a selected group opens its first slide instead of entering scope", () => {
+    const canvasPage = readFileSync(
+      fileURLToPath(new URL("../src/pages/CanvasPage.tsx", import.meta.url)),
+      "utf8",
+    );
+    const enterBranch = canvasPage.slice(canvasPage.indexOf('e.key === "Enter" && ui.selectedItemIds.length === 1'));
+    expect(enterBranch.slice(0, 900)).toContain("deck(canvas!, chosen.id)[0]");
+    expect(enterBranch.slice(0, 900)).toContain("navigate(itemPath(canvasId!, first.id))");
+  });
+
+  it("Viewer and PhonePresenting scope their slide counter with deckForItem", () => {
+    for (const face of ["Viewer.tsx", "PhonePresenting.tsx"]) {
+      const text = readFileSync(fileURLToPath(new URL(`../src/components/${face}`, import.meta.url)), "utf8");
+      expect(text, face).toContain("deckForItem(canvas, itemId)");
+    }
+  });
+});

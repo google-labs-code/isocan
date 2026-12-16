@@ -20,10 +20,16 @@ import type { CanvasContents, Item } from "@isocan/core";
 import type { CliHost, CliModule } from "@isocan/cli/modulehost";
 import guideText from "../agent-guide.md";
 import {
+  IMAGE_BACKGROUNDS,
   IMAGE_GENERATE_ROUTE,
+  IMAGE_OPS,
+  IMAGE_SIZES,
   imageModule,
   validateImagePrompt,
+  type ImageBackground,
   type ImageGenerateResponse,
+  type ImageOp,
+  type ImageSize,
 } from "./core.ts";
 
 function resolveItemRef(canvas: CanvasContents, rawRef: string): Item {
@@ -43,6 +49,9 @@ function resolveItemRef(canvas: CanvasContents, rawRef: string): Item {
 interface ImageGenerateOpts {
   edit?: string;
   input?: string[];
+  op?: ImageOp;
+  size?: ImageSize;
+  background?: ImageBackground;
   model?: string;
   idempotencyKey?: string;
   canvas?: string;
@@ -71,6 +80,9 @@ function register(host: CliHost): void {
     .description("Generate a new image or edit an existing item in place")
     .option("--edit <item>", "existing image item to edit (stacks a new version)")
     .option("--input <item>", "reference item on this canvas (repeatable; supports item@vN)", collectInput, [])
+    .option("--op <op>", "studio image op (generate, edit, restyle, reframe, upscale, layers, depth, svg, ...)")
+    .option("--size <tier>", "output resolution tier (1K, 2K, 4K, 8K)")
+    .option("--background <mode>", "background mode (auto, opaque, transparent)")
     .option("--model <id>", "override the default image model")
     .option("--idempotency-key <key>", "optional deduplication key for retries")
     .option("--canvas <canvas>")
@@ -98,6 +110,9 @@ function register(host: CliHost): void {
           prompt: promptCheck.prompt,
           ...(editItem ? { editItem } : {}),
           ...(inputs ? { inputs } : {}),
+          ...(opts.op ? { op: opts.op } : {}),
+          ...(opts.size ? { size: opts.size } : {}),
+          ...(opts.background ? { background: opts.background } : {}),
           ...(opts.model?.trim() ? { model: opts.model.trim() } : {}),
           ...(opts.idempotencyKey?.trim() ? { idempotencyKey: opts.idempotencyKey.trim() } : {}),
           actor: ctx.actor,
@@ -120,20 +135,35 @@ export const imageCli: CliModule = {
       description:
         "Generate a single image on this canvas from a prompt, or pass `editItem` / `inputs` (supports `item@vN`) to edit or reference existing items. The same act as `isocan image`.",
       inputSchema: {
-        prompt: z.string().trim().min(1).describe("Prompt describing the image to generate or the edit to apply."),
-        editItem: z.string().trim().min(1).optional().describe("Optional item id or unique title to edit in place."),
-        inputs: z.array(z.string().trim().min(1)).max(6).optional().describe("Optional reference items on this canvas (supports item@vN)."),
-        model: z.string().trim().min(1).optional().describe("Optional image model id override."),
-        idempotencyKey: z.string().trim().min(1).optional().describe("Optional idempotency key to deduplicate retries."),
+        prompt: z.string().trim().min(1).describe("Prompt describing the image to generate or edit."),
+        editItem: z.string().trim().min(1).optional().describe("Item id or title to edit."),
+        inputs: z.array(z.string().trim().min(1)).max(6).optional().describe("Reference items (item@vN)."),
+        op: z.enum(IMAGE_OPS).optional().describe("NB3 studio op (version vs stack placement)."),
+        size: z.enum(IMAGE_SIZES).optional().describe("Resolution tier (1K..8K)."),
+        background: z.enum(IMAGE_BACKGROUNDS).optional().describe("Background mode."),
+        model: z.string().trim().min(1).optional().describe("Image model id override."),
+        idempotencyKey: z.string().trim().min(1).optional().describe("Deduplication key."),
       },
       run: async (
         {
           prompt,
           editItem,
           inputs,
+          op,
+          size,
+          background,
           model,
           idempotencyKey,
-        }: { prompt: string; editItem?: string; inputs?: string[]; model?: string; idempotencyKey?: string },
+        }: {
+          prompt: string;
+          editItem?: string;
+          inputs?: string[];
+          op?: ImageOp;
+          size?: ImageSize;
+          background?: ImageBackground;
+          model?: string;
+          idempotencyKey?: string;
+        },
         host,
       ) => {
         const promptCheck = validateImagePrompt(prompt);
@@ -158,6 +188,9 @@ export const imageCli: CliModule = {
             prompt: promptCheck.prompt,
             ...(resolvedEdit ? { editItem: resolvedEdit } : {}),
             ...(resolvedInputs ? { inputs: resolvedInputs } : {}),
+            ...(op ? { op } : {}),
+            ...(size ? { size } : {}),
+            ...(background ? { background } : {}),
             ...(model ? { model } : {}),
             ...(idempotencyKey ? { idempotencyKey } : {}),
             actor: canvas.ctx.actor,

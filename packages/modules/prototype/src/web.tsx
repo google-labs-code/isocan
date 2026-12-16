@@ -14,52 +14,27 @@
  * limitations under the License.
  */
 
-import { useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import type { InspectorFacts, WebModule } from "@isocan/core";
 import {
-  PROTOTYPE_BUILD_ROUTE,
   PROTOTYPE_PROPS,
   isMultiFilePrototypeItem,
   isPrototypeTier,
   prototypeModule,
-  type PrototypeBuildResponse,
 } from "./core.ts";
 
-export function PrototypeInspector({ canvasId, item, host }: InspectorFacts) {
+/**
+ * Prototype inspector panel (cleaned up per OS1 ADR 0365: retired standalone
+ * one-click Rebuild / tier-escalation button in favor of prompt/chat steering).
+ */
+export function PrototypeInspector({ item }: InspectorFacts) {
   const tierRaw = item.properties[PROTOTYPE_PROPS.tier];
   const prompt = item.properties[PROTOTYPE_PROPS.prompt];
   const multiFile = isMultiFilePrototypeItem(item);
   const sourcePath = item.properties[PROTOTYPE_PROPS.sourcePath] || item.properties["workbench.workspace"];
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
 
   if (!tierRaw && !multiFile) return null;
   const tier = isPrototypeTier(tierRaw) ? tierRaw : "quick";
-
-  async function onRebuild() {
-    if (busy || !prompt) return;
-    setBusy(true);
-    setProblem(null);
-    try {
-      const res = await fetch(PROTOTYPE_BUILD_ROUTE, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          canvasId,
-          itemId: item.id,
-          prompt,
-          tier,
-          actor: host.viewer,
-        }),
-      });
-      const body = (await res.json().catch(() => null)) as (Partial<PrototypeBuildResponse> & { error?: string }) | null;
-      if (!res.ok) throw new Error(body?.error ?? `rebuild failed (${res.status})`);
-    } catch (err) {
-      setProblem(err instanceof Error ? err.message : "Could not rebuild prototype.");
-    } finally {
-      setBusy(false);
-    }
-  }
 
   return (
     <section className="prototype-inspector" aria-label="Prototype details">
@@ -81,20 +56,10 @@ export function PrototypeInspector({ canvasId, item, host }: InspectorFacts) {
           </span>
         </div>
         {prompt ? <p style={{ margin: 0, opacity: 0.8 }}>{prompt}</p> : null}
-        {problem ? (
-          <p role="alert" style={{ margin: 0 }}>
-            {problem}
-          </p>
-        ) : null}
         {sourcePath ? (
           <p style={{ margin: 0, opacity: 0.75, fontFamily: "monospace", fontSize: "11px" }}>
             Source: {sourcePath}
           </p>
-        ) : null}
-        {prompt && tier !== "app" && !multiFile ? (
-          <button type="button" className="btn" disabled={busy} onClick={() => void onRebuild()}>
-            {busy ? "Rebuilding…" : "Rebuild"}
-          </button>
         ) : null}
       </div>
     </section>

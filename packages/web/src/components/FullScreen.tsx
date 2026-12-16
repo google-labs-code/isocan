@@ -392,10 +392,14 @@ export function FullScreen({
     let timer = 0;
     const rest = () => {
       clearTimeout(timer);
-      // Not while a menu in the bar is open (the Transition picker): somebody
-      // holding still to watch its preview is using the chrome, not done
-      // with it. Ask again on the next beat.
+      // Not while a menu or popover in the bar is open (Transition, Share,
+      // Profile, or Agent invite): somebody holding still to read or act is
+      // using the chrome, not done with it. Ask again on the next beat.
       if (document.querySelector('.fs-bar [role="menu"]')) {
+        timer = window.setTimeout(rest, REST_AFTER_MS);
+        return;
+      }
+      if (document.querySelector(".fs-bar .identity-popover")) {
         timer = window.setTimeout(rest, REST_AFTER_MS);
         return;
       }

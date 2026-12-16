@@ -369,14 +369,6 @@
   }
 }
 
-.shell-auth-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--pill-inset);
-  padding: var(--pill-inset) var(--pill-inset) var(--radius);
-}
-
 .shell-auth-pill {
   align-self: flex-start;
   border: 1px solid var(--line);

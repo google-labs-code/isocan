@@ -32,7 +32,7 @@ import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds, nextInLoop, reclaimKeyboard
  * every so many seconds, looping from the last slide to the first.
  */
 
-const slide = (id: string, x: number): Item =>
+const slide = (id: string, x: number, containerId?: string): Item =>
   ({
     id,
     title: id,
@@ -40,6 +40,7 @@ const slide = (id: string, x: number): Item =>
     y: 0,
     width: 100,
     height: 100,
+    ...(containerId ? { containerId } : {}),
     properties: {},
     reactions: {},
     versions: [],
@@ -92,6 +93,22 @@ describe("a deck left running", () => {
 
   it("has nowhere to go with one slide", () => {
     expect(nextInLoop(canvasOf([slide("acme-only", 0)]), "acme-only")).toBeNull();
+  });
+
+  it("loops inside the current group rather than jumping to another group", () => {
+    const group = (id: string): Item =>
+      ({ ...slide(id, 0), properties: { kind: "group" } }) as unknown as Item;
+    const grouped = canvasOf([
+      group("grp_a"),
+      slide("a-1", 0, "grp_a"),
+      slide("a-2", 150, "grp_a"),
+      group("grp_b"),
+      slide("b-1", 0, "grp_b"),
+      slide("b-2", 150, "grp_b"),
+    ]);
+    expect(nextInLoop(grouped, "b-1")?.id).toBe("b-2");
+    expect(nextInLoop(grouped, "b-2")?.id).toBe("b-1");
+    expect(nextInLoop(grouped, "a-2")?.id).toBe("a-1");
   });
 
   it("runs at ten seconds unless told otherwise, and only at a pace a deck can keep", () => {

@@ -15,6 +15,7 @@
  */
 
 import { cleanDisplayLine, type Actor, type CanvasContents, type ContextPiece, type CoreModule, type Item } from "@isocan/core";
+import { resolveStandalonePrototypeTarget, type StandalonePrototypeTarget } from "@isocan/core/careful";
 import type { CredentialRef } from "@isocan/core/keys";
 
 export const PROTOTYPE_PROPS = {
@@ -370,6 +371,105 @@ export function validateSelfContainedHtml(
   }
   const html = /^<!doctype\s+html>/i.test(candidate) ? candidate : `<!doctype html>\n${candidate}`;
   return { ok: true, html };
+}
+
+/** Re-export standalone prototype open-in-new-tab target resolution (OS1 Release 0369). */
+export { resolveStandalonePrototypeTarget, type StandalonePrototypeTarget };
+
+/** Canonical prototype device presets for the single Device dropdown (OS1 ADR 0365). */
+export const PROTOTYPE_DEVICE_PRESETS = [
+  { id: "desktop", label: "Desktop", width: 1280, height: 800 },
+  { id: "tablet", label: "Tablet", width: 820, height: 1180 },
+  { id: "mobile", label: "Mobile", width: 390, height: 844 },
+] as const;
+
+export type PrototypeDevicePresetId = (typeof PROTOTYPE_DEVICE_PRESETS)[number]["id"];
+
+/**
+ * 15-slot ready-state prototype toolbar order (OS1 ADR 0365):
+ * replaces scattered device buttons, Adherence, and one-click tier escalations
+ * (`Rebuild with Antigravity`, `Make a quick version`, `Develop`) with a
+ * single Device dropdown, Pin as, and conditional Overflow (`•••`) menu.
+ */
+export const PROTOTYPE_TOOLBAR_SLOTS = [
+  "drag",
+  "interact",
+  "reload",
+  "versions",
+  "device",
+  "responsive",
+  "design-review",
+  "omnilive",
+  "pin",
+  "remove-from-group",
+  "share",
+  "open-tab",
+  "expand",
+  "overflow",
+  "info",
+] as const;
+
+export interface PrototypeOverflowEntry {
+  readonly id: "show-terminal" | "copy-source-path" | "show-html" | "share-with-controls" | "expand-into-objects";
+  readonly label: string;
+}
+
+/**
+ * Compute conditional Overflow (`•••`) entries for a ready prototype toolbar
+ * (OS1 ADR 0365): omits `"Share with controls"` unless
+ * `experimentalPrototypeLiveControls` is explicitly enabled (`false` default),
+ * and never emits retired one-click tier escalation or Adherence actions.
+ */
+export function buildPrototypeOverflowMenu(opts: {
+  readonly hasTerminal?: boolean;
+  readonly hasSourcePath?: boolean;
+  readonly hasHtmlSource?: boolean;
+  readonly hasLiveControls?: boolean;
+  readonly experimentalPrototypeLiveControls?: boolean;
+  readonly canExpandIntoObjects?: boolean;
+  readonly isSharedCanvas?: boolean;
+}): PrototypeOverflowEntry[] {
+  const out: PrototypeOverflowEntry[] = [];
+  if (opts.hasTerminal && !opts.isSharedCanvas) {
+    out.push({ id: "show-terminal", label: "Show terminal" });
+  }
+  if (opts.hasSourcePath && !opts.isSharedCanvas) {
+    out.push({ id: "copy-source-path", label: "Copy source path" });
+  }
+  if (opts.hasHtmlSource) {
+    out.push({ id: "show-html", label: "Show HTML" });
+  }
+  if (opts.hasLiveControls && opts.experimentalPrototypeLiveControls === true) {
+    out.push({ id: "share-with-controls", label: "Share with controls" });
+  }
+  if (opts.canExpandIntoObjects && !opts.isSharedCanvas) {
+    out.push({ id: "expand-into-objects", label: "Expand into objects" });
+  }
+  return out;
+}
+
+/** Build adherence mode for frame-first prototypes (OS1 ADR 0371 G5 Amendment). */
+export type PrototypeAdherenceMode = "standard" | "faithful";
+
+const FAITHFUL_SCREEN_NOTE_RE = /\bmatch\s+(?:this|the)\s+(?:screen|frame|mockup|image)\b|\bfaithful\b/i;
+
+/**
+ * Derive prototype adherence mode from input image notes without adding extra
+ * tool schema fields (OS1 ADR 0371 G5 Amendment): when any image input carries
+ * a note asking to `"match this screen"`, mark the build `"faithful"`.
+ */
+export function resolvePrototypeAdherenceMode(
+  inputs: readonly { readonly kind?: string; readonly note?: string }[] | null | undefined,
+): PrototypeAdherenceMode {
+  if (!inputs || inputs.length === 0) return "standard";
+  for (const input of inputs) {
+    if (!input) continue;
+    const isImage = !input.kind || input.kind === "image" || input.kind === "drawing";
+    if (isImage && typeof input.note === "string" && FAITHFUL_SCREEN_NOTE_RE.test(input.note)) {
+      return "faithful";
+    }
+  }
+  return "standard";
 }
 
 export const prototypeModule: CoreModule = {

@@ -24,9 +24,9 @@
   border-radius: 50%; background: var(--card); transition: transform 120ms;
 }
 .share-switch.on .share-knob { transform: translateX(12px); }
-.share-link-text { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.share-link-text { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; flex: 1; min-width: 0; }
 .share-link-mode { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 5px; padding-left: 8px; }
-.share-link-mode .btn {
+.share-popover .share-link-mode .btn {
   display: block; flex: 1 1 auto; min-width: 0;
   text-align: center; white-space: normal;
   font-size: 12px; padding: 5px 8px;

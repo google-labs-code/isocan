@@ -99,11 +99,10 @@ export const MODELS: Readonly<Record<ModelRole, ModelEntry>> = {
   decisions: { id: "gemini-decision-1", fallbacks: ["gemini-4-hydrogen"], implemented: true, usedBy: "mode routing and closed-question decisions" },
   embedding: { id: "gemini-embedding-2", fallbacks: [], implemented: true, usedBy: "memory recall and search" },
   /**
-   * The moodboard's picture model: `mood.ts`'s `IMAGE_MODEL_DEFAULT`, Nano
-   * Banana 2.1, chosen from Google's price page on 16 Oct 2026 ($0.0336 an
-   * image; `mood.ts` keeps the price table). Pro is "Redraw in Pro", later.
+   * Default image model (OS1 ADR 0371 M1): Nano Banana 3 (`gemini-nano-banana-3`,
+   * GA on Vertex `global` 2026-12-08, also on AI Studio; $0.0336 at 1K).
    */
-  image: { id: "gemini-nano-banana-2.1", fallbacks: ["gemini-3-pro-image"], implemented: true, usedBy: "`isocan mood`, `POST /api/image`", legacyEnv: "ISOCAN_IMAGE_MODEL" },
+  image: { id: "gemini-nano-banana-3", fallbacks: ["gemini-3.1-flash-image", "gemini-3-pro-image"], implemented: true, usedBy: "`isocan mood`, `POST /api/image`", legacyEnv: "ISOCAN_IMAGE_MODEL" },
   video: { id: "gemini-omni-1.2-flash", fallbacks: ["veo-3.1-fast-generate-001"], implemented: true, usedBy: "`isocan video` clips" },
   music: { id: "lyria-3-clip-preview", fallbacks: ["lyria-3-pro-preview"], implemented: true, usedBy: "`isocan music` clips" },
   tts: { id: "gemini-3.8-flash-tts", fallbacks: ["gemini-3.1-flash-tts-preview"], implemented: true, usedBy: "`isocan speak` spoken lines" },
@@ -195,7 +194,7 @@ export const RETIRED_MODEL_ALIASES: Readonly<Record<string, string>> = {
   "gemini-3.7-flash": "gemini-4-hydrogen",
   "anthropic:claude-haiku-4-5-20251001": "gemini-4-neon",
   "claude-haiku-4-5-20251001": "gemini-4-neon",
-  "gemini-2.5-flash-image": "gemini-nano-banana-2.1",
+  "gemini-2.5-flash-image": "gemini-nano-banana-3",
   "gemini-omni-1.1-flash": "gemini-omni-1.2-flash",
   "veo-3.1-fast-generate-preview": "veo-3.1-fast-generate-001",
   "veo-3.1-lite-generate-preview": "veo-3.1-lite-generate-001",
@@ -481,4 +480,23 @@ export const LIVE_VISION_TRANSPORT: Readonly<Record<string, LiveVisionTransport>
 export function liveVisionTransportFor(modelId: string = MODELS.live.id): LiveVisionTransport {
   const bare = bareModelId(resolveRetiredModelAlias(modelId)).replace(/^models\//, "").toLowerCase();
   return LIVE_VISION_TRANSPORT[bare] ?? (bare.includes("3.8-live") ? "function_response" : "none");
+}
+
+/** Default ordered Vertex AI locations for image models without a per-model override (OS1 ADR 0371 M2). */
+const VERTEX_IMAGE_LOCATIONS = ["global", "us-central1"] as const;
+
+/**
+ * Per-model Vertex AI image locations (OS1 ADR 0371 M2): Nano Banana 3 is
+ * served on `global` only (regional endpoints return 404).
+ */
+export const VERTEX_IMAGE_LOCATIONS_BY_MODEL: Readonly<Record<string, readonly string[]>> = {
+  "gemini-nano-banana-3": ["global"],
+};
+
+/** Ordered Vertex AI locations an image model may be called in. */
+export function vertexImageLocations(modelId: string): readonly string[] {
+  const bare = bareModelId(resolveRetiredModelAlias(modelId)).replace(/^models\//, "").toLowerCase();
+  return Object.prototype.hasOwnProperty.call(VERTEX_IMAGE_LOCATIONS_BY_MODEL, bare)
+    ? VERTEX_IMAGE_LOCATIONS_BY_MODEL[bare]!
+    : VERTEX_IMAGE_LOCATIONS;
 }

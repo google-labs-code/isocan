@@ -43,6 +43,7 @@ import { AREA_KIND, DRAWING_KIND } from "@isocan/core";
 import { buildWelcomeItemAddOp, welcomeItemSpec } from "@isocan/core/welcome";
 import { PromptPill, PROMPT_FOLD_DELAY_MS, PROMPT_FOLDED_SIZE } from "../src/components/shell/PromptPill.tsx";
 import { AgentDock, AGENT_DOCK_GEOMETRY_KEY, isAgentDockIdle } from "../src/components/shell/AgentDock.tsx";
+import { NotificationBell } from "../src/components/shell/NotificationBell.tsx";
 import {
   SettingsShell,
   rankSettingsSearch,
@@ -311,8 +312,8 @@ describe("PromptPill (OS1 ADR 0214)", () => {
   });
 });
 
-describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
-  it("anchors opposite a side-docked prompt, toggles mutually exclusive accordions, and persists dragged geometry", async () => {
+describe("AgentDock & usePanelGeometry (OS1 ADR 0256 / ADR 0362 R3)", () => {
+  it("anchors opposite a side-docked prompt, toggles agent roster without Notifications drawer, and persists dragged geometry", async () => {
     expect(agentDockSideFor("bottom")).toBe("right");
     expect(agentDockSideFor("left")).toBe("right");
     expect(agentDockSideFor("right")).toBe("left");
@@ -331,7 +332,6 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
           actor,
           orientationTitle: "Acme Board",
           promptDock: "right",
-          notifications: [{ id: "n1", title: "Acme Bot asked a question", detail: "Approve header?" }],
           rows: [
             {
               actorId: "usr_bot",
@@ -351,17 +351,14 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
     expect(dock.dataset.side).toBe("left");
     expect(dock.dataset.openSection).toBe("none");
 
-    // Open Notifications accordion.
+    // Notifications accordion is retired to top-bar NotificationBell (ADR 0362 R3).
+    expect(host.querySelector('[aria-label="Notifications"]')).toBeNull();
+
+    // Open Agents accordion.
     const triggers = host.querySelectorAll<HTMLButtonElement>(".shell-agent-dock-trigger");
+    expect(triggers).toHaveLength(1);
     await act(async () => {
       triggers[0]!.click();
-    });
-    expect(dock.dataset.openSection).toBe("notifications");
-    expect(host.textContent).toContain("Acme Bot asked a question");
-
-    // Opening Agents collapses Notifications (mutually exclusive accordion).
-    await act(async () => {
-      triggers[1]!.click();
     });
     expect(dock.dataset.openSection).toBe("agents");
     expect(host.querySelector('[data-section="notifications"]')).toBeNull();
@@ -369,7 +366,7 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
 
     // Clicking Agents again collapses back to null.
     await act(async () => {
-      triggers[1]!.click();
+      triggers[0]!.click();
     });
     expect(dock.dataset.openSection).toBe("none");
 
@@ -394,7 +391,7 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
 
   it("hides itself when idle by default and renders when forceOpen is true (OS1 ADR 0350 Q2)", async () => {
     expect(
-      isAgentDockIdle({ rowCount: 0, notificationCount: 0, hasAuthWarning: false, openSection: null }),
+      isAgentDockIdle({ rowCount: 0, hasAuthWarning: false, openSection: null }),
     ).toBe(true);
 
     await act(async () => {
@@ -403,7 +400,6 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
           canvasId: "prj_acme",
           actor,
           rows: [],
-          notifications: [],
         }),
       );
     });
@@ -415,12 +411,70 @@ describe("AgentDock & usePanelGeometry (OS1 ADR 0256)", () => {
           canvasId: "prj_acme",
           actor,
           rows: [],
-          notifications: [],
           forceOpen: true,
         }),
       );
     });
     expect(host.querySelector(".shell-agent-dock")).toBeTruthy();
+  });
+});
+
+describe("NotificationBell (OS1 ADR 0362 R3)", () => {
+  it("peeks urgent needs-you items for 5s, pauses on hover, keeps routine completions silent, and clears unread on open", async () => {
+    vi.useFakeTimers();
+    const selected: string[] = [];
+    const dismissed: string[] = [];
+
+    await act(async () => {
+      root.render(
+        h(NotificationBell, {
+          notifications: [
+            { id: "n_urgent", title: "Acme Bot asked a question", detail: "Approve layout?", kind: "needs-you" },
+            { id: "n_done", title: "Export complete", kind: "task-complete" },
+          ],
+          onSelectNotification: (id) => selected.push(id),
+          onDismissNotification: (id) => dismissed.push(id),
+        }),
+      );
+    });
+
+    const trigger = host.querySelector<HTMLButtonElement>(".shell-bell-trigger")!;
+    expect(trigger.dataset.unread).toBe("2");
+
+    // Urgent needs-you item peeks immediately.
+    const peek = host.querySelector<HTMLElement>(".shell-bell-peek")!;
+    expect(peek.dataset.peekId).toBe("n_urgent");
+
+    // Hovering pauses the 5s auto-tuck.
+    await act(async () => {
+      peek.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(6_000);
+    });
+    expect(host.querySelector(".shell-bell-peek")).toBeTruthy();
+
+    // Leaving resumes timer and tucks after 5s.
+    await act(async () => {
+      peek.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(host.querySelector(".shell-bell-peek")).toBeNull();
+
+    // Opening the Bell clears unread badges while keeping rows until dismissed.
+    await act(async () => {
+      trigger.click();
+    });
+    expect(trigger.dataset.unread).toBe("0");
+    expect(host.querySelectorAll(".shell-bell-row")).toHaveLength(2);
+
+    const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss Export complete"]')!;
+    await act(async () => {
+      dismissBtn.click();
+    });
+    expect(dismissed).toEqual(["n_done"]);
   });
 });
 

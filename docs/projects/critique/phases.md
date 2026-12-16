@@ -13,12 +13,10 @@ Then two critics and the read, then the web's doors.
 **Phase citations name their project**: `critique phase 2`, never a bare
 "phase 2".
 
-**Where we are, 14 Oct 2026:** every phase is built. Phases 0, 2 and 3 are
-CLOSED; phases 1 and 4 are PART-DONE, each waiting on something only a
-person can supply. Phase 1 needs a harness that reports cost, to prove the
-dollar cap; Dion decides whether to install Claude Code's adapter. Phase 4
-needs a person to [walk it](../../verify/2026-10-14-critique-in-the-browser.md)
-in a browser. Nothing is waiting on code.
+**Where we are, 9 Dec 2026:** every phase is built. Phases 0, 1, 2 and 3 are
+CLOSED. Phase 4 is PART-DONE and needs a person to
+[walk it](../../verify/2026-10-14-critique-in-the-browser.md) in a browser.
+Nothing is waiting on code.
 
 ---
 
@@ -42,7 +40,7 @@ words.
 
 ## Phase 1 — One critic, asked
 
-**Status: PART-DONE.** 2026-10-14 — a real critic run on a synthetic Acme checkout left four pinned, typed notes and `critique done`, and the screen's version did not move; the dollar cap is unproven, because the harness walked reports no cost.
+**Status: CLOSED.** 2026-12-09 — on a scratch canvas, `critique #Checkout --by inevitable` with `isocan rc` on Codex left five pinned notes, each with a kind and a question, and the screen's version did not move. The run said `1 of 6 turns, $0.25 of $0.40, priced from the tokens codex reported, at standard list price`, inside the critic's budget. A priced turn past $0.40 cancels, and the next summons takes no turn.
 
 - The `critique.critic` template: `AGENTS.md` from the critic item, the note
   format, notes and nothing else, read the screen and not the thread.
@@ -134,9 +132,19 @@ person.
   login shell put the released `isocan` ahead of the one being tested.
 - **2026-10-14** — A critic's `turns per run` counts summons, not model
   steps, so one prompt with many tool calls fits in a single turn. A
-  harness that reports no cost (Codex) is bounded only by that and the
-  ten-minute turn ceiling. The dollar cap is read from ACP's
-  `usage_update.cost`, and it has not met a harness that sends one.
+  harness that reports no cost (Codex, that day) is bounded only by that
+  and the ten-minute turn ceiling. The dollar cap is read from ACP's
+  `usage_update.cost`, and it had not met a harness that sends one.
+- **2026-12-09** — Codex still sends no dollars. It does send the turn's
+  tokens on the prompt result, and the runner prices them at OpenAI's
+  standard list (read 2026-12-08). A cache write is priced at the 12-hour
+  rate, twice the 30-minute column, because the harness sends one write
+  count and does not say which. A USD cost, when one is sent, is the bill
+  and is not also priced. A model with no rate, or a used column that has
+  none, leaves the turn with no dollar figure, and the room says the
+  harness reported no spend. The walk reported $0.25 of $0.40. The stop
+  past the cap is the room's own test: 10,000 output tokens of gpt-6-astra
+  price to $0.50, the turn is cancelled, and the next summons takes none.
 - **2026-10-14** — A critic's colour is its actor's colour (`actor.setColor`,
   set when it is asked), so the pins wear it everywhere, outside the
   experiment. That is a fact about the actor, so it is not gated.
@@ -193,12 +201,9 @@ person.
   than running uncapped. dev.isocan.io follows CI; production moves with the
   `prod` tag, which is a person's step. Smaller: a refused `edit` has
   already uploaded its blob; the agent tray does not yet say "notes only".
-- **2026-10-14 — Open:** proving the dollar cap needs a harness that
-  reports cost. Claude Code's adapter (`@agentclientprotocol/claude-agent-acp`)
-  is not on this machine, and downloading it is Dion's call. A critic sees
-  only the screen's HTML: `canvas shot` renders a whole canvas, not one item.
-  The packs' "How it ranks" section talks about competition entries and
-  reads oddly in a critique brief.
+- **2026-10-14 — Open:** a critic sees only the screen's HTML: `canvas shot`
+  renders a whole canvas, not one item. The packs' "How it ranks" section
+  talks about competition entries and reads oddly in a critique brief.
 - **2026-10-14 — Open:** the browser has no roster: design-competition's web
   activation does not carry its contributions, so the critique phase 4
   Critics panel needs the roster from the CLI side or the daemon. And the

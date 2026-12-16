@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { deck, deckStep, type CanvasContents, type Item, type SlideDigit } from "@isocan/core";
+import { deckForItem, deckStep, type CanvasContents, type Item, type SlideDigit } from "@isocan/core";
 import { isTyping } from "./keys.ts";
 
 /**
@@ -67,7 +67,7 @@ export function autoAdvanceSeconds(value: unknown): number {
  * left running is a loop by asking. Null when there is nowhere else to go.
  */
 export function nextInLoop(canvas: CanvasContents, itemId: string): Item | null {
-  const next = deckStep(canvas, itemId, 1) ?? deck(canvas)[0] ?? null;
+  const next = deckStep(canvas, itemId, 1) ?? deckForItem(canvas, itemId)[0] ?? null;
   return next && next.id !== itemId ? next : null;
 }
 
