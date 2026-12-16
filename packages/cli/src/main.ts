@@ -26,6 +26,7 @@ import { registerModel } from "./model.ts";
 import { registerModels } from "./models.ts";
 import { registerJobs } from "./jobs.ts";
 import { registerTweak } from "./tweak.ts";
+import { registerColor } from "./color-cmd.ts";
 import { registerInstructions } from "./instructions.ts";
 import { registerWait } from "./wait-cmd.ts";
 import { registerRc } from "./rc-cmd.ts";
@@ -10581,6 +10582,8 @@ registerModels(program); // the model manifest, role by role: `models.ts` (Open 
 registerJobs(program, ctxOf); // home-polled async jobs: `jobs.ts` (Open Stitch phase 0.2)
 // ---------- live UI Devtools: `registerTweak`, in tweak.ts ----------
 registerTweak(program, ctxOf);
+// ---------- Dropper / chromatic resonance: `registerColor`, in color-cmd.ts (dropper phases 0–3) ----------
+registerColor(program, ctxOf);
 // ---------- canvas instructions (`INSTRUCTIONS.md`): `registerInstructions`, in instructions.ts ----------
 registerInstructions(program, ctxOf);
 

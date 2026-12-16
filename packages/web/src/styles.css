@@ -1525,6 +1525,34 @@ img { height: auto; }
   background: var(--accent-glow);
 }
 .item.peeked .item-titlebar { opacity: 1; }
+/* Dropper Chromatic X-Ray: matching nodes glow with a ΔE badge; non-matching dim back. */
+.canvas-viewport.dropper { cursor: crosshair; }
+.item.color-dimmed {
+  opacity: 0.22;
+  filter: saturate(0.25);
+  transition: opacity 160ms ease, filter 160ms ease;
+}
+.item.color-resonant {
+  outline: calc(2px / var(--scale, 1)) solid var(--accent);
+  outline-offset: calc(-1px / var(--scale, 1));
+  box-shadow: 0 0 0 calc(4px / var(--scale, 1)) var(--accent-glow), var(--shadow-item);
+  z-index: 2;
+}
+.color-delta-badge {
+  position: absolute;
+  top: calc(6px / var(--scale, 1));
+  left: calc(6px / var(--scale, 1));
+  z-index: 5;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+  pointer-events: none;
+  box-shadow: var(--shadow-card);
+}
 /* The name floats ABOVE the card rather than inside it: the item is the
    content, and a label that sits on top of it is a label, not a chrome bar.
    It stays out of the way until you point at the item — a canvas of sketches

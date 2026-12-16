@@ -53,6 +53,7 @@ function registeredCommandWords(): Set<string> {
     path.join(repo, "packages/cli/src/bench.ts"),
     path.join(repo, "packages/cli/src/operator.ts"),
     path.join(repo, "packages/cli/src/tweak.ts"),
+    path.join(repo, "packages/cli/src/color-cmd.ts"),
     path.join(repo, "packages/cli/src/jobs.ts"),
     ...moduleClis,
   ];
@@ -76,6 +77,7 @@ export const SHORTCUT_TO_CLI_VERB: Record<string, string> = {
   "Text — click the canvas and type": "text",
   "Comment — click anywhere to start a thread": "comment",
   "Customize UI": "tweak",
+  "Dropper — sample a color to highlight resonant nodes and inspect tokens/pigments": "color",
   "Comment on the selection": "comment",
   "Switch canvas": "canvas",
   "Include archived canvases": "canvas ls",
