@@ -320,6 +320,12 @@ export function startOpenAIRealtimeSession(options: OpenAIRealtimeSessionOptions
   let pendingCalls: Promise<HistoryItem & { kind: "call" }>[] = [];
 
   const history: HistoryItem[] = [];
+  /**
+   * Assistant items cut off by the person speaking. GA still sends their whole
+   * transcript afterwards (`response.output_audio_transcript.done` arrives on
+   * cancellation too), and remembering it would restore words never heard.
+   */
+  const truncatedItems = new Set<string>();
   function remember(item: HistoryItem): void {
     history.push(item);
     if (history.length > maxRestoredItems) history.splice(0, history.length - maxRestoredItems);
@@ -492,6 +498,23 @@ export function startOpenAIRealtimeSession(options: OpenAIRealtimeSessionOptions
   }
 
   /**
+   * **A tool that ran is history the moment it finishes**, not when its
+   * response does: a reconnect before `response.done` used to drop an action
+   * that had already changed the canvas. The result is remembered at once; if
+   * the socket it was asked on has since been replaced and the new session is
+   * already set up, it is put into that session directly (before setup, the
+   * replay at `session.updated` carries it). It is never run a second time.
+   */
+  function settleCall(origin: LiveSocketLike, result: HistoryItem & { kind: "call" }): HistoryItem & { kind: "call" } {
+    remember(result);
+    if (socket !== origin && setupDone) {
+      for (const frame of restoreFrames(result)) sendFrame(socket, frame);
+      callbacks.onEvent?.("tool_result_restored", { provider: "openai", name: result.name });
+    }
+    return result;
+  }
+
+  /**
    * **One continuation after every tool result is in.** A response can call
    * several tools; answering each with its own `response.create` asked for
    * overlapping responses, and could continue before the rest had answered.
@@ -502,7 +525,6 @@ export function startOpenAIRealtimeSession(options: OpenAIRealtimeSessionOptions
     if (calls.length > 0) {
       const results = await Promise.all(calls);
       for (const result of results) {
-        remember(result);
         sendFrame(current, {
           type: "conversation.item.create",
           item: { type: "function_call_output", call_id: result.callId, output: result.output },
@@ -537,6 +559,7 @@ export function startOpenAIRealtimeSession(options: OpenAIRealtimeSessionOptions
       content_index: playing.contentIndex,
       audio_end_ms: heardMs,
     });
+    truncatedItems.add(playing.itemId);
     const index = history.findIndex((item) => item.kind === "assistant" && item.itemId === playing.itemId);
     if (index >= 0) history.splice(index, 1);
     callbacks.onEvent?.("truncated", { provider: "openai", audioEndMs: heardMs });
@@ -621,8 +644,9 @@ export function startOpenAIRealtimeSession(options: OpenAIRealtimeSessionOptions
 
     if (type === "response.output_audio_transcript.done" || type === "response.output_text.done") {
       const said = typeof message.transcript === "string" ? message.transcript : message.text;
-      if (typeof said === "string" && said.trim()) {
-        remember({ kind: "assistant", text: said, itemId: String(message.item_id ?? "") });
+      const itemId = String(message.item_id ?? "");
+      if (typeof said === "string" && said.trim() && !truncatedItems.has(itemId)) {
+        remember({ kind: "assistant", text: said, itemId });
       }
       return;
     }
@@ -643,7 +667,7 @@ export function startOpenAIRealtimeSession(options: OpenAIRealtimeSessionOptions
     }
 
     if (type === "response.function_call_arguments.done") {
-      pendingCalls.push(runTool(message));
+      pendingCalls.push(runTool(message).then((result) => settleCall(current, result)));
       return;
     }
 

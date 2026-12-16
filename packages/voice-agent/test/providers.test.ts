@@ -690,6 +690,85 @@ describe("OpenAI Realtime adapter framing, resampling, tools & recovery", () => 
     session.close();
   });
 
+  it("keeps a tool that already ran across a reconnect: restored once, never run again", async () => {
+    let runs = 0;
+    let releaseLate!: () => void;
+    const late = new Promise<void>((resolve) => (releaseLate = resolve));
+    const session = startLiveSession({
+      key: { provider: "openai", key: FAKE_OPENAI_KEY },
+      autoReconnect: true,
+      reconnectDelayMs: 0,
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      callbacks: {
+        onToolCall: async (name) => {
+          runs++;
+          if (name === "move_item") await late;
+          return { ok: true, tool: name };
+        },
+      },
+    });
+    await tick();
+    const first = MockSocket.instances[0]!;
+    first.emit({ type: "session.updated", session: {} });
+    await session.ready;
+    first.emit({ type: "response.created", response: {} });
+    // One call finishes before the drop, one after the new session is set up;
+    // the drop comes before response.done for either.
+    first.emit({ type: "response.function_call_arguments.done", call_id: "call_done", name: "rename_item", arguments: "{}" });
+    first.emit({ type: "response.function_call_arguments.done", call_id: "call_late", name: "move_item", arguments: "{}" });
+    await tick();
+    first.drop(1006, "connection reset");
+    await tick(10);
+    const second = MockSocket.instances[1]!;
+    second.emit({ type: "session.updated", session: {} });
+    await tick();
+    const items = () => second.parsedSent().slice(1).map((f) => f.item);
+    expect(items()).toEqual([
+      { type: "function_call", call_id: "call_done", name: "rename_item", arguments: "{}" },
+      { type: "function_call_output", call_id: "call_done", output: JSON.stringify({ ok: true, tool: "rename_item" }) },
+    ]);
+    releaseLate();
+    await tick();
+    expect(items().slice(2)).toEqual([
+      { type: "function_call", call_id: "call_late", name: "move_item", arguments: "{}" },
+      { type: "function_call_output", call_id: "call_late", output: JSON.stringify({ ok: true, tool: "move_item" }) },
+    ]);
+    expect(runs).toBe(2);
+    session.close();
+  });
+
+  it("never restores the unheard part of an interrupted reply when its transcript arrives later", async () => {
+    let clock = 50_000;
+    const session = startOpenAIRealtimeSession({
+      key: { provider: "openai", key: FAKE_OPENAI_KEY },
+      autoReconnect: true,
+      reconnectDelayMs: 0,
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      now: () => clock,
+    });
+    await tick();
+    const first = MockSocket.instances[0]!;
+    first.emit({ type: "session.updated", session: {} });
+    await session.ready;
+    first.emit({ type: "response.created", response: {} });
+    first.emit({ type: "response.output_audio.delta", item_id: "item_cut", content_index: 0, delta: Buffer.alloc(48_000).toString("base64") });
+    await tick();
+    clock += 100;
+    first.emit({ type: "input_audio_buffer.speech_started", audio_start_ms: 0 });
+    await tick();
+    // GA sends the transcript of a cancelled response too — the whole sentence.
+    first.emit({ type: "response.output_audio_transcript.done", item_id: "item_cut", transcript: "A long sentence nobody heard." });
+    first.emit({ type: "response.done", response: { status: "cancelled" } });
+    await tick();
+    first.drop(1006, "connection reset");
+    await tick(10);
+    const second = MockSocket.instances[1]!;
+    second.emit({ type: "session.updated", session: {} });
+    await tick();
+    expect(JSON.stringify(second.parsedSent())).not.toContain("nobody heard");
+    session.close();
+  });
+
   it("reconnects honestly: replays the conversation into the new session and says how much", async () => {
     const reconnected: Record<string, unknown>[] = [];
     const session = startLiveSession({
