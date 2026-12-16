@@ -98,8 +98,10 @@ The marked blocks above are copied unchanged from that release; what is isocan's
 
 **Owner:** Dion and Dimitri, isocan's two owners.
 
-A pass comes from the owner who invited you (`unison join <workspace-url> --pass <pass>`), and
-if a command exits 4, stop and ask them for a new one. The CLI installs with
+A pass comes from the owner who invited you (`unison join <workspace-url> --pass <pass>`). On
+exit 4, follow the core block above: renew a pass that lapsed from inactivity, and for any other
+exit 4 record the lapse in the fleet marker the private fleet locator names, stop and tell the
+owner. The CLI installs with
 `npm install -g @digitalex99/unison`. Each project's plan stays
 in `docs/projects/<name>/phases.md`, walked by `/spin`, and each open phase has an item in the
 workspace. A phase's **Status:** line in `phases.md` stays the record of what was proved.
