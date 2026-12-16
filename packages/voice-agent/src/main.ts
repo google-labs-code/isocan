@@ -143,6 +143,22 @@ function audioFacts(facts: State | null): { provider: string; model: string; key
 }
 
 /**
+ * **The provider the harness is running**, which is whose key the form saves.
+ * Read from the facts (`provider.active`) rather than assumed: a hard-coded
+ * "gemini" made an OpenAI key, pasted into an `--provider openai` harness,
+ * overwrite the stored Gemini key. Unknown means omitted, and the harness
+ * stores it for the provider it runs.
+ */
+function activeProvider(facts: State | null): string | undefined {
+  const audio = facts?.provider as unknown;
+  if (audio && typeof audio === "object") {
+    const active = (audio as { active?: unknown }).active;
+    if (typeof active === "string" && active) return active;
+  }
+  return undefined;
+}
+
+/**
  * **What the microphone is doing, which is not the same as what the session
  * is.**
  *
@@ -377,8 +393,6 @@ export function wireVoice(doc: Document = document): VoicePage {
   let chosenOutputId = stored(OUTPUT_KEY);
   /** A route the browser refused, said out loud rather than swallowed. */
   let outputProblem = "";
-  /** The current harness stores Gemini keys; the field also supports older builds. */
-  const provider = "gemini";
   /** Read once, before any request goes out: the stored value wins. */
   let daemonWant = storedDaemon();
   /** The honest sentence about whether the harness took it. */
@@ -1884,7 +1898,7 @@ export function wireVoice(doc: Document = document): VoicePage {
 
   async function save(): Promise<void> {
     try {
-      const answer = await saveKey(keyInput.value, provider);
+      const answer = await saveKey(keyInput.value, activeProvider(facts));
       note = answer.ok === false ? `refused: ${answer.error ?? "no reason given"}` : "key stored";
       keyInput.value = "";
       renderSave();

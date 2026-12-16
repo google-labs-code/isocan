@@ -2979,6 +2979,9 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
       agent: { name: target.name, id: target.actorId, enrolled },
       provider: {
         name: stored?.provider ?? null,
+        // The provider this harness runs, key or no key: the page saves the
+        // pasted key under this name, so it can never land on the other one.
+        active: activeProvider,
         model: chosen.model,
         // Where that name came from, so a person is never left guessing why
         // the page's choice is not the one in use.
@@ -3871,7 +3874,16 @@ export async function startVoiceServer(options: VoiceServerOptions): Promise<{
           respond(400, { error: "no key in that body" });
           return;
         }
-        const provider = isVoiceProvider(posted.provider) ? posted.provider : activeProvider;
+        // A key is stored only for the provider this harness runs. A page that
+        // names the other one (an older build said "gemini" unconditionally)
+        // would overwrite a key this session never reads, so it is refused.
+        if (posted.provider !== undefined && posted.provider !== activeProvider) {
+          respond(409, {
+            error: `this harness runs ${activeProvider}; a key posted for ${String(posted.provider)} was not stored`,
+          });
+          return;
+        }
+        const provider = activeProvider;
         await writeVoiceKey(home, { provider, key });
         narrate(`key stored for ${provider}`);
         respond(200, { provider, path: voiceKeyFile(home) });
