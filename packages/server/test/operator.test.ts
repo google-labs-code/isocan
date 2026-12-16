@@ -482,30 +482,22 @@ describe("a self-hosted home with no attester — desk operator key (operator ph
     expect(operatorAbsence(auth, [], null, "oprkey_test-desk-key")).toMatch(/names nobody as its operator/);
   });
 
-  it("mints desk/operator.key mode 0600 on first boot and preserves it across restarts", async () => {
+  it("mints desk/operator.key mode 0600 on first boot", async () => {
     await boot({ attester: null, operators: [] });
-    const keyPath = operatorKeyFile(home);
-    // One handle for both the mode and the contents, so they are facts about
-    // the same file rather than a check followed by a separate read.
-    const handle = await fs.open(keyPath, "r");
-    let first: string;
-    try {
-      expect((await handle.stat()).mode & 0o777).toBe(0o600);
-      first = (await handle.readFile("utf8")).trim();
-    } finally {
-      await handle.close();
-    }
+    // Only the mode here; the contents are read in the next test. Checking a
+    // file and then reading it by path is the race CodeQL's
+    // js/file-system-race flags, even in a test.
+    expect((await fs.stat(operatorKeyFile(home))).mode & 0o777).toBe(0o600);
+  });
+
+  it("preserves desk/operator.key across restarts", async () => {
+    await boot({ attester: null, operators: [] });
+    const first = (await fs.readFile(operatorKeyFile(home), "utf8")).trim();
     expect(first).toMatch(/^oprkey_[A-Za-z0-9_-]{40,}$/);
 
     await daemon.close();
     await boot({ attester: null, operators: [] });
-    const again = await fs.open(keyPath, "r");
-    let second: string;
-    try {
-      second = (await again.readFile("utf8")).trim();
-    } finally {
-      await again.close();
-    }
+    const second = (await fs.readFile(operatorKeyFile(home), "utf8")).trim();
     expect(second).toBe(first);
   });
 
