@@ -173,7 +173,7 @@ local client capabilities.
    ```
    Or:
    ```bash
-   isocan voice --provider openai --model gpt-4o-realtime-preview
+   isocan voice --provider openai --model gpt-realtime-2.1
    ```
 4. Keys are read securely from local environment variables or credential stores
    by the daemon process and are never logged, committed, or transmitted to the

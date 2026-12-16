@@ -72,10 +72,12 @@ against current official vendor documentation on 2026-09-11:
   - Realtime Guide: `https://platform.openai.com/docs/guides/realtime` (retrieved 2026-09-11)
   - WebSocket API: `https://platform.openai.com/docs/guides/realtime-websocket` (retrieved 2026-09-11)
   - WebRTC API: `https://platform.openai.com/docs/guides/realtime-webrtc` (retrieved 2026-09-11)
-- **Models:** `gpt-4o-realtime-preview` and `gpt-4o-mini-realtime-preview`.
-- **Transport:** Stateful, bidirectional **WebSocket** (`wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview`) for server-side integration; optional client-side WebRTC via ephemeral tokens minted by a backend server via `POST /v1/realtime/sessions`.
+- **Models:** GA realtime models (`gpt-realtime-2.1`, `gpt-realtime-1.5`). The `gpt-4o-realtime-preview` models were shut down on 7 May 2026 and the beta interface (`OpenAI-Beta: realtime=v1`) on 12 May 2026 (developers.openai.com/api/docs/deprecations, checked 2026-12-15), so the adapter speaks GA only: no beta header, `session.type: "realtime"`, audio settings under `session.audio.{input,output}`, and `response.output_*` event names.
+- **Transport:** Stateful, bidirectional **WebSocket** (`wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1`) for server-side integration; optional client-side WebRTC via ephemeral credentials from `POST /v1/realtime/client_secrets`.
 - **Audio Inbound & Outbound:** Raw Linear PCM, 16-bit little-endian, mono, **24 kHz** (`audio/pcm;rate=24000`), packaged as base64 in JSON event frames (`input_audio_buffer.append`). Also supports G.711 (PCMU/PCMA) at 8 kHz.
-- **Function Calling:** Event-driven function calling (`response.function_call_arguments.done` triggering client `conversation.item.create` with `function_call_output`, followed by `response.create` to prompt speech).
+- **Function Calling:** Event-driven function calling (`response.function_call_arguments.done` per call; once the response is done and every result is in, one `conversation.item.create` with `function_call_output` per call, then a single `response.create`).
+- **Interruption:** generation and playback differ (audio arrives faster than real time), so speech over audio still playing flushes it and sends `conversation.item.truncate` with the milliseconds heard.
+- **Reconnect:** there is no resumption handle; a reconnect replays the remembered conversation (transcripts and tool calls) into the new session and reports how many items it restored.
 - **Session Lifetime:** Connection is persistent while active; configured dynamically via `session.update` events.
 
 ### 1.3 Keyless Simulation Provider

@@ -38,6 +38,7 @@ import {
   readVoiceKey,
   resamplePcm16kTo24k,
   startLiveSession,
+  startOpenAIRealtimeSession,
   testModel,
   transcribe,
   voiceKeyFile,
@@ -440,16 +441,13 @@ describe("Gemini Live adapter & session resumption lifetime", () => {
 });
 
 describe("OpenAI Realtime adapter framing, resampling, tools & recovery", () => {
-  it("builds URL without the API key and puts Bearer + OpenAI-Beta in upgrade headers", () => {
-    const url = openaiRealtimeUrl("openai:gpt-4o-realtime-preview");
-    expect(url).toBe("wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview");
+  it("builds URL without the API key and sends only Bearer auth: no beta header (realtime=v1 is shut down)", () => {
+    const url = openaiRealtimeUrl("openai:gpt-realtime-2.1");
+    expect(url).toBe("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1");
     expect(url).not.toContain(FAKE_OPENAI_KEY);
-
-    const headers = openaiRealtimeHeaders(FAKE_OPENAI_KEY);
-    expect(headers).toEqual({
-      Authorization: `Bearer ${FAKE_OPENAI_KEY}`,
-      "OpenAI-Beta": "realtime=v1",
-    });
+    expect(openaiRealtimeHeaders(FAKE_OPENAI_KEY)).toEqual({ Authorization: `Bearer ${FAKE_OPENAI_KEY}` });
+    // The default is a GA model, not the shut-down preview.
+    expect(OPENAI_REALTIME_MODEL).not.toMatch(/preview/);
   });
 
   it("converts LIVE_TOOLS to lowercase JSON Schema functions and preserves safety exclusions", () => {
@@ -477,19 +475,24 @@ describe("OpenAI Realtime adapter framing, resampling, tools & recovery", () => 
     expect(names).not.toContain("canvas_delete");
   });
 
-  it("builds session.update with modalities, pcm16 formats, whisper-1 transcription, server_vad, voice and tools", () => {
+  it("builds the GA session.update: session.type, audio.input/output at 24 kHz audio/pcm, transcription, server_vad, voice, tools", () => {
     const frame = openaiSessionUpdate({
       rules: "Stay brief.",
       instructions: { source: "canvas", text: "Items: Login" },
-      voice: "coral",
+      voice: "marin",
     });
     expect(frame.type).toBe("session.update");
-    expect(frame.session.modalities).toEqual(["audio", "text"]);
-    expect(frame.session.voice).toBe("coral");
-    expect(frame.session.input_audio_format).toBe("pcm16");
-    expect(frame.session.output_audio_format).toBe("pcm16");
-    expect(frame.session.input_audio_transcription).toEqual({ model: "whisper-1" });
-    expect(frame.session.turn_detection).toEqual({ type: "server_vad" });
+    expect(frame.session.type).toBe("realtime");
+    expect(frame.session.output_modalities).toEqual(["audio"]);
+    expect(frame.session.audio.input.format).toEqual({ type: "audio/pcm", rate: 24000 });
+    expect(frame.session.audio.output.format).toEqual({ type: "audio/pcm", rate: 24000 });
+    expect(frame.session.audio.output.voice).toBe("marin");
+    expect(frame.session.audio.input.transcription.model).not.toBe("whisper-1");
+    expect(frame.session.audio.input.turn_detection).toEqual({ type: "server_vad" });
+    // None of the beta field names survive.
+    for (const beta of ["modalities", "voice", "input_audio_format", "output_audio_format", "input_audio_transcription", "turn_detection"]) {
+      expect(frame.session).not.toHaveProperty(beta);
+    }
     expect(frame.session.instructions).toContain("Stay brief.");
     expect(frame.session.instructions).toContain("Items: Login");
     expect(frame.session.tools.length).toBe(LIVE_TOOLS.length);
@@ -517,13 +520,11 @@ describe("OpenAI Realtime adapter framing, resampling, tools & recovery", () => 
     }
   });
 
-  it("speaks OpenAI Realtime wire: auth headers, session.update gate, input_audio_buffer.append, conversation.item.create, tool output & response.create", async () => {
+  it("speaks the GA wire: session.update gate, input_audio_buffer.append, typed text, output_* events", async () => {
     const audioOut: Uint8Array[] = [];
     const heard: string[] = [];
     const replies: string[] = [];
     const events: string[] = [];
-    let interrupts = 0;
-    const calls: { name: string; args: Record<string, unknown> }[] = [];
 
     const session = startLiveSession({
       key: { provider: "openai", key: FAKE_OPENAI_KEY },
@@ -535,113 +536,199 @@ describe("OpenAI Realtime adapter framing, resampling, tools & recovery", () => 
         onHeard: (text) => heard.push(text),
         onText: (text) => replies.push(text),
         onEvent: (event) => events.push(event),
-        onInterrupt: () => {
-          interrupts++;
-        },
-        decorateResponse: (answer) => ({ ...answer, recent: ["ok"] }),
-        onToolCall: async (name, args) => {
-          calls.push({ name, args });
-          return { ok: true, id: "itm_1" };
-        },
       },
     });
 
     await tick();
     const sock = MockSocket.instances[0]!;
-    expect(sock.url).toBe("wss://api.openai.com/v1/realtime?model=gpt-4o-realtime-preview");
-    expect(sock.options?.headers).toEqual({
-      Authorization: `Bearer ${FAKE_OPENAI_KEY}`,
-      "OpenAI-Beta": "realtime=v1",
-    });
+    expect(sock.url).toBe(`wss://api.openai.com/v1/realtime?model=${OPENAI_REALTIME_MODEL}`);
+    expect(sock.options?.headers).toEqual({ Authorization: `Bearer ${FAKE_OPENAI_KEY}` });
 
-    // First outbound frame is session.update
     const setupFrame = sock.parsedSent()[0]!;
     expect(setupFrame.type).toBe("session.update");
-    expect(setupFrame.session.voice).toBe("alloy");
+    expect(setupFrame.session.audio.output.voice).toBe("alloy");
 
     // Audio before session.updated is gated (never sent early)
     session.send(new Uint8Array(320));
     expect(session.stats().audioUpGatedFrames).toBe(1);
     expect(session.stats().audioUpFrames).toBe(0);
 
-    // Server sends session.created then session.updated
     sock.emit({ type: "session.created", session: { id: "sess_123" } });
     sock.emit({ type: "session.updated", session: { id: "sess_123" } });
     expect(await session.ready).toBe(true);
     expect(events).toContain("session_created");
     expect(events).toContain("setup_complete");
 
-    // Audio after session.updated is resampled 16k->24k and framed as input_audio_buffer.append
-    const pcm16k = new Uint8Array(320); // 160 samples at 16 kHz
-    session.send(pcm16k);
+    session.send(new Uint8Array(320)); // 160 samples at 16 kHz
     const appendFrame = sock.parsedSent()[1]!;
     expect(appendFrame.type).toBe("input_audio_buffer.append");
     expect(Buffer.from(appendFrame.audio, "base64").byteLength).toBe(480); // 240 samples at 24 kHz
-    expect(session.stats().audioUpFrames).toBe(1);
 
-    // Typed summons -> conversation.item.create + response.create
     session.sendText("rename Checkout to Payment");
     expect(sock.parsedSent()[2]).toEqual({
       type: "conversation.item.create",
-      item: {
-        type: "message",
-        role: "user",
-        content: [{ type: "input_text", text: "rename Checkout to Payment" }],
-      },
+      item: { type: "message", role: "user", content: [{ type: "input_text", text: "rename Checkout to Payment" }] },
     });
     expect(sock.parsedSent()[3]).toEqual({ type: "response.create" });
 
-    // Inbound audio delta + transcripts + interruption + turn_complete
     sock.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "rename checkout" });
-    sock.emit({ type: "response.audio.delta", delta: Buffer.from([5, 6, 7, 8]).toString("base64") });
-    sock.emit({ type: "response.output_audio.delta", delta: Buffer.from([9, 10]).toString("base64") });
-    sock.emit({ type: "response.audio_transcript.delta", delta: "Renamed." });
-    sock.emit({ type: "input_audio_buffer.speech_started" });
+    sock.emit({ type: "response.output_audio.delta", item_id: "item_a", content_index: 0, delta: Buffer.from([9, 10]).toString("base64") });
+    sock.emit({ type: "response.output_audio_transcript.delta", delta: "Renamed." });
     sock.emit({ type: "response.done", response: { status: "completed" } });
     await tick();
-
     expect(heard).toEqual(["rename checkout"]);
     expect(replies).toEqual(["Renamed."]);
-    expect(audioOut).toEqual([Buffer.from([5, 6, 7, 8]), Buffer.from([9, 10])]);
-    expect(interrupts).toBe(1);
+    expect(audioOut).toEqual([Buffer.from([9, 10])]);
     expect(events).toContain("turn_complete");
-    expect(session.stats().audioDownFrames).toBe(2);
-
-    // Function call -> conversation.item.create (function_call_output) + response.create
-    sock.emit({
-      type: "response.function_call_arguments.done",
-      call_id: "call_openai_99",
-      name: "rename_item",
-      arguments: JSON.stringify({ item_ref: "Checkout", title: "Payment" }),
-    });
-    await tick();
-    expect(calls).toEqual([{ name: "rename_item", args: { item_ref: "Checkout", title: "Payment" } }]);
-    const sentAfterTool = sock.parsedSent().slice(-2);
-    expect(sentAfterTool[0]).toEqual({
-      type: "conversation.item.create",
-      item: {
-        type: "function_call_output",
-        call_id: "call_openai_99",
-        output: JSON.stringify({ ok: true, id: "itm_1", recent: ["ok"] }),
-      },
-    });
-    expect(sentAfterTool[1]).toEqual({ type: "response.create" });
-
-    // Malformed tool JSON does not crash — returns structured error output
-    sock.emit({
-      type: "response.function_call_arguments.done",
-      call_id: "call_bad_json",
-      name: "rename_item",
-      arguments: "{not-json",
-    });
-    await tick();
-    const badReply = sock.parsedSent().slice(-2)[0]!;
-    expect(badReply.item.call_id).toBe("call_bad_json");
-    expect(JSON.parse(badReply.item.output).ok).toBe(false);
-    expect(JSON.parse(badReply.item.output).error).toContain("invalid JSON");
 
     session.close();
     expect(sock.closed).toBe(true);
+  });
+
+  it("answers every tool call of a response, then sends ONE response.create after all results are in", async () => {
+    let releaseSlow!: () => void;
+    const slow = new Promise<void>((resolve) => (releaseSlow = resolve));
+    const session = startLiveSession({
+      key: { provider: "openai", key: FAKE_OPENAI_KEY },
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      callbacks: {
+        decorateResponse: (answer) => ({ ...answer, recent: ["ok"] }),
+        onToolCall: async (name) => {
+          if (name === "move_item") await slow;
+          return { ok: true, tool: name };
+        },
+      },
+    });
+    await tick();
+    const sock = MockSocket.instances[0]!;
+    sock.emit({ type: "session.updated", session: {} });
+    await session.ready;
+    const before = sock.sent.length;
+    sock.emit({ type: "response.created", response: { id: "resp_1" } });
+    sock.emit({ type: "response.function_call_arguments.done", call_id: "call_fast", name: "rename_item", arguments: "{}" });
+    sock.emit({ type: "response.function_call_arguments.done", call_id: "call_slow", name: "move_item", arguments: "{}" });
+    sock.emit({ type: "response.function_call_arguments.done", call_id: "call_bad", name: "rename_item", arguments: "{not-json" });
+    await tick();
+    // Nothing goes out while the response is still writing.
+    expect(sock.sent.length).toBe(before);
+    sock.emit({ type: "response.done", response: { status: "completed" } });
+    await tick();
+    // ... nor while one result is still outstanding.
+    expect(sock.parsedSent().slice(before).filter((f) => f.type === "response.create")).toHaveLength(0);
+    releaseSlow();
+    await tick();
+    const after = sock.parsedSent().slice(before);
+    expect(after.map((f) => f.type)).toEqual([
+      "conversation.item.create",
+      "conversation.item.create",
+      "conversation.item.create",
+      "response.create",
+    ]);
+    expect(after.slice(0, 3).map((f) => f.item.call_id)).toEqual(["call_fast", "call_slow", "call_bad"]);
+    expect(JSON.parse(after[0]!.item.output)).toEqual({ ok: true, tool: "rename_item", recent: ["ok"] });
+    expect(JSON.parse(after[2]!.item.output).error).toContain("invalid JSON");
+    session.close();
+  });
+
+  it("holds a typed turn's response.create until the active response is done", async () => {
+    const session = startLiveSession({
+      key: { provider: "openai", key: FAKE_OPENAI_KEY },
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+    });
+    await tick();
+    const sock = MockSocket.instances[0]!;
+    sock.emit({ type: "session.updated", session: {} });
+    await session.ready;
+    sock.emit({ type: "response.created", response: { id: "resp_vad" } });
+    await tick();
+    session.sendText("and make it blue");
+    expect(sock.parsedSent().filter((f) => f.type === "response.create")).toHaveLength(0);
+    sock.emit({ type: "response.done", response: { status: "completed" } });
+    await tick();
+    expect(sock.parsedSent().filter((f) => f.type === "response.create")).toHaveLength(1);
+    session.close();
+  });
+
+  it("interrupts audio still PLAYING after response.done, and truncates what was never heard", async () => {
+    let clock = 10_000;
+    let interrupts = 0;
+    const session = startOpenAIRealtimeSession({
+      key: { provider: "openai", key: FAKE_OPENAI_KEY },
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      now: () => clock,
+      callbacks: { onInterrupt: () => interrupts++ },
+    });
+    await tick();
+    const sock = MockSocket.instances[0]!;
+    sock.emit({ type: "session.updated", session: {} });
+    await session.ready;
+    // 2 seconds of 24 kHz PCM16 arrive at once (faster than real time).
+    sock.emit({ type: "response.created", response: {} });
+    sock.emit({ type: "response.output_audio.delta", item_id: "item_say", content_index: 0, delta: Buffer.alloc(48_000).toString("base64") });
+    sock.emit({ type: "response.output_audio.delta", item_id: "item_say", content_index: 0, delta: Buffer.alloc(48_000).toString("base64") });
+    sock.emit({ type: "response.done", response: { status: "completed" } });
+    await tick();
+    // 600 ms later the person speaks: generation is done, playback is not.
+    clock += 600;
+    sock.emit({ type: "input_audio_buffer.speech_started", audio_start_ms: 0 });
+    await tick();
+    expect(interrupts).toBe(1);
+    expect(sock.parsedSent().find((f) => f.type === "conversation.item.truncate")).toEqual({
+      type: "conversation.item.truncate",
+      item_id: "item_say",
+      content_index: 0,
+      audio_end_ms: 600,
+    });
+    // Once playback has ended, speech is just speech.
+    sock.emit({ type: "response.output_audio.delta", item_id: "item_two", content_index: 0, delta: Buffer.alloc(480).toString("base64") });
+    await tick();
+    clock += 5_000;
+    sock.emit({ type: "input_audio_buffer.speech_started", audio_start_ms: 0 });
+    await tick();
+    expect(interrupts).toBe(1);
+    expect(sock.parsedSent().filter((f) => f.type === "conversation.item.truncate")).toHaveLength(1);
+    session.close();
+  });
+
+  it("reconnects honestly: replays the conversation into the new session and says how much", async () => {
+    const reconnected: Record<string, unknown>[] = [];
+    const session = startLiveSession({
+      key: { provider: "openai", key: FAKE_OPENAI_KEY },
+      autoReconnect: true,
+      reconnectDelayMs: 0,
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      callbacks: {
+        onToolCall: async () => ({ ok: true }),
+        onEvent: (event, details) => {
+          if (event === "reconnected") reconnected.push(details ?? {});
+        },
+      },
+    });
+    await tick();
+    const first = MockSocket.instances[0]!;
+    first.emit({ type: "session.updated", session: {} });
+    await session.ready;
+    first.emit({ type: "conversation.item.input_audio_transcription.completed", transcript: "rename checkout" });
+    first.emit({ type: "response.created", response: {} });
+    first.emit({ type: "response.function_call_arguments.done", call_id: "call_1", name: "rename_item", arguments: "{\"title\":\"Pay\"}" });
+    first.emit({ type: "response.output_audio_transcript.done", item_id: "item_r", transcript: "Renamed it." });
+    first.emit({ type: "response.done", response: { status: "completed" } });
+    await tick();
+    first.drop(1006, "connection reset");
+    await tick(10);
+    const second = MockSocket.instances[1]!;
+    expect(second.parsedSent()[0]?.type).toBe("session.update");
+    second.emit({ type: "session.updated", session: {} });
+    await tick();
+    const restored = second.parsedSent().slice(1).map((f) => f.item);
+    expect(restored).toEqual([
+      { type: "message", role: "user", content: [{ type: "input_text", text: "rename checkout" }] },
+      { type: "message", role: "assistant", content: [{ type: "output_text", text: "Renamed it." }] },
+      { type: "function_call", call_id: "call_1", name: "rename_item", arguments: "{\"title\":\"Pay\"}" },
+      { type: "function_call_output", call_id: "call_1", output: JSON.stringify({ ok: true }) },
+    ]);
+    expect(reconnected).toEqual([{ provider: "openai", attempt: 1, restoredItems: 3 }]);
+    session.close();
   });
 
   it("surfaces OpenAI error events verbatim and recovers from mid-session drops via OpenAIRealtimeBackend", async () => {
