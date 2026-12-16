@@ -36,4 +36,22 @@ describe("model settings inherited by the suite", () => {
     env.GEMINI_API_KEY = "synthetic-fixture-gemini";
     expect(envKeyFor("gemini", env)?.key).toBe("synthetic-fixture-gemini");
   });
+
+  it("clears the voice keys too, unless the live voice test was explicitly opted into", () => {
+    const ambient = (): NodeJS.ProcessEnv => ({
+      GEMINI_API_KEY: "synthetic-ambient-gemini", OPENAI_API_KEY: "synthetic-ambient-openai",
+      TYPESAFE_API_KEY: "synthetic-ambient-typesafe",
+    });
+    const plain = ambient();
+    isolateModelEnv(plain);
+    expect(plain.GEMINI_API_KEY).toBeUndefined();
+    expect(plain.OPENAI_API_KEY).toBeUndefined();
+    // ISOCAN_LIVE_VOICE_TEST=1 is the owner saying "spend my voice keys": the
+    // live handshake test must see them, or it passes without a handshake.
+    const optedIn = { ...ambient(), ISOCAN_LIVE_VOICE_TEST: "1" };
+    isolateModelEnv(optedIn);
+    expect(optedIn.GEMINI_API_KEY).toBe("synthetic-ambient-gemini");
+    expect(optedIn.OPENAI_API_KEY).toBe("synthetic-ambient-openai");
+    expect(optedIn.TYPESAFE_API_KEY).toBeUndefined();
+  });
 });

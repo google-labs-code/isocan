@@ -43,23 +43,25 @@ describe("live cloud voice provider gate", () => {
 });
 
 describe.skipIf(!LIVE_ENABLED)("live cloud provider WebSocket handshakes (ISOCAN_LIVE_VOICE_TEST=1)", () => {
-  it("completes a live Gemini Live setup handshake when a Gemini key is configured", async () => {
+  // A provider with no key is reported SKIPPED, never passed: an opted-in run
+  // that made no handshake must not read as one that did.
+  it("completes a live Gemini Live setup handshake when a Gemini key is configured", async (ctx) => {
     const key = await readVoiceKey(isocanHome(), "gemini");
-    if (!key) return;
+    if (!key) ctx.skip("no Gemini key (GEMINI_API_KEY or keys.json) — no handshake was made");
     const result = await testModel({
       asked: process.env.ISOCAN_LIVE_GEMINI_MODEL ?? LIVE_MODEL,
-      key,
+      key: key!,
       timeoutMs: 15_000,
     });
     expect(result.ok, result.answer).toBe(true);
   }, 20_000);
 
-  it("completes a live OpenAI Realtime session.update handshake when an OpenAI key is configured", async () => {
+  it("completes a live OpenAI Realtime session.update handshake when an OpenAI key is configured", async (ctx) => {
     const key = await readVoiceKey(isocanHome(), "openai");
-    if (!key) return;
+    if (!key) ctx.skip("no OpenAI key (OPENAI_API_KEY or keys.json) — no handshake was made");
     const result = await testModel({
       asked: process.env.ISOCAN_LIVE_OPENAI_MODEL ?? OPENAI_REALTIME_MODEL,
-      key,
+      key: key!,
       timeoutMs: 15_000,
     });
     expect(result.ok, result.answer).toBe(true);

@@ -268,6 +268,124 @@ describe("Gemini Live adapter & session resumption lifetime", () => {
     session.close();
   });
 
+  it("defers goAway rotation while the session is not resumable, then rotates onto the fresh handle", async () => {
+    const events: { event: string; details?: Record<string, unknown> }[] = [];
+    const session = startLiveSession({
+      key: { provider: "gemini", key: FAKE_GEMINI_KEY },
+      sessionResumption: true,
+      autoReconnect: true,
+      reconnectDelayMs: 0,
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      callbacks: { onEvent: (event, details) => events.push({ event, ...(details !== undefined ? { details } : {}) }) },
+    });
+    await tick();
+    const first = MockSocket.instances[0]!;
+    first.emit({ setupComplete: {} });
+    expect(await session.ready).toBe(true);
+    first.emit({ sessionResumptionUpdate: { newHandle: "handle-old", resumable: true } });
+    // Mid-generation / mid-tool: the provider says the session cannot be
+    // resumed right now. Resuming on "handle-old" would restore an OLDER
+    // checkpoint and lose everything since.
+    first.emit({ sessionResumptionUpdate: { resumable: false } });
+    first.emit({ goAway: { timeLeft: "20s" } });
+    await tick(10);
+    expect(MockSocket.instances).toHaveLength(1);
+    expect(first.closed).toBe(false);
+    expect(events.find((e) => e.event === "go_away")?.details).toMatchObject({ deferred: true });
+    // Still live on the old socket while deferred.
+    session.send(new Uint8Array([1, 2]));
+    expect(session.stats().audioUpFrames).toBe(1);
+
+    // Resumption becomes safe again with a fresh handle: rotate onto THAT one.
+    first.emit({ sessionResumptionUpdate: { newHandle: "handle-new", resumable: true } });
+    await tick(10);
+    expect(first.closed).toBe(true);
+    expect(MockSocket.instances).toHaveLength(2);
+    expect(MockSocket.instances[1]!.parsedSent()[0]!.setup.sessionResumption).toEqual({ handle: "handle-new" });
+    session.close();
+  });
+
+  it("a deferred goAway still recovers if the provider closes the socket with 1000 first", async () => {
+    const session = startLiveSession({
+      key: { provider: "gemini", key: FAKE_GEMINI_KEY },
+      sessionResumption: true,
+      autoReconnect: true,
+      reconnectDelayMs: 0,
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+    });
+    await tick();
+    const first = MockSocket.instances[0]!;
+    first.emit({ setupComplete: {} });
+    await session.ready;
+    first.emit({ sessionResumptionUpdate: { newHandle: "handle-a", resumable: true } });
+    first.emit({ sessionResumptionUpdate: { resumable: false } });
+    first.emit({ goAway: { timeLeft: "1s" } });
+    await tick();
+    first.drop(1000, "connection lifetime reached");
+    await tick(10);
+    expect(MockSocket.instances).toHaveLength(2);
+    session.close();
+  });
+
+  it("scopes the goAway swap to the OLD socket: its late close does not swallow the replacement's drop", async () => {
+    const events: string[] = [];
+    const session = startLiveSession({
+      key: { provider: "gemini", key: FAKE_GEMINI_KEY },
+      sessionResumption: true,
+      autoReconnect: true,
+      reconnectDelayMs: 0,
+      WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      callbacks: { onEvent: (e) => events.push(e) },
+    });
+    await tick();
+    const first = MockSocket.instances[0]!;
+    first.emit({ setupComplete: {} });
+    await session.ready;
+    first.emit({ sessionResumptionUpdate: { newHandle: "handle-1", resumable: true } });
+    first.emit({ goAway: { timeLeft: "30s" } });
+    await tick(10);
+    const second = MockSocket.instances[1]!;
+    // The real socket's close event arrives asynchronously, AFTER the
+    // replacement is installed.
+    first.drop(1000, "resuming before goAway");
+    second.emit({ setupComplete: {} });
+    await tick();
+    // The replacement then drops unexpectedly: this must recover, not vanish.
+    second.drop(1006, "network drop");
+    await tick(10);
+    expect(MockSocket.instances).toHaveLength(3);
+    expect(events.filter((e) => e === "reconnecting")).toHaveLength(2);
+    session.close();
+  });
+
+  it("forwards the connect() tools to the Gemini setup frame, including an empty set", async () => {
+    const custom = [{ name: "only_tool", description: "one tool", parameters: { type: "OBJECT", properties: {} } }];
+    for (const tools of [custom, []]) {
+      MockSocket.instances = [];
+      const backend = new GeminiLiveBackend({
+        apiKey: FAKE_GEMINI_KEY,
+        WebSocketImpl: MockSocket as unknown as LiveSocketConstructor,
+      });
+      const connecting = backend.connect({
+        tools,
+        onAudioOut: () => {},
+        onTranscript: () => {},
+        onToolCall: async () => ({ ok: true }),
+      });
+      await tick();
+      const sock = MockSocket.instances[0]!;
+      const setup = sock.parsedSent()[0]!.setup;
+      if (tools.length === 0) {
+        expect(setup.tools).toBeUndefined();
+      } else {
+        expect(setup.tools[0].functionDeclarations.map((t: { name: string }) => t.name)).toEqual(["only_tool"]);
+      }
+      sock.emit({ setupComplete: {} });
+      await connecting;
+      await backend.disconnect();
+    }
+  });
+
   it("recovers from unexpected mid-session drop up to maxReconnects and does not reconnect on setup refusal", async () => {
     const events: string[] = [];
     const session = startLiveSession({

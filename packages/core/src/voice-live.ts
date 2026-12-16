@@ -893,6 +893,12 @@ export function liveSetup(
    * survives the ~10–15 minute connection limit.
    */
   sessionResumption?: { handle?: string } | null,
+  /**
+   * The function declarations to advertise; unset means `LIVE_TOOLS`. An
+   * empty list sends no `tools` field at all, so a session can be tool-free
+   * the same way on every provider.
+   */
+  tools?: readonly { name: string; description: string; parameters: Record<string, unknown> }[],
 ): object {
   /**
    * The extended-thinking model needs its thinking depth named at setup
@@ -904,6 +910,7 @@ export function liveSetup(
   const thinkingConfig = model.includes("extended-thinking")
     ? { thinkingConfig: { thinkingLevel: "low" } }
     : {};
+  const declared = tools ?? LIVE_TOOLS;
   const resumptionField =
     sessionResumption !== undefined && sessionResumption !== null
       ? {
@@ -925,13 +932,17 @@ export function liveSetup(
       systemInstruction: {
         parts: [{ text: voiceInstruction(rules, instructions) }],
       },
-      tools: [
-        {
-          functionDeclarations: LIVE_TOOLS.map((tool) =>
-            viewOnlyTool(tool.name) ? { ...tool, behavior: "NON_BLOCKING" } : tool,
-          ),
-        },
-      ],
+      ...(declared.length > 0
+        ? {
+            tools: [
+              {
+                functionDeclarations: declared.map((tool) =>
+                  viewOnlyTool(tool.name) ? { ...tool, behavior: "NON_BLOCKING" } : tool,
+                ),
+              },
+            ],
+          }
+        : {}),
       ...resumptionField,
     },
   };

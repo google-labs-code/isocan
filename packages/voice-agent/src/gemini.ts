@@ -35,6 +35,7 @@ import {
   type VoiceBackend,
   type VoiceBackendConnectOptions,
   type VoiceKey,
+  type VoiceToolDeclaration,
 } from "./provider-types.ts";
 
 /** Options for opening a Gemini Multimodal Live WebSocket session. */
@@ -46,6 +47,8 @@ export interface GeminiLiveSessionOptions {
   rules?: string;
   /** Optional prebuilt Gemini voice name (`LIVE_VOICES`). */
   voice?: string | null;
+  /** Tool declarations to advertise; unset means `LIVE_TOOLS`, `[]` means none. */
+  tools?: readonly VoiceToolDeclaration[];
   callbacks?: LiveCallbacks;
   urlFor?: (key: string) => string;
   WebSocketImpl?: typeof WebSocket | LiveSocketConstructor;
@@ -93,7 +96,22 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
   let reconnects = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let resumptionHandle: string | undefined = options.resumptionHandle;
-  let intentionalSwap = false;
+  /**
+   * Whether the provider's latest `sessionResumptionUpdate` said the session
+   * can be resumed NOW. Mid-generation or mid-tool it says `resumable: false`
+   * and sends no handle; resuming on the previous handle then would restore an
+   * older checkpoint and lose everything since, so a `goAway` waits for this.
+   */
+  let resumableNow = true;
+  /** A `goAway` arrived while resumption was unsafe; rotate when it is safe. */
+  let goAwayPending = false;
+  /**
+   * Sockets retired on purpose (the `goAway` swap). Scoped to the socket, not
+   * a session-wide flag: the old socket's close event arrives asynchronously,
+   * after the replacement is installed, and a flag left set by it swallowed the
+   * replacement's next real disconnect.
+   */
+  const retired = new WeakSet<LiveSocketLike>();
 
   /**
    * The provider's own acknowledgement that it is ready for audio. An OPEN
@@ -127,6 +145,7 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
       options.rules ?? VOICE_RULES,
       options.voice,
       resumption,
+      options.tools,
     );
   }
 
@@ -139,6 +158,9 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
       attempt: reconnects,
       reason,
       hasResumptionHandle: Boolean(resumptionHandle),
+      // An unexpected drop while the provider said "not resumable" can only
+      // resume the last safe checkpoint; the log says so rather than hiding it.
+      ...(resumptionHandle && !resumableNow ? { olderCheckpoint: true } : {}),
     });
     const run = () => {
       reconnectTimer = null;
@@ -173,21 +195,20 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
     };
 
     current.onclose = (event?: { code?: number; reason?: unknown }) => {
-      if (socket !== current) return;
-      if (intentionalSwap) {
-        intentionalSwap = false;
-        return;
-      }
+      if (socket !== current || retired.has(current)) return;
       const code = event?.code;
       const reason = event?.reason ? String(event.reason) : "";
+      // A deferred `goAway` means the provider is ending this connection on
+      // purpose, so even a clean 1000 close is one to recover from.
       const canRecover =
         !userClosed &&
         everReady &&
-        code !== 1000 &&
+        (code !== 1000 || goAwayPending) &&
         (shouldAutoReconnect || Boolean(resumptionHandle)) &&
         reconnects < maxReconnects;
 
       if (canRecover) {
+        goAwayPending = false;
         scheduleReconnect(reason || `code ${code ?? 0}`, false);
         return;
       }
@@ -205,6 +226,22 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
       if (socket !== current) return;
       void handleMessage(current, event.data);
     };
+  }
+
+  function canRotate(): boolean {
+    return !userClosed && (shouldAutoReconnect || Boolean(resumptionHandle)) && reconnects < maxReconnects;
+  }
+
+  /** Retire `current` on purpose and open its replacement on the latest handle. */
+  function rotate(current: LiveSocketLike): void {
+    goAwayPending = false;
+    retired.add(current);
+    try {
+      current.close(1000, "resuming before goAway");
+    } catch {
+      // already closing
+    }
+    scheduleReconnect("goAway", true);
   }
 
   async function handleMessage(current: LiveSocketLike, raw: unknown): Promise<void> {
@@ -241,6 +278,7 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
     if (message.sessionResumptionUpdate) {
       const update = message.sessionResumptionUpdate as { newHandle?: unknown; resumable?: unknown };
       const resumable = update.resumable !== false;
+      resumableNow = resumable;
       if (typeof update.newHandle === "string" && update.newHandle && resumable) {
         resumptionHandle = update.newHandle;
       }
@@ -248,19 +286,26 @@ export function startGeminiLiveSession(options: GeminiLiveSessionOptions): LiveS
         resumable,
         hasHandle: Boolean(resumptionHandle),
       });
+      // The deferred rotation, now that a fresh checkpoint exists.
+      if (goAwayPending && resumable && canRotate()) {
+        rotate(current);
+        return;
+      }
     }
     if (message.goAway) {
       const timeLeft = typeof message.goAway.timeLeft === "string" ? message.goAway.timeLeft : undefined;
-      callbacks.onEvent?.("go_away", { ...(timeLeft ? { timeLeft } : {}), hasResumptionHandle: Boolean(resumptionHandle) });
-      // Proactively rotate the connection before the 10–15 minute timeout drops it.
-      if (!userClosed && (shouldAutoReconnect || Boolean(resumptionHandle)) && reconnects < maxReconnects) {
-        intentionalSwap = true;
-        try {
-          current.close(1000, "resuming before goAway");
-        } catch {
-          // already closing
-        }
-        scheduleReconnect("goAway", true);
+      // Proactively rotate the connection before the 10–15 minute timeout
+      // drops it — but never onto a handle the provider has said is stale.
+      const deferred = canRotate() && Boolean(resumptionHandle) && !resumableNow;
+      callbacks.onEvent?.("go_away", {
+        ...(timeLeft ? { timeLeft } : {}),
+        hasResumptionHandle: Boolean(resumptionHandle),
+        ...(deferred ? { deferred: true } : {}),
+      });
+      if (deferred) {
+        goAwayPending = true;
+      } else if (canRotate()) {
+        rotate(current);
         return;
       }
     }
@@ -412,6 +457,7 @@ export class GeminiLiveBackend implements VoiceBackend {
       ...(connectOptions.voiceName ? { voice: connectOptions.voiceName } : {}),
       ...(connectOptions.systemInstruction ? { rules: connectOptions.systemInstruction } : {}),
       ...(connectOptions.instructions !== undefined ? { instructions: connectOptions.instructions } : {}),
+      ...(connectOptions.tools ? { tools: connectOptions.tools } : {}),
       ...(this.options.urlFor ? { urlFor: this.options.urlFor } : {}),
       ...(this.options.WebSocketImpl ? { WebSocketImpl: this.options.WebSocketImpl } : {}),
       sessionResumption: this.options.sessionResumption ?? true,
