@@ -499,7 +499,13 @@ describe("a self-hosted home with no attester — desk operator key (operator ph
 
     await daemon.close();
     await boot({ attester: null, operators: [] });
-    const second = (await fs.readFile(keyPath, "utf8")).trim();
+    const again = await fs.open(keyPath, "r");
+    let second: string;
+    try {
+      second = (await again.readFile("utf8")).trim();
+    } finally {
+      await again.close();
+    }
     expect(second).toBe(first);
   });
 
