@@ -147,6 +147,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `stuck [item]` — tries that missed: ask, don't guess; `walk [flow]` — a flow as simulated people see it (`proactive`)
 - `words` — a screen's copy deck; `--apply` rewords strings; `words vary` makes N voices; `words mix` folds a pick home; `words lint` checks DESIGN.md's Voice
 - `tweak ls|set|reset|css` — customize UI pieces live (glass opacity, control sizes, z-index, spacing, colors)
+- `color find|inspect|index|arrange|archive|replace|audit` — dropper resonance, pigments/OKLCH, spectrum arrange, Wikipedia/museum archives, repaint, Palette DNA (`design`)
 - `doc status` — where one of this repo's documents stands
 
 **History** (`history`)
@@ -2420,6 +2421,18 @@ declared required task/state/viewport and craft check to pass on readable curren
 inputs, with no critical defects or source findings. Unsupported static limits
 remain visible in the final receipt. Older manual receipts retain their original
 semantics and are not retrospectively branded a completed shared review.
+
+## Dropper & chromatic resonance
+
+The browser's Dropper tool (`I`) and `isocan color` share `@isocan/core/dropper` and `@isocan/core/dropper-archive`, so perceptual CIE L\*a\*b\* `ΔE` matches, `DESIGN.md` token drift, spectrum arrangement, open-archive search, chromatic refactor, and Palette DNA audits agree on both surfaces.
+
+- `isocan color index [items...] [--force]` — extracts and caches canonical `colorSwatches` (`[{hex, share}]`, up to 6) onto images (via the home's swatch route) and HTML/CSS/SVG/`DESIGN.md` items (deterministic hex/RGB scan). Intrinsic item colours (`paper`, `areaTint`, `textColor`, `ink`, `moodSwatches`) work immediately without indexing.
+- `isocan color find <hex|item> [moreHexes...] [--delta 18]` — lists canvas items within perceptual `ΔE` of a `#hex`, a multi-colour chord, or another item's swatches, plus the governing `DESIGN.md`'s nearest colour token (`exact` ≤ 5, `close` ≤ 15, `off-system` > 15).
+- `isocan color inspect <hex>` — reverse-engineers a single colour locally (zero spend): sRGB/HSL/Lab/OKLCH, an 11-stop OKLCH tonal ramp (`50..950`), WCAG 2.2 contrast ratios & safe ink pairings, nearest historical pigments/minerals/Nippon colours, brand collision radar, lighting/CCT + mood push suggestion, colour-vision simulation, and OKLCH harmonies.
+- `isocan color arrange [items...] [--by spectrum|magnet] [--hex <#hex>] [--dry-run]` — sorts items along an OKLCH hue × luminance spectrum or gathers them by `ΔE` proximity to `--hex` in one undoable `items.move`.
+- `isocan color archive <hex> [--source all|wikimedia|aic] [--n 8] [--add]` — searches Wikipedia, Wikimedia Commons, and the Art Institute of Chicago (CC0, zero API key, zero LLM spend) for colour-matched imagery; `--add` pours them onto the canvas as `mood=candidate` tiles with source provenance.
+- `isocan color replace <fromHex> <toHex> [items...] [--delta 10] [--dry-run]` — chromatic refactor shifting matching hex/RGB literals across HTML/CSS/SVG/`DESIGN.md` items by stacking new versions in one undoable group.
+- `isocan color audit` — whole-canvas Palette DNA: 12-hue histogram, luminance balance, dominant palette, `DESIGN.md` drift outliers, missing hues, and counterpoint seeds.
 
 <!-- topic: context | what an agent reads before it starts — the Chat, `context`, `instructions`, pins and exclusions, personal and group context, document status, Loop findings -->
 
