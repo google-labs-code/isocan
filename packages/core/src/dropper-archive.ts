@@ -59,6 +59,35 @@ export interface ArchiveSearchResult {
 
 const DEFAULT_ARCHIVE_LIMIT = 8;
 const MAX_ARCHIVE_LIMIT = 24;
+const SAFE_AIC_IMAGE_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
+
+const SAFE_RASTER_MIMES: Readonly<Record<string, string>> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+/**
+ * Validate an external archive response's Content-Type against an explicit raster image allowlist.
+ * Rejects `text/html`, `image/svg+xml`, or unknown types so error pages or active scripts can never be poured onto a canvas.
+ */
+export function safeArchiveRasterMime(rawContentType: string | null | undefined): { mime: string; ext: string } | null {
+  if (!rawContentType) return null;
+  const mime = rawContentType.split(";")[0]!.trim().toLowerCase();
+  const ext = SAFE_RASTER_MIMES[mime];
+  return ext ? { mime, ext } : null;
+}
+
+function safeHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
 
 function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
@@ -188,7 +217,8 @@ async function queryArtInstitute(
 
   const out: ArchiveColorItem[] = [];
   for (const hit of hits) {
-    if (!hit.id || !hit.image_id) continue;
+    if (!hit.id || typeof hit.image_id !== "string" || !SAFE_AIC_IMAGE_ID_RE.test(hit.image_id)) continue;
+    const encodedImageId = encodeURIComponent(hit.image_id);
     const artHex =
       hit.color &&
       typeof hit.color.h === "number" &&
@@ -203,9 +233,9 @@ async function queryArtInstitute(
       id: `aic_${hit.id}`,
       source: "aic",
       title: (hit.title ?? `Artwork #${hit.id}`).trim(),
-      imageUrl: `https://www.artic.edu/iiif/2/${hit.image_id}/full/843,/0/default.jpg`,
-      thumbUrl: `https://www.artic.edu/iiif/2/${hit.image_id}/full/480,/0/default.jpg`,
-      pageUrl: `https://www.artic.edu/artworks/${hit.id}`,
+      imageUrl: `https://www.artic.edu/iiif/2/${encodedImageId}/full/843,/0/default.jpg`,
+      thumbUrl: `https://www.artic.edu/iiif/2/${encodedImageId}/full/480,/0/default.jpg`,
+      pageUrl: `https://www.artic.edu/artworks/${encodeURIComponent(String(hit.id))}`,
       credit: artist || "Art Institute of Chicago",
       license: "CC0 Public Domain",
       matchedHex: artHex,
@@ -264,7 +294,7 @@ async function queryWikimedia(
     try {
       const open = (await wikiRes.json()) as [string, string[], string[], string[]];
       const title = open[1]?.[0];
-      const url = open[3]?.[0];
+      const url = safeHttpsUrl(open[3]?.[0]);
       if (title && url) article = { title, url };
     } catch {
       // Non-fatal if opensearch omits article.
@@ -279,10 +309,13 @@ async function queryWikimedia(
   const items: ArchiveColorItem[] = [];
   for (const page of pages) {
     const info = page.imageinfo?.[0];
-    if (!info?.thumburl || !info.url) continue;
-    if (info.mime && !info.mime.startsWith("image/")) continue;
+    const thumbUrl = safeHttpsUrl(info?.thumburl);
+    const imageUrl = safeHttpsUrl(info?.url);
+    if (!thumbUrl || !imageUrl) continue;
+    if (info?.mime && !safeArchiveRasterMime(info.mime)) continue;
+    const pageUrl = safeHttpsUrl(info?.descriptionurl) ?? imageUrl;
     const rawTitle = (page.title ?? "Wikimedia file").replace(/^File:/i, "").replace(/\.[^.]+$/, "");
-    const meta = info.extmetadata ?? {};
+    const meta = info?.extmetadata ?? {};
     const artist = meta.Artist?.value ? stripHtmlTags(meta.Artist.value).slice(0, 80) : "Wikimedia Commons";
     const license = meta.LicenseShortName?.value ? stripHtmlTags(meta.LicenseShortName.value) : "Wikimedia";
     const desc = meta.ImageDescription?.value ? stripHtmlTags(meta.ImageDescription.value).slice(0, 120) : undefined;
@@ -290,9 +323,9 @@ async function queryWikimedia(
       id: `wm_${page.pageid ?? items.length}`,
       source: "wikimedia",
       title: rawTitle,
-      imageUrl: info.url,
-      thumbUrl: info.thumburl,
-      pageUrl: info.descriptionurl ?? info.url,
+      imageUrl,
+      thumbUrl,
+      pageUrl,
       credit: artist || "Wikimedia Commons",
       license,
       matchedHex: pigmentHex,

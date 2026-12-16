@@ -656,8 +656,14 @@ function ItemViewInner({
       const cx = e.clientX;
       const cy = e.clientY;
       const shift = e.shiftKey;
+      let released = false;
+      const markReleased = () => { released = true; };
+      window.addEventListener("pointerup", markReleased, { once: true });
+      window.addEventListener("pointercancel", markReleased, { once: true });
       void import("../lib/dropper-sample.ts").then(({ beginDropperGesture }) => {
-        beginDropperGesture(item, el, cx, cy, shift);
+        window.removeEventListener("pointerup", markReleased);
+        window.removeEventListener("pointercancel", markReleased);
+        beginDropperGesture(item, el, cx, cy, shift, () => released);
       });
       return;
     }

@@ -41,6 +41,7 @@ import {
 } from "../src/dropper.ts";
 import {
   archiveItemProperties,
+  safeArchiveRasterMime,
   searchColorArchives,
   type ArchiveColorItem,
   type ArchiveSearchResult,
@@ -308,5 +309,43 @@ describe("@isocan/core/dropper-archive (Phase 2)", () => {
     expect(props.colorSource).toBe("aic");
     expect(props.sourceUrl).toBe("https://www.artic.edu/artworks/101");
     expect(props[COLOR_SWATCHES_PROP]).toContain("#");
+  });
+
+  it("enforces safe raster MIME allowlist and https-only archive URLs, and guards non-finite arrange options", async () => {
+    expect(safeArchiveRasterMime("image/jpeg; charset=binary")).toEqual({ mime: "image/jpeg", ext: "jpg" });
+    expect(safeArchiveRasterMime("image/png")).toEqual({ mime: "image/png", ext: "png" });
+    expect(safeArchiveRasterMime("text/html; charset=utf-8")).toBeNull();
+    expect(safeArchiveRasterMime("image/svg+xml")).toBeNull();
+
+    const unsafeFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.startsWith("https://api.artic.edu/")) {
+        return new Response(JSON.stringify({ data: [{ id: 1, title: "Bad", image_id: "../../evil" }] }), { status: 200 });
+      }
+      if (url.startsWith("https://en.wikipedia.org/")) {
+        return new Response(JSON.stringify(["X", ["X"], [""], ["javascript:alert(1)"]]), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          query: {
+            pages: {
+              "1": {
+                pageid: 1,
+                title: "File:Bad.svg",
+                imageinfo: [{ url: "http://insecure.example/a.jpg", thumburl: "javascript:alert(1)", mime: "image/svg+xml" }],
+              },
+            },
+          },
+        }),
+        { status: 200 },
+      );
+    };
+    const filtered = await searchColorArchives("#2a7b74", { fetcher: unsafeFetch });
+    expect(filtered.wikipediaColorArticle).toBeNull();
+    expect(filtered.items).toEqual([]);
+
+    const one = makeItem("itm_1", "Acme One", {}, 10, 20);
+    const plan = planSpectrumArrange([one], { columns: Number.NaN, gap: Number.NaN });
+    expect(plan.moves).toEqual([{ itemId: "itm_1", x: 10, y: 20 }]);
   });
 });

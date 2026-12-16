@@ -43,6 +43,7 @@ import {
 } from "@isocan/core/dropper";
 import {
   archiveItemProperties,
+  safeArchiveRasterMime,
   searchColorArchives,
   type ArchiveSource,
 } from "@isocan/core/dropper-archive";
@@ -374,9 +375,29 @@ export function registerColor(program: Command, ctxOf: (cmd: Command) => Promise
           gap?: string;
           dryRun?: boolean;
         };
-        const mode = opts.by === "magnet" ? "magnet" : "spectrum";
+        const rawMode = (opts.by ?? "spectrum").trim().toLowerCase();
+        if (rawMode !== "spectrum" && rawMode !== "magnet") {
+          throw new Error(`invalid --by "${opts.by}" — expected "spectrum" or "magnet"`);
+        }
+        const mode = rawMode;
         if (mode === "magnet" && (!opts.hex || !normalizeHex(opts.hex))) {
           throw new Error("--by magnet requires a valid --hex <#rrggbb>");
+        }
+        let columns: number | undefined;
+        if (opts.columns !== undefined) {
+          const parsed = Number(opts.columns);
+          if (!Number.isInteger(parsed) || parsed < 1) {
+            throw new Error(`invalid --columns "${opts.columns}" — expected a positive integer`);
+          }
+          columns = parsed;
+        }
+        let gap: number | undefined;
+        if (opts.gap !== undefined) {
+          const parsed = Number(opts.gap);
+          if (!Number.isFinite(parsed) || parsed < 0) {
+            throw new Error(`invalid --gap "${opts.gap}" — expected a non-negative number`);
+          }
+          gap = parsed;
         }
         const { canvas } = await ctx.client.snapshot(handle.id);
         const targets: Item[] =
@@ -391,8 +412,8 @@ export function registerColor(program: Command, ctxOf: (cmd: Command) => Promise
         const plan = planSpectrumArrange(targets, {
           mode,
           ...(opts.hex ? { anchorHex: opts.hex } : {}),
-          ...(opts.columns ? { columns: Number(opts.columns) } : {}),
-          ...(opts.gap ? { gap: Number(opts.gap) } : {}),
+          ...(columns !== undefined ? { columns } : {}),
+          ...(gap !== undefined ? { gap } : {}),
         });
 
         if (!opts.dryRun && plan.moves.length > 0) {
@@ -439,10 +460,13 @@ export function registerColor(program: Command, ctxOf: (cmd: Command) => Promise
         const opts = (args[1] ?? {}) as { source?: string; n?: string; add?: boolean; canvas?: string };
         if (opts.canvas) ctx.canvasRef = opts.canvas;
 
-        const source: ArchiveSource =
-          opts.source === "wikimedia" || opts.source === "aic" ? opts.source : "all";
+        const rawSource = (opts.source ?? "all").trim().toLowerCase();
+        if (rawSource !== "all" && rawSource !== "wikimedia" && rawSource !== "aic") {
+          throw new Error(`invalid --source "${opts.source}" — expected "all", "wikimedia", or "aic"`);
+        }
+        const source: ArchiveSource = rawSource;
         const limit = Number(opts.n ?? 8);
-        if (!Number.isFinite(limit) || limit < 1) {
+        if (!Number.isInteger(limit) || limit < 1) {
           throw new Error(`invalid --n "${opts.n}" — expected a positive integer`);
         }
 
@@ -463,18 +487,23 @@ export function registerColor(program: Command, ctxOf: (cmd: Command) => Promise
             Object.values(canvas.items),
           );
 
-          for (let i = 0; i < result.items.length; i++) {
-            const entry = result.items[i]!;
-            const res = await fetch(entry.thumbUrl);
+          for (const entry of result.items) {
+            let res: Response;
+            try {
+              res = await fetch(entry.thumbUrl);
+            } catch {
+              continue;
+            }
             if (!res.ok) continue;
-            const mime = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
+            const checked = safeArchiveRasterMime(res.headers.get("content-type"));
+            if (!checked) continue;
             const bytes = new Uint8Array(await res.arrayBuffer());
-            const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
-            const filename = archiveFilename(entry.title, ext);
-            const upload = await ctx.client.uploadBlob(handle.id, bytes, mime, filename);
+            const filename = archiveFilename(entry.title, checked.ext);
+            const upload = await ctx.client.uploadBlob(handle.id, bytes, checked.mime, filename);
             const itemId = newItemId();
-            const col = i % cols;
-            const row = Math.floor(i / cols);
+            const slot = added.length;
+            const col = slot % cols;
+            const row = Math.floor(slot / cols);
             await ctx.client.sendOp(
               handle.id,
               ctx.actor,
@@ -489,7 +518,7 @@ export function registerColor(program: Command, ctxOf: (cmd: Command) => Promise
                 version: {
                   id: newVersionId(),
                   blobHash: upload.blobHash,
-                  mimeType: mime,
+                  mimeType: checked.mime,
                   filename,
                   size: upload.size,
                 },

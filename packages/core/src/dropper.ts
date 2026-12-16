@@ -773,7 +773,8 @@ export function planSpectrumArrange(
 ): SpectrumArrangePlan {
   const mode: "spectrum" | "magnet" = opts?.mode === "magnet" && opts.anchorHex ? "magnet" : "spectrum";
   const anchor = opts?.anchorHex ? normalizeHex(opts.anchorHex) : null;
-  const gap = Math.max(8, opts?.gap ?? 32);
+  const rawGap = opts?.gap;
+  const gap = typeof rawGap === "number" && Number.isFinite(rawGap) ? Math.max(8, rawGap) : 32;
 
   if (items.length === 0) {
     return { mode, moves: [], order: [] };
@@ -817,7 +818,11 @@ export function planSpectrumArrange(
 
   const originX = Math.min(...items.map((i) => i.x));
   const originY = Math.min(...items.map((i) => i.y));
-  const cols = Math.max(1, opts?.columns ?? Math.min(5, Math.ceil(Math.sqrt(items.length))));
+  const rawCols = opts?.columns;
+  const cols =
+    typeof rawCols === "number" && Number.isFinite(rawCols)
+      ? Math.max(1, Math.floor(rawCols))
+      : Math.max(1, Math.min(5, Math.ceil(Math.sqrt(items.length))));
 
   const moves: Array<{ itemId: string; x: number; y: number }> = [];
   let cursorY = originY;

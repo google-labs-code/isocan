@@ -41,6 +41,7 @@ import {
 } from "@isocan/core/dropper";
 import {
   archiveItemProperties,
+  safeArchiveRasterMime,
   searchColorArchives,
   type ArchiveColorItem,
   type ArchiveSearchResult,
@@ -48,6 +49,7 @@ import {
 } from "@isocan/core/dropper-archive";
 import { formatMoodSwatches } from "@isocan/core/mood";
 import { readBlobText, uploadBlob } from "../lib/api.ts";
+import { useCanEdit } from "../lib/capability.ts";
 import { sendEchoed, setNotice, useCanvasStore } from "../stores/canvasStore.ts";
 import { useColorLensStore, type ColorLensTab } from "../stores/colorLensStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
@@ -83,6 +85,7 @@ function archiveTileFilename(title: string, ext: string): string {
  */
 export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Actor }) {
   const canvas = useCanvasStore((s) => s.canvas);
+  const canEdit = useCanEdit();
   const activeTool = useUiStore((s) => s.activeTool);
   const selectedIds = useUiStore((s) => s.selectedItemIds);
   const lens = useColorLensStore((s) => s.colorLens);
@@ -98,6 +101,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
   const [archiveSource, setArchiveSource] = useState<ArchiveSource>("all");
   const [archiveLoading, setArchiveLoading] = useState(false);
   const [archiveData, setArchiveData] = useState<ArchiveSearchResult | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [pouringId, setPouringId] = useState<string | null>(null);
 
   // Phase 3: Repaint state
@@ -110,33 +114,40 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
   }, [lens?.hex]);
 
   useEffect(() => {
+    return () => {
+      useColorLensStore.getState().setColorLensMatches({});
+    };
+  }, [canvasId]);
+
+  useEffect(() => {
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const ui = useUiStore.getState();
+      if (ui.paletteOpen || document.querySelector('[role="dialog"]')) return;
       if (useColorLensStore.getState().colorLens) {
-        e.stopImmediatePropagation();
+        e.preventDefault();
         useColorLensStore.getState().setColorLens(null);
-        if (useUiStore.getState().activeTool === "dropper") useUiStore.getState().setActiveTool("select");
+        if (ui.activeTool === "dropper") ui.setActiveTool("select");
       }
     };
-    window.addEventListener("keydown", onEsc, true);
-    return () => window.removeEventListener("keydown", onEsc, true);
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
   }, []);
 
-  const designRef = useMemo(() => {
+  const designBlobHash = useMemo(() => {
     if (!canvas) return null;
     const gov = governingDesign(canvas, []);
     const ver = gov?.item.versions.find((v) => v.id === gov.item.currentVersionId) ?? gov?.item.versions.at(-1);
-    return ver ? `${gov!.item.id}:${ver.blobHash}` : null;
+    return ver?.blobHash ?? null;
   }, [canvas]);
 
   useEffect(() => {
-    if (!designRef) {
+    if (!designBlobHash) {
       setDesignTokens(null);
       return;
     }
-    const blobHash = designRef.split(":")[1]!;
     let alive = true;
-    void readBlobText(canvasId, blobHash)
+    void readBlobText(canvasId, designBlobHash)
       .then((text) => {
         if (alive) setDesignTokens(parseDesign(text).tokens);
       })
@@ -146,7 +157,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
     return () => {
       alive = false;
     };
-  }, [canvasId, designRef]);
+  }, [canvasId, designBlobHash]);
 
   const deltaLimit = lens?.deltaE ?? DEFAULT_RESONANCE_DELTA_E;
   const activeHex = lens?.hex ?? null;
@@ -169,7 +180,6 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
     const map: Record<string, number> = {};
     for (const m of matches) map[m.itemId] = m.minDeltaE;
     setColorLensMatches(map);
-    return () => setColorLensMatches({});
   }, [activeHexes.length, matches, setColorLensMatches]);
 
   const report = useMemo(() => {
@@ -187,12 +197,17 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
     if (tab !== "archive" || !activeHex) return;
     const controller = new AbortController();
     setArchiveLoading(true);
+    setArchiveData(null);
+    setArchiveError(null);
     void searchColorArchives(activeHex, { source: archiveSource, limit: 8, signal: controller.signal })
       .then((res) => {
         if (!controller.signal.aborted) setArchiveData(res);
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setArchiveData(null);
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) {
+          setArchiveData(null);
+          setArchiveError(err instanceof Error ? err.message : "Archive search failed");
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setArchiveLoading(false);
@@ -229,7 +244,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
   }
 
   async function arrangeItems(mode: "spectrum" | "magnet") {
-    if (!canvas) return;
+    if (!canvas || !canEdit) return;
     const pool =
       selectedIds.length > 1
         ? selectedIds.map((id) => canvas.items[id]).filter((item): item is NonNullable<typeof item> => Boolean(item && !isArea(item)))
@@ -245,16 +260,20 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
       ...(mode === "magnet" && activeHex ? { anchorHex: activeHex } : {}),
     });
     if (plan.moves.length === 0) return;
-    await sendEchoed(
-      canvasId,
-      actor,
-      plan.moves.length === 1 ? { type: "item.move", ...plan.moves[0]! } : { type: "items.move", moves: plan.moves },
-    );
-    setNotice(`Arranged ${plan.moves.length} items by ${plan.mode}`);
+    try {
+      await sendEchoed(
+        canvasId,
+        actor,
+        plan.moves.length === 1 ? { type: "item.move", ...plan.moves[0]! } : { type: "items.move", moves: plan.moves },
+      );
+      setNotice(`Arranged ${plan.moves.length} items by ${plan.mode}`);
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not arrange items");
+    }
   }
 
   async function pourArchiveItems(itemsToPour: readonly ArchiveColorItem[]) {
-    if (!canvas || !activeHex || itemsToPour.length === 0) return;
+    if (!canvas || !canEdit || !activeHex || itemsToPour.length === 0) return;
     setPouringId(itemsToPour.length === 1 ? itemsToPour[0]!.id : "all");
     try {
       const group = newGroupId();
@@ -266,17 +285,22 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
         Object.values(canvas.items),
       );
       let added = 0;
-      for (let i = 0; i < itemsToPour.length; i++) {
-        const entry = itemsToPour[i]!;
-        const res = await fetch(entry.thumbUrl);
+      for (const entry of itemsToPour) {
+        let res: Response;
+        try {
+          res = await fetch(entry.thumbUrl);
+        } catch {
+          continue;
+        }
         if (!res.ok) continue;
-        const blob = await res.blob();
-        const mime = blob.type || "image/jpeg";
-        const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
-        const filename = archiveTileFilename(entry.title, ext);
+        const checked = safeArchiveRasterMime(res.headers.get("content-type"));
+        if (!checked) continue;
+        const rawBlob = await res.blob();
+        const blob = rawBlob.type === checked.mime ? rawBlob : new Blob([rawBlob], { type: checked.mime });
+        const filename = archiveTileFilename(entry.title, checked.ext);
         const upload = await uploadBlob(canvasId, blob, filename);
-        const col = i % cols;
-        const row = Math.floor(i / cols);
+        const col = added % cols;
+        const row = Math.floor(added / cols);
         await sendEchoed(
           canvasId,
           actor,
@@ -291,7 +315,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
             version: {
               id: newVersionId(),
               blobHash: upload.blobHash,
-              mimeType: mime,
+              mimeType: checked.mime,
               filename,
               size: upload.size,
             },
@@ -300,7 +324,11 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
         );
         added++;
       }
-      setNotice(`Poured ${added} archive tile${added === 1 ? "" : "s"} onto the canvas`);
+      setNotice(
+        added > 0
+          ? `Poured ${added} archive tile${added === 1 ? "" : "s"} onto the canvas`
+          : "No downloadable raster archive images were available to pour",
+      );
     } catch (err) {
       setNotice(err instanceof Error ? err.message : "Could not pour archive image");
     } finally {
@@ -309,7 +337,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
   }
 
   async function runRepaint() {
-    if (!canvas || !activeHex) return;
+    if (!canvas || !canEdit || !activeHex) return;
     const to = normalizeHex(replaceTo);
     if (!to) {
       setNotice("Enter a valid target #hex to repaint");
@@ -371,6 +399,8 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
       } else {
         setNotice(`No HTML/CSS/SVG/DESIGN.md items matched ${activeHex} within ΔE ${replaceDelta}`);
       }
+    } catch (err) {
+      setNotice(err instanceof Error ? err.message : "Could not repaint items");
     } finally {
       setReplacing(false);
     }
@@ -520,7 +550,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
                   Wikipedia: {archiveData.wikipediaColorArticle.title} ↗
                 </a>
               )}
-              {archiveData && archiveData.items.length > 0 && (
+              {canEdit && archiveData && archiveData.items.length > 0 && (
                 <button
                   type="button"
                   className="color-lens-pill"
@@ -547,14 +577,16 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
                     {item.source === "aic" ? "Art Institute" : "Wikimedia"} · ΔE {item.deltaE}
                   </div>
                   <div className="color-lens-row">
-                    <button
-                      type="button"
-                      className="color-lens-pill"
-                      disabled={pouringId !== null}
-                      onClick={() => void pourArchiveItems([item])}
-                    >
-                      {pouringId === item.id ? "Pouring…" : "Pour"}
-                    </button>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        className="color-lens-pill"
+                        disabled={pouringId !== null}
+                        onClick={() => void pourArchiveItems([item])}
+                      >
+                        {pouringId === item.id ? "Pouring…" : "Pour"}
+                      </button>
+                    )}
                     <a className="color-lens-archive-link" href={item.pageUrl} target="_blank" rel="noreferrer">
                       Source ↗
                     </a>
@@ -564,7 +596,11 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
             </div>
           )}
 
-          {!archiveLoading && archiveData && archiveData.items.length === 0 && (
+          {!archiveLoading && archiveError && (
+            <div className="color-lens-meta">Could not reach open-access archives: {archiveError}</div>
+          )}
+
+          {!archiveLoading && !archiveError && archiveData && archiveData.items.length === 0 && (
             <div className="color-lens-meta">
               No archive matches returned{archiveData.errors.length > 0 ? ` (${archiveData.errors.map((e) => e.message).join("; ")})` : ""}.
             </div>
@@ -654,7 +690,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
         </div>
       )}
 
-      {tab === "replace" && activeHex && (
+      {tab === "replace" && canEdit && activeHex && (
         <div className="color-lens-drawer">
           <div className="color-lens-section-title">Find-and-Repaint (Chromatic Refactor across HTML/CSS/SVG/DESIGN.md)</div>
           <div className="color-lens-row">
@@ -786,14 +822,16 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
               </button>
             )}
 
-            <button
-              type="button"
-              className="color-lens-pill"
-              title="Arrange items by OKLCH hue × luminance spectrum (one undo)"
-              onClick={() => void arrangeItems("spectrum")}
-            >
-              Spectrum
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                className="color-lens-pill"
+                title="Arrange items by OKLCH hue × luminance spectrum (one undo)"
+                onClick={() => void arrangeItems("spectrum")}
+              >
+                Spectrum
+              </button>
+            )}
 
             <button
               type="button"
@@ -811,13 +849,15 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
               Archives
             </button>
 
-            <button
-              type="button"
-              className={`color-lens-pill${tab === "replace" ? " active" : ""}`}
-              onClick={() => toggleTab("replace")}
-            >
-              Repaint
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                className={`color-lens-pill${tab === "replace" ? " active" : ""}`}
+                onClick={() => toggleTab("replace")}
+              >
+                Repaint
+              </button>
+            )}
           </>
         )}
 

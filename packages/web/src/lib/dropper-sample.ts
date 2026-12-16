@@ -153,6 +153,8 @@ function sampleColorStripFromItemDrag(
 /**
  * **Unified Dropper pointer gesture** (click = single colour, `Shift+click` = add
  * stop to chord, drag > 16px across an item = 5-stop chromatic stroke).
+ * Accepts an `alreadyReleased` getter populated synchronously on `pointerdown` so a
+ * fast click that releases while the chunk is still loading never leaks `window` listeners.
  */
 export function beginDropperGesture(
   item: Item,
@@ -160,6 +162,7 @@ export function beginDropperGesture(
   startX: number,
   startY: number,
   shiftKey: boolean,
+  alreadyReleased?: () => boolean,
 ): void {
   const initial = sampleColorFromItemClick(item, itemElement, startX, startY);
   if (initial) {
@@ -168,18 +171,24 @@ export function beginDropperGesture(
     else store.setColorLens({ hex: initial });
   }
 
-  let dragged = false;
-  const onMove = (ev: PointerEvent) => {
-    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 16) return;
-    dragged = true;
-    const strip = sampleColorStripFromItemDrag(item, itemElement, startX, startY, ev.clientX, ev.clientY);
-    if (strip.length > 0) useColorLensStore.getState().setChord(strip);
-  };
+  if (alreadyReleased?.()) return;
 
+  let dragged = false;
   const cleanup = () => {
     window.removeEventListener("pointermove", onMove);
     window.removeEventListener("pointerup", onUp);
     window.removeEventListener("pointercancel", cleanup);
+  };
+
+  const onMove = (ev: PointerEvent) => {
+    if (ev.buttons === 0) {
+      cleanup();
+      return;
+    }
+    if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 16) return;
+    dragged = true;
+    const strip = sampleColorStripFromItemDrag(item, itemElement, startX, startY, ev.clientX, ev.clientY);
+    if (strip.length > 0) useColorLensStore.getState().setChord(strip);
   };
 
   const onUp = (ev: PointerEvent) => {
