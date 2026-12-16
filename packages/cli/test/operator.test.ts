@@ -388,10 +388,11 @@ describe("a real home with no operator, asked by the real verb", () => {
           if (typeof v === "string" && k !== "host" && k !== "connection") headers[k] = v;
         }
         try {
+          const method = req.method ?? "GET";
           const answer = await fetch(`${upstream}${req.url}`, {
-            method: req.method,
+            method,
             headers,
-            body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
+            ...(method === "GET" || method === "HEAD" ? {} : { body }),
           });
           const out: Record<string, string> = {};
           answer.headers.forEach((v, k) => {
