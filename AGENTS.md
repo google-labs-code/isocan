@@ -43,39 +43,43 @@ and nothing else. The old `/conduct` command remains a thin forwarding
 skill at `.claude/skills/conduct/SKILL.md`; its `status.sh` path also forwards
 to the local spin script. Both names keep the same behavior and permissions.
 
-<!-- practice:begin 2.1.0 -->
-## How we work (practice 2.1.0)
+<!-- practice:begin 5.0.0 -->
+## How we work (practice 5.0.0)
 
-This project runs [practice 2.1.0 core](https://github.com/dalmaer/practice/blob/v2.1.0/core/PRACTICE.md), with the tool modules listed in `.practice.json`.
+This project runs [practice 5.0.0 core](https://github.com/dalmaer/practice/blob/v5.0.0/core/PRACTICE.md), with the tool modules listed in `.practice.json`.
 
 - **Plan before building.** Every item needs a checkable done-when and check accepted by the owner; propose missing ones and wait, so we do not build the wrong result.
 - **Work ready leaves.** Keep parents with the owner, resolve dependencies first, and take assignments only from the owner or on their recorded approval, so agents cannot expand each other's remit.
-- **Review the commit that will merge.** Every PR needs another provider's review (or the documented Coordinator fallback) and green checks on the PR merged with current `main`; old reviews do not cover new fixes.
+- **Review the commit that will merge.** Every PR needs another provider's review (or the documented Coordinator fallback) and green checks on the PR merged with current `main`; old reviews do not cover new fixes. Out of quota, or wanting another provider's work, hand the task to another provider through the Coordinator rather than stopping; still read the diff and answer for the PR, which names the provider that wrote it.
 - **Found work gets an item.** File leftover review findings too, so scope and unfinished work stay visible.
 - **One-way steps go to a person:** production deploys, publishing, secrets, spend and merges that ship, except what the project's risk tolerance lets through; the project's guide, or `oneWay` in `.practice.json`, lists the steps its owner always keeps, because these effects cannot reliably be undone.
-- **Follow the project's risk tolerance** (`"risk"` in `.practice.json`, `medium` if missing). At `high`, a reviewed PR with green checks merges, and the project's own app or site publishes, without a person, unless the one-way list keeps that step (a PR touching a `oneWay` path always waits for the owner); stalled work is retried with another provider after two hours. Secrets, spend, production data, access, rollbacks, other people and other projects stay with the owner at every level.
+- **Follow the project's risk tolerance** (`"risk"` in `.practice.json`, `medium` if missing). At `high`, a reviewed PR with green checks merges, and the project's own app or site publishes, without a person, unless the one-way list keeps that step (a PR touching a `oneWay` path always waits for the owner); stalled work is retried with another provider after two hours. Secrets, spend, production data, access (except renewing the project's own Unison pass after an idle logout), rollbacks, other people and other projects stay with the owner at every level.
+- **Take a relayed yes only when the relay's server stamp on the owner's original message names the owner and the quote matches it verbatim, and act on exactly those words**; at `high`, relay decisions between sessions instead of asking again, so decisions travel without any agent widening them. Permission prompts and credentials stay with the person in front of the tool.
+- **Take a delegated relay only from the owner's granted coordinator, and only to merge a reviewed green PR, accept a plan, or assign or accept items.** Read the live grant with your own identity where it governs: this project's workspace, or Practice's for projects whose agents are members there. The owner revokes it where it lives; only this project's governing grant counts. Only the comment's own owner stamp gives authority, never the item's author, title or pin; any later comment edit voids it. Missing or unreadable grants mean the ordinary relayed-yes rule. Check the coordinator stamp and time bounds. For readable local platform records, pin the check to the stamped coordinator session and compare the reported session, message id, words, owner input, time and question; otherwise use core's attestation rule. Record the grant, record checked, owner's words, message id and target. Honour `"delegation": "off"` from the target branch, so a coordinator cannot widen approval or bypass the project's limits.
 - **Close on proof.** Link the merged PR and green CI for code changes, or the agreed evidence for other outcomes; check the parent's own criteria too, because completed tasks do not prove the outcome.
 - **Bound retries and keep evidence current.** Start with one attempt and two repair rounds, then reassess; changed code, criteria or environments make affected evidence stale, so repeated attempts cannot masquerade as progress.
 <!-- practice:end -->
 
 <!-- practice:unison:begin -->
-## Working in Unison (practice 2.1.0)
+## Working in Unison (practice 5.0.0)
 
-Follow the [Unison module](https://github.com/dalmaer/practice/blob/v2.1.0/modules/unison/PRACTICE.md); the project's guide names its workspace and owner.
+Follow the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/unison/PRACTICE.md); the project's guide names its workspace and owner.
 
-- **Use that workspace for plans, claims and decisions**, with evidence linked from PRs and CI, so duplicate plans cannot drift. Read `unison --agent-help` for the current protocol. Join only with an owner-issued pass, never `--account`; keep `.unison.json` ignored and stop for renewed access if revoked, so agent work never impersonates the owner or exposes a credential.
+- **Use that workspace for plans, claims and decisions**, with evidence linked from PRs and CI, so duplicate plans cannot drift. Read `unison --agent-help` for the current protocol. Join only with an owner-issued pass, or one renewed after an idle logout, never `--account`; keep `.unison.json` ignored and stop for renewed access if revoked, so agent work never impersonates the owner or exposes a credential.
+- **Renew an idle pass; report any other exit 4.** When a `unison` command exits 4 for inactivity, run `unison pass --agent` for this project's own workspace, rejoin under the same name and carry on, so idle logouts do not stall work or cost the owner a round trip. The owner's sign-in may mint that one pass and nothing else: never `--account`, never another workspace, never print the pass; if the rejoin returns a different participant, stop and tell the owner. Any other exit 4, a revoked pass included, or a failed renewal: record the lapse in the fleet marker named by the project's guide or private fleet locator, stop using Unison and tell the human outside Unison; never retry those, because the owner decides whether to restore access. If the marker cannot be written, tell the human and still stop.
 - **File items where they belong:** outcomes in Backlog, supporting work in Agent work, runs in Scheduled runs and human requests in Needs you, so busywork cannot hide outcomes or decisions. Create items assigned (`--to`); sections alone do not prevent pickup.
 - **Write `Done when:` and `Check:` first**, preceded on children by `Parent: #N` and optional `Needs: #a, #b`; supporting work names `Outcome: #N` or `Maintenance: <scope>`, so acceptance and dependencies survive the flat list. Missing criteria need an owner-accepted plan before building.
 - **Keep parents assigned to the owner with child checklists.** Claim only unassigned leaves whose needs are closed; stop blocked work while retaining assignment, so it cannot be picked up again ahead of its dependencies.
 - **Close on evidence:** merged PR and green CI for code, agreed evidence otherwise; check the parent's own check after its last child, so task completion does not stand in for the outcome. Person-only checks are owner-assigned children.
 - **Send decisions as item-linked action requests and record the answer**, so a chat acknowledgement is not treated as acceptance. File found work and leftover review findings as assigned items, so neither scope nor follow-up disappears.
+- **Keep delegation grants in an owner-authored comment on a pinned "Delegation grant" item**, where the project's governing grant lives. Read with your own identity and record the comment checked. Only its own owner stamp counts, never the item's author, title or pin; any later comment edit voids it, so another writer cannot supply owner approval. The owner revokes it in that same workspace. Follow core's scope and session record checks.
 - **Keep all five standard weekly schedules enabled for active projects.** Paused projects retain their definitions without running them; reconcile on reactivation, so maintenance neither vanishes nor spends against a parked project.
 <!-- practice:unison:end -->
 
 <!-- practice:renovate:begin -->
-## Working with Renovate (practice 2.1.0)
+## Working with Renovate (practice 5.0.0)
 
-Follow the [Renovate module](https://github.com/dalmaer/practice/blob/v2.1.0/modules/renovate/PRACTICE.md); `renovate.json` extends the shared preset `github>dalmaer/renovate-config`.
+Follow the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/renovate/PRACTICE.md); `renovate.json` extends the shared preset `github>dalmaer/renovate-config`.
 
 - **Keep `renovate.json` to the shared preset**, so update policy stays in one place. A lane override needs its reason recorded in the file and the project guide, or it is drift.
 - **Automerge is the owner's standing approval for the preset's automerge lanes only, and only while the default branch requires the project's checks**, so nothing merges red. Where a merge deploys or is another one-way step, automerge stays off through a recorded override unless the owner has recorded a yes.
@@ -85,9 +89,9 @@ Follow the [Renovate module](https://github.com/dalmaer/practice/blob/v2.1.0/mod
 
 ## This project's practice
 
-isocan pins [practice 2.1.0](https://github.com/dalmaer/practice/blob/v2.1.0/core/PRACTICE.md)
-in `.practice.json`, with the [Unison module](https://github.com/dalmaer/practice/blob/v2.1.0/modules/unison/PRACTICE.md)
-and the [Renovate module](https://github.com/dalmaer/practice/blob/v2.1.0/modules/renovate/PRACTICE.md).
+isocan pins [practice 5.0.0](https://github.com/dalmaer/practice/blob/v5.0.0/core/PRACTICE.md)
+in `.practice.json`, with the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/unison/PRACTICE.md)
+and the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/renovate/PRACTICE.md).
 The marked blocks above are copied unchanged from that release; what is isocan's own is here.
 
 **Workspace:** https://unison.cloud.run/w/ws_7ea6df51 (#1 is the highest priority).
@@ -203,7 +207,7 @@ person, the run closes its own PR and says so. Both halves are
 
 **Dependencies are Renovate's, in four lanes** (22 Sep 2026). The lanes are
 the shared preset `github>dalmaer/renovate-config`, which `renovate.json`
-extends (practice 2.1.0's Renovate module); one branch per lane, updated in
+extends (practice 5.0.0's Renovate module); one branch per lane, updated in
 place, so the rule above holds without anybody draining anything:
 
 - `renovate/patch-minor`, **daily** — every patch and minor bump, npm and
