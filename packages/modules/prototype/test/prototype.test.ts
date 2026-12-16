@@ -34,11 +34,15 @@ import { modelFor } from "@isocan/core/models";
 import { startDaemon, type Daemon } from "../../../server/src/daemon.ts";
 import {
   PROTOTYPE_BUILD_ROUTE,
+  PROTOTYPE_DEVICE_PRESETS,
   PROTOTYPE_PROPS,
+  PROTOTYPE_TOOLBAR_SLOTS,
+  buildPrototypeOverflowMenu,
   isExplicitBuildSpec,
   markAsBuildSpecProps,
   prototypeModule,
   resolveImplicitSpecTarget,
+  resolveStandalonePrototypeTarget,
   shouldShowVideoBuildPrototype,
   unmarkBuildSpecProps,
   validateSelfContainedHtml,
@@ -344,5 +348,60 @@ describe("@isocan/prototype server route", () => {
       shouldShowVideoBuildPrototype({ properties: { "video.omniLiveCapture": "true" } }, { isSharedCanvas: true }),
     ).toBe(false);
     expect(shouldShowVideoBuildPrototype({ properties: {} }, { hasCaptureProvenanceEdge: true })).toBe(true);
+  });
+
+  it("exposes ADR 0365 15-slot toolbar, single Device dropdown presets, and gated Overflow menu", () => {
+    expect(PROTOTYPE_TOOLBAR_SLOTS).toHaveLength(15);
+    expect(PROTOTYPE_TOOLBAR_SLOTS).toContain("device");
+    expect(PROTOTYPE_TOOLBAR_SLOTS).toContain("pin");
+    expect(PROTOTYPE_TOOLBAR_SLOTS).toContain("overflow");
+    expect(PROTOTYPE_DEVICE_PRESETS.map((p) => `${p.id}:${p.width}x${p.height}`)).toEqual([
+      "desktop:1280x800",
+      "tablet:820x1180",
+      "mobile:390x844",
+    ]);
+
+    // Default: experimentalPrototypeLiveControls is off -> omits "Share with controls".
+    const defaultOverflow = buildPrototypeOverflowMenu({
+      hasTerminal: true,
+      hasSourcePath: true,
+      hasHtmlSource: true,
+      hasLiveControls: true,
+      canExpandIntoObjects: true,
+    });
+    expect(defaultOverflow.map((e) => e.id)).toEqual([
+      "show-terminal",
+      "copy-source-path",
+      "show-html",
+      "expand-into-objects",
+    ]);
+
+    // With experiment enabled -> includes "Share with controls".
+    const expOverflow = buildPrototypeOverflowMenu({
+      hasHtmlSource: true,
+      hasLiveControls: true,
+      experimentalPrototypeLiveControls: true,
+    });
+    expect(expOverflow.map((e) => e.id)).toEqual(["show-html", "share-with-controls"]);
+
+    // Shared canvas hides local workstation overflow entries.
+    const sharedOverflow = buildPrototypeOverflowMenu({
+      hasTerminal: true,
+      hasSourcePath: true,
+      hasHtmlSource: true,
+      canExpandIntoObjects: true,
+      isSharedCanvas: true,
+    });
+    expect(sharedOverflow.map((e) => e.id)).toEqual(["show-html"]);
+
+    // Standalone target resolution re-exported cleanly for prototypes.
+    expect(
+      resolveStandalonePrototypeTarget({
+        id: "itm_p1",
+        properties: { "prototype.siteId": "site_acme1" },
+        versions: [],
+        currentVersionId: "",
+      }),
+    ).toEqual({ kind: "prototype-site", url: "/site/site_acme1" });
   });
 });

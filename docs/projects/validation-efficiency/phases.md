@@ -1,23 +1,26 @@
 ---
-status: partial
-since: 2026-10-23
-note: "Phase 113 PART-DONE: corrected local gates and independent source review pass; hosted proof and parent review remain before acceptance."
+status: built
+since: 2026-12-09
+note: "Phase 113 CLOSED: bounded install watchdog, redacted diagnostics and read-only retry planner merged in PR #514 and proved in hosted PR/release CI."
 ---
 
 # Validation efficiency
 
-**Where we are: validation-efficiency phase 113 is PART-DONE.** Next is the
-separate draft PR's complete hosted gate and parent review. [Local proof and
-review evidence](evidence.md) are retained. This project is the
-isocan slice of a 22 October validation-efficiency spec. It does not
-reorder the unrelated practice project's work. Delivery is an isolated draft
-PR; no merge, deployment, schedule or validation-policy change is authorized.
+**Where we are: validation-efficiency phase 113 is CLOSED.** PR #514 merged to
+`main` (`58f0f5434`, 23 October 2026), hosted PR and release CI run the
+supervised install and retain all five redacted `install-*` diagnostic
+artifacts, and the full local proof holds. [Local, hosted and review
+evidence](evidence.md) are retained. This project is the isocan slice of a
+22 October validation-efficiency spec; complete gate evidence/reuse belongs
+to a later phase (114).
 
 ## Phase 113 — A stalled install leaves bounded evidence
 
-**Status: PART-DONE, 23 October 2026.** Watchdog, retained diagnostics and
-read-only retry planning pass corrected local gates and independent source
-review; complete hosted proof and parent review remain.
+**Status: CLOSED, 9 December 2026.** Watchdog, retained diagnostics and
+read-only retry planning merged in PR #514 (Dion Almaer, 23 October 2026),
+passed hosted PR CI (`39888839301`) and release CI (`39892476821`,
+`48251060293`) with all five redacted `install-*` artifacts, and re-passed
+all local gates.
 
 **Done when:** A stalled shared suite installation fails within its configured
 bound, leaves redacted lifecycle evidence, and any proposed targeted retry
@@ -55,12 +58,11 @@ No heavy gate starts before coordination with the parent on this shared Mac.
   PR starts from fetched `origin/main` e59d061a02ae44bf02a45a02a3e47095ab2688f7
   in a separate worktree. The setup action is shared by both workflows; its
   unchanged lifecycle includes the web build.
+- **2026-12-09** — Closed on hosted proof and owner merge. PR #514 passed all
+  five hosted PR checks (`39888839301`) on `d40888dec`, Dion Almaer merged it
+  (`58f0f5434`), and hosted `release.yml` (`39892476821`, `48251060293`)
+  retains all five redacted `install-*` artifacts; local gates re-verified.
 
 **Deliberately open:** Cold/warm p95/p99 and comparable hosted speed savings
-remain unknown. Complete gate evidence/reuse belongs to a later phase (114).
-Broader adoption waits on parent review of the exact-head evidence.
-
-- **2026-10-23** — Open: hosted exact-head proof and parent review remain before
-  acceptance. Corrected local deep/typecheck passed; the parent-controlled
-  heavy slot was released. The detached emulator does not satisfy the
-  cooperative foreground admission contract.
+remain unknown. Complete gate evidence/reuse and broader cross-repo adoption
+belong to a later phase (114).

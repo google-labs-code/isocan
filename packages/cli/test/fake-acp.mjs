@@ -263,7 +263,28 @@ function handle(msg) {
         method: "session/update",
         params: { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } },
       });
-      send({ jsonrpc: "2.0", id, result: { stopReason: cancelledSessions.has(params.sessionId) ? "cancelled" : "end_turn" } });
+      // FAKE_ACP_PROMPT_USAGE=<model id>: the prompt result carries the
+      // per-turn token breakdown published codex-acp puts on
+      // `_meta.quota.model_usage` (Codex's token_count names) and `usage`
+      // (ACP's names). Counts default to a small turn; FAKE_ACP_PROMPT_INPUT
+      // is fresh input. Absent, the result stays `{ stopReason }` only.
+      const result = { stopReason: cancelledSessions.has(params.sessionId) ? "cancelled" : "end_turn" };
+      if (process.env.FAKE_ACP_PROMPT_USAGE) {
+        const inputTokens = Number(process.env.FAKE_ACP_PROMPT_INPUT ?? 1000);
+        const cachedInputTokens = Number(process.env.FAKE_ACP_PROMPT_CACHED ?? 0);
+        const cacheWriteInputTokens = Number(process.env.FAKE_ACP_PROMPT_WRITE ?? 0);
+        const outputTokens = Number(process.env.FAKE_ACP_PROMPT_OUTPUT ?? 200);
+        const token_count = { inputTokens, cachedInputTokens, cacheWriteInputTokens, outputTokens };
+        result.usage = {
+          inputTokens,
+          cachedReadTokens: cachedInputTokens,
+          cachedWriteTokens: cacheWriteInputTokens,
+          outputTokens,
+          totalTokens: inputTokens + cachedInputTokens + cacheWriteInputTokens + outputTokens,
+        };
+        result._meta = { quota: { token_count, model_usage: [{ model: process.env.FAKE_ACP_PROMPT_USAGE, token_count }] } };
+      }
+      send({ jsonrpc: "2.0", id, result });
     });
   } else if (method === "session/cancel") {
     // A notification: no answer, and the running prompt ends "cancelled".

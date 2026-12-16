@@ -25,6 +25,8 @@ import { cleanDisplayLine, describeFailure, formatFailureForGraph } from "./fail
 import { describeStation, isAgentStation, isAgentTrace, readStationMeta } from "./agent-station.ts";
 import { summarizeOp } from "./work-visible.ts";
 import { instructionsItem, instructionsSummary } from "./instructions.ts";
+import { formatCanonLine, readPinRole } from "./pin-roles.ts";
+import { readOutputRole, type OutputRole } from "./output-mode.ts";
 
 /**
  * **Context Graph serializer** (Open Stitch Phase 2A, OS1 `src/graph.ts` &
@@ -76,6 +78,17 @@ interface ContextGraphItem {
   agentDescription?: string;
   /** Prototype / workstation builder tag (`[workbench-app, source on <ws>]` or `[prototype]`; OS1 ADR 0330). */
   prototypeTag?: string;
+  /** Compact one-line summary of image data sources (`image.dataSources`, OS1 ADR 0371 `80369e25`). */
+  dataSourcesTag?: string;
+  /** Canonical reference pin role and plain-language meaning (OS1 ADR 0366). */
+  pin?: {
+    role: string;
+    label: string;
+    meaning: string;
+    notes?: string;
+  };
+  /** Explicit Output Mode role (`primary` | `deliverable` | `work`; OS1 ADR 0374). */
+  outputRole?: OutputRole;
   failure?: string;
   leasedByHandle?: string;
   isStation?: boolean;
@@ -146,6 +159,8 @@ export interface ContextGraph {
   leases: Array<{ itemId: string; handle: string; expiresAt: string }>;
   recentActivity: Array<{ seq: number; actor: string; summary: string; ts: string }>;
   suggestedFreeRegions: FreeRegion[];
+  /** Formatted CANON reference lines for pinned items (OS1 ADR 0366). */
+  canon?: string[] | undefined;
   /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
   instructions?: {
     itemId: string;
@@ -339,7 +354,11 @@ export function buildContextGraph(
     }
   }
 
-  const visibleContentItems = sortedItems.filter((item) => !isAgentTrace(item));
+  // Exclude raw agent traces and non-content `ink` strokes (OS1 WKL-19), while
+  // keeping group members and canonical pins visible even when collapsed.
+  const visibleContentItems = sortedItems.filter(
+    (item) => !isAgentTrace(item) && item.properties?.kind?.trim().toLowerCase() !== "ink",
+  );
 
   const graphItems: ContextGraphItem[] = visibleContentItems.map((item) => {
     const desc =
@@ -347,6 +366,10 @@ export function buildContextGraph(
       item.description?.trim() ||
       undefined;
     const prototypeTag = itemPrototypeTag(item);
+    const rawDataSources = item.properties?.["image.dataSources"];
+    const dataSourcesTag = rawDataSources ? cleanDisplayLine(rawDataSources, 120) : undefined;
+    const pinInfo = readPinRole(item);
+    const outputRole = readOutputRole(item);
     const failure = itemFailureLine(item);
     const lease = leaseByItem.get(item.id);
     const isStation = stationIds.has(item.id);
@@ -362,11 +385,27 @@ export function buildContextGraph(
       currentVersionId: item.currentVersionId,
       ...(mode === "full" && desc ? { agentDescription: desc } : {}),
       ...(prototypeTag ? { prototypeTag } : {}),
+      ...(dataSourcesTag ? { dataSourcesTag } : {}),
+      ...(pinInfo
+        ? {
+            pin: {
+              role: pinInfo.role,
+              label: pinInfo.label,
+              meaning: pinInfo.meaning,
+              ...(pinInfo.notes ? { notes: pinInfo.notes } : {}),
+            },
+          }
+        : {}),
+      ...(outputRole ? { outputRole } : {}),
       ...(failure ? { failure } : {}),
       ...(lease ? { leasedByHandle: lease.handle } : {}),
       ...(isStation ? { isStation: true } : {}),
     };
   });
+
+  const canon = visibleContentItems
+    .map((item) => formatCanonLine(item))
+    .filter((line): line is string => line !== null);
 
   // Provenance edges: parent / derived-from / containerId + declared `edge:*`
   const edges: ContextGraphEdge[] = [];
@@ -495,6 +534,7 @@ export function buildContextGraph(
     leases,
     recentActivity,
     suggestedFreeRegions,
+    ...(canon.length > 0 ? { canon } : {}),
     ...(instructions ? { instructions } : {}),
   };
 }
@@ -525,6 +565,13 @@ export function renderContextGraph(graph: ContextGraph): string {
     );
     if (graph.mode === "full" && graph.instructions.excerpt) {
       lines.push(graph.instructions.excerpt);
+    }
+  }
+
+  if (graph.canon && graph.canon.length > 0) {
+    lines.push("", "## Canonical References");
+    for (const line of graph.canon) {
+      lines.push(`- ${line}`);
     }
   }
 
@@ -561,14 +608,16 @@ export function renderContextGraph(graph: ContextGraph): string {
     lines.push("", "## Items");
     for (const item of contentItems) {
       const leaseTag = item.leasedByHandle ? ` [leased:@${item.leasedByHandle}]` : "";
+      const outputTag = item.outputRole ? ` [output:${item.outputRole}]` : "";
       const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
+      const sourcesTag = item.dataSourcesTag ? ` [data: ${item.dataSourcesTag}]` : "";
       const failTag = item.failure ? ` ${item.failure}` : "";
       const pos = `(${Math.round(item.x)},${Math.round(item.y)} ${Math.round(item.width)}x${Math.round(item.height)})`;
       const desc =
         graph.mode === "full" && item.agentDescription
           ? ` — ${item.agentDescription}`
           : "";
-      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${leaseTag}${failTag}${desc}`);
+      lines.push(`- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${outputTag}${protoTag}${sourcesTag}${leaseTag}${failTag}${desc}`);
     }
   }
 

@@ -595,6 +595,44 @@ describe("the space's rows", () => {
     const samRemoved = (await (await del(owner, grantRoute(a, sam.grant.id))).json()) as GrantResponse;
     expect(samRemoved.stillAdmittedBy).toBe("link");
   });
+
+  it("reports per-actor capability on GET /api/spaces for creator, co-owner, editor, two-persona badge, and folded identity", async () => {
+    const space = await makeSpace("Studio");
+    const coOwner = await holderOf(JORDAN);
+    const editor = await holderOf(SAM);
+
+    expect((await post(owner, spaceGrantsRoute(space.id), { subject: JORDAN, capability: "own" })).status).toBe(200);
+    expect((await post(owner, spaceGrantsRoute(space.id), { subject: SAM, capability: "edit" })).status).toBe(200);
+
+    const ownerList = (await (await get(owner, `${SPACES_ROUTE}?actorId=${encodeURIComponent(priya.id)}`)).json()) as SpacesResponse;
+    expect(ownerList.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+
+    const coOwnerList = (await (await get(coOwner, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(coOwnerList.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+
+    const editorList = (await (await get(editor, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(editorList.spaces.find((s) => s.id === space.id)?.capability).toBe("edit");
+
+    // Two-persona badge: Jordan on Priya's badge must NOT receive capability="own" for Priya's space
+    await owner.speakAs(jordan);
+    const asJordan = (await (await get(owner, `${SPACES_ROUTE}?actorId=${encodeURIComponent(jordan.id)}`)).json()) as SpacesResponse;
+    expect(asJordan.spaces.find((s) => s.id === space.id)?.capability).toBeUndefined();
+
+    // Folded identity: folding priya into a surviving actor grants own capability to the survivor
+    const priyaSurvivor = { id: "usr_priya_new", name: "Priya Survivor" };
+    await owner.speakAs(priyaSurvivor);
+    const joinRes = await post(owner, "/api/ops", {
+      canvasId: null,
+      actor: priyaSurvivor,
+      op: { type: "actor.join", from: priya.id, into: priyaSurvivor.id },
+    });
+    expect(joinRes.status, await joinRes.clone().text()).toBe(200);
+    const asSurvivor = (await (await get(owner, `${SPACES_ROUTE}?actorId=${encodeURIComponent(priyaSurvivor.id)}`)).json()) as SpacesResponse;
+    expect(asSurvivor.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+    // And the survivor can rename the space created by the folded alias
+    const renamed = await patch(owner, spaceRoute(space.id), { name: "Studio Renamed", actorId: priyaSurvivor.id });
+    expect(renamed.status, await renamed.clone().text()).toBe(200);
+  });
 });
 
 describe("born in a space", () => {

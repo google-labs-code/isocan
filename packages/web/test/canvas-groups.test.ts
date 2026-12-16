@@ -516,11 +516,15 @@ describe("canvas group membership through the real web write path", () => {
     useCanvasStore.setState({ capability: "read" });
     const menu = itemMenu([state.canvas.items[id]!], ctx);
     expect(actions(menu).some((entry) => entry.writes)).toBe(false);
+    expect(action(menu, "Present")).toBeDefined();
     expect(action(menu, "Enter group")).toBeDefined();
     expect(action(menu, "Select contents")).toBeDefined();
     expect(action(menu, "Open brief")).toBeDefined();
     expect(action(menu, "View")).toBeUndefined();
     expect(action(itemMenu([state.canvas.items.itm_b!], ctx), "View")).toBeDefined();
     expect(actions(canvasMenu(ctx)).some((entry) => entry.label === "New group")).toBe(false);
+    let navigated = "";
+    action(itemMenu([state.canvas.items[id]!], { ...ctx, navigate: (p) => { navigated = p; } }), "Present").run();
+    expect(navigated).toContain("/i/itm_b");
   });
 });

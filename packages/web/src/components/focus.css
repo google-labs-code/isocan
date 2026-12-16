@@ -23,6 +23,10 @@
   white-space: nowrap;
 }
 
+.focus-header-right .identity-popover {
+  white-space: normal;
+}
+
 .focus-header .canvas-name {
   flex: 0 2 auto;
   min-width: 0;

@@ -124,7 +124,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `gdoc auth|sync` — Google Docs kept current; `shortcuts` — the keys a person has
 
 **Canvases** (`items`, `homes`)
-- `canvas new|ls|show|edit|background|archive|place|shot|rm` (rm ⚠), `use` — make, find, bind
+- `canvas new|copy|ls|show|edit|background|archive|place|shot|rm` (rm ⚠), `use` — make, copy, find, bind
 - `home`, `direct`, `setup`, `clone`, `open` — where canvases live, readying a directory
 - `teleport`, `export`, `import`, `blobs` — move, back up, restore, send missing bytes
 - `keys ls|set|rm|test|share|agents` — model keys on this machine; never shown, env wins
@@ -1337,6 +1337,11 @@ intentional compatibility fixtures; it does not opt out of migration rules.
 grant; access comes from the space. The acting person must own the space.
 Omitting `--space` keeps the usual canvas birth. `space ls` shows the names
 and ids, and an ambiguous name must be given by id.
+`canvas copy [title] [--from <ref>] [--space <name-or-id>] [-d <text>] [--dry-run]`
+copies a canvas you can read into a new canvas (defaulting to `Copy of <title>`),
+carrying over accessible items, group layouts, internal references, and visual
+background while skipping personal links and inaccessible sources; comments,
+trash, and sharing grants stay on the original.
 Top-level `group` continues to manage people and sharing; an undo-group label
 continues to join log entries for undo. Neither establishes canvas membership.
 
@@ -2490,12 +2495,21 @@ The same list is a panel on the canvas, so the person can see what you see.
 `isocan context` lists what an agent reads before it starts. Two verbs manage
 it:
 
-- `isocan context pin <item>` — read this first. Use it for the brief, the
-  spec, the one screen everything else answers to.
+- `isocan context pin <item> [--role <role>] [--notes <text>]` — mark this item
+  as a canonical reference. Optional `--role` picks a role (`design_reference`,
+  `main`, `chosen`, `style`, `layout`, `palette`, `typography`, `character`,
+  `object`, `world`, `design_system`, `constraint`, `context`); pinning a new
+  `main` atomically moves `"Main version"` off any prior `main` of the same item
+  kind. Use it for the brief, the spec, or the screen everything else follows.
 - `isocan context exclude <item>` — skip this. **It is not a delete**: the item
   stays on the canvas with its versions and its comments, and only what a
   reader assembling context is told changes.
 - `isocan context unmark <item>` takes either back.
+- `isocan context output <item> <primary|deliverable|work|clear>` — tag an
+  item's Output Mode role (`primary` moves primary output atomically off any
+  prior primary item; `deliverable` includes it in Output Mode and
+  `outputs_only` shares; `work` keeps it as proof-of-work only; `clear` removes
+  the tag).
 
 Both are `item.update` with a property, so they replicate, undo and are visible
 to everybody like any other fact. The same two verbs are on an item's menu in
@@ -3275,7 +3289,7 @@ without clobbering intervening edits. Ephemeral 30-second soft leases live on
 circuit breaker in `wait` halts agent-to-agent mention loops until a person
 speaks in the thread.
 
-<!-- topic: present | running a room — the slide deck, design sprints -->
+<!-- topic: present | running a room — the slide deck (transitions, data-sticky, data-morph), design sprints -->
 
 ## The slide deck
 
@@ -3328,9 +3342,12 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   the surface stays put, the old slide's pieces poof away (or glide aside, or
   lift off) one after another, and the next slide's pieces arrive the same
   way — a third of a second or so, no 3D. Chrome that sits in the same place
-  on both slides (a footer, a logo) stays pinned, and a big panel the content
-  sits on counts as background. Between two screens they move each piece;
-  for anything else they move the whole slide the same way.
+  on both slides (a footer, a logo) stays pinned automatically, and adding
+  `data-sticky` on any element explicitly flags "don't take this away" — the
+  departing slide keeps it in place while the arriving slide's version settles
+  cleanly on top (even if it uses CSS `transform` or changes its text/width).
+  A big panel the content sits on counts as background. Between two screens
+  they move each piece; for anything else they move the whole slide the same way.
 
 **Speaker notes** are text items that point at their slide, kept under it on
 the canvas where the deck is arranged — so a person reads the slide and what
@@ -4532,7 +4549,7 @@ isocan taste '"the thumb button" means the main action, within thumb reach'
 `isocan --help` covers everything; the commands you'll live in:
 `comment ls|add|reply|edit|anchor|main|rm`,
 `session start|on|work|say|signal|point|select|end|move`,
-`canvas new|ls|show|edit|archive|forget|rm` (rm needs `--force` and is
+`canvas new|copy|ls|show|edit|archive|forget|rm` (rm needs `--force` and is
 NOT undoable — confirm on the thread first, and never delete a canvas you did
 not make). **`canvas archive` is the one to reach for instead**: it takes a
 canvas out of the list and changes nothing else — the address, the history,
@@ -4635,7 +4652,9 @@ answers only at the canvas's own machine),
 `save <items...>` (write backed items out to that directory — see **Screens
 that become files**; `--force` overwrites one that changed on disk),
 `slides add|rm|show|transition` (the deck full screen flips through — `show` prints the
-address to hand an audience, `transition` picks how it moves),
+address to hand an audience, `transition` picks how it moves; in HTML slides,
+`data-sticky` pins persistent chrome across `poof`/`drift`/`rise` and
+`data-morph="<name>"` pairs elements across `morph`),
 `sprint [show|phase|end|handin|tally]` (the design sprint's clock — derived
 from the Chat's newest `/sprint` line; `phase` calls one, `handin` marks what
 was made for it, `tally` splits human and agent dots),

@@ -210,6 +210,8 @@ export const researchJobRunner: ServerJobRunner = {
                 : `Research and summarize with citations: ${stored.query}`,
             },
           ],
+          // ADR 0371 G1 proved Gemini 3.8+/4 can combine google_search with custom tools outside Careful Mode;
+          // standalone research jobs intentionally invoke google_search by itself.
           tools: [{ type: "google_search" }],
           background: true,
           ...(stored.deep ? { deep: true } : {}),

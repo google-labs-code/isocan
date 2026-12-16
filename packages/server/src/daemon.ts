@@ -17,7 +17,7 @@
 import { promises as fs } from "node:fs";
 import net from "node:net";
 import Fastify, { type FastifyInstance } from "fastify";
-import { DEFAULT_PORT, healthPath } from "@isocan/core";
+import { DEFAULT_PORT, healthPath, WS_NOT_ADMITTED } from "@isocan/core";
 import { Engine } from "./engine.ts";
 import { registerRoutes } from "./http.ts";
 import { ParkCursors } from "./park.ts";
@@ -46,6 +46,7 @@ import {
 import { ensureOperatorKey, resolveOperators } from "./operator.ts";
 import { startBlobKeeper } from "./blobkeeper.ts";
 import { gcIntervalFromEnv, startGcSweeper } from "./gc.ts";
+import { retentionPolicyFromEnv, sweepRetention, type RetentionPolicy } from "./retention.ts";
 import type { HomeLinks } from "./home-links.ts";
 import { contentPorts, registerContentRoutes } from "./content.ts";
 import { contentTtl } from "./content-auth.ts";
@@ -175,6 +176,10 @@ export interface DaemonOptions {
   auth?: AuthConfig | null;
   /** Trusted reverse-proxy identity header configuration (`ISOCAN_PROXY_EMAIL_HEADER`). */
   proxyAuth?: ProxyAuthConfig | null;
+  /** Optional plain-text notice banner stamped onto served HTML (`ISOCAN_NOTICE_BANNER`). */
+  noticeBanner?: string | null;
+  /** Optional canvas-lifecycle retention thresholds (`ISOCAN_INACTIVE_RETENTION_DAYS`, `ISOCAN_DELETED_RETENTION_DAYS`). */
+  retention?: RetentionPolicy;
   /**
    * **The addresses this home calls its operator**, or `[]` for none — which
    * is every daemon in this repo, and is not a defect (operator phase 1).
@@ -460,6 +465,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   // environment says otherwise.
   const auth = options.auth !== undefined ? options.auth : resolveAuth();
   const proxyAuth = options.proxyAuth !== undefined ? options.proxyAuth : resolveProxyAuth();
+  const noticeBanner =
+    options.noticeBanner !== undefined
+      ? options.noticeBanner
+      : (process.env["ISOCAN_NOTICE_BANNER"]?.trim() || null);
+  const retention = options.retention ?? retentionPolicyFromEnv();
   /**
    * **Who runs this home**, read beside the attester and at the same moment,
    * because they are two halves of one capability: a list with no attester
@@ -630,12 +640,17 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     ...(options.jobs ?? {}),
   });
   const leases = new LeaseManager(options.leasesNow ? { now: options.leasesNow } : {});
+  let wakeWatchers: (canvasId: string) => number = () => 0;
   const routeOptions = {
     workstation,
     userKeys,
     userModelSettings,
     auth,
     proxyAuth,
+    noticeBanner,
+    onRegisterWakeWatchers: (wake: (canvasId: string) => number) => {
+      wakeWatchers = wake;
+    },
     operators,
     operatorKey,
     sockets,
@@ -820,11 +835,45 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       // read as they did yesterday rather than the daemon refusing to boot.
     });
 
+  const gcIntervalMs = options.gcIntervalMs ?? gcIntervalFromEnv();
+  const retentionEnabled = retention.inactiveDays > 0 || retention.deletedDays > 0;
+  if (retentionEnabled && gcIntervalMs <= 0) {
+    console.warn("isocan: retention windows are configured, but GC sweeping is disabled (ISOCAN_GC_INTERVAL_MS=0); retention sweeps will not run");
+  } else if (retentionEnabled && !store.purgeExpiredCanvas) {
+    console.warn("isocan: retention windows are configured, but the active store does not support retention purging");
+  }
   const sweeper = startGcSweeper({
     engine,
     canvases: () => store.listCanvases(),
-    intervalMs: options.gcIntervalMs ?? gcIntervalFromEnv(),
+    intervalMs: gcIntervalMs,
     ...(options.gcFirstSweepMs !== undefined ? { firstSweepMs: options.gcFirstSweepMs } : {}),
+    ...(retentionEnabled
+      ? {
+          afterSweep: async (keepGoing: () => boolean) => {
+            const report = await sweepRetention({
+              engine,
+              store,
+              policy: retention,
+              onPurged: (id) => {
+                sockets.close(id, WS_NOT_ADMITTED, "Canvas purged by retention policy.");
+                rc.endCanvas(id);
+                wakeWatchers(id);
+              },
+              keepGoing,
+            });
+            for (const row of report.errors) {
+              console.log(`isocan: retention purge (${row.reason}) failed on ${row.canvasId}: ${row.error}`);
+            }
+            if (report.purged.length > 0) {
+              const inactive = report.purged.filter((r) => r.reason === "inactive").length;
+              const deleted = report.purged.filter((r) => r.reason === "deleted").length;
+              console.log(
+                `isocan: retention purged ${report.purged.length} canvas(es) (${inactive} inactive, ${deleted} deleted)`,
+              );
+            }
+          },
+        }
+      : {}),
   });
 
   /**
