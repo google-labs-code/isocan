@@ -48,7 +48,7 @@ describe("model settings inherited by the suite", () => {
     expect(plain.OPENAI_API_KEY).toBeUndefined();
     // ISOCAN_LIVE_VOICE_TEST=1 is the owner saying "spend my voice keys": the
     // live handshake test must see them, or it passes without a handshake.
-    const optedIn = { ...ambient(), ISOCAN_LIVE_VOICE_TEST: "1" };
+    const optedIn: NodeJS.ProcessEnv = { ...ambient(), ISOCAN_LIVE_VOICE_TEST: "1" };
     isolateModelEnv(optedIn);
     expect(optedIn.GEMINI_API_KEY).toBe("synthetic-ambient-gemini");
     expect(optedIn.OPENAI_API_KEY).toBe("synthetic-ambient-openai");
