@@ -46,6 +46,7 @@ const TOKEN_EXACT_DELTA_E = 5;
 const TOKEN_CLOSE_DELTA_E = 15;
 const BRAND_COLLISION_DELTA_E = 12;
 
+/** Provenance of a swatch resolved by `itemColorSwatches` so callers can tell stored palettes from intrinsic properties. */
 export type SwatchSource =
   | "colorSwatches"
   | "moodSwatches"
@@ -54,12 +55,14 @@ export type SwatchSource =
   | "textColor"
   | "ink";
 
+/** One resolved colour swatch on an item, paired with its relative weight and provenance source. */
 export interface ItemSwatchEntry {
   hex: string;
   share: number;
   source: SwatchSource;
 }
 
+/** Ranked canvas item hit returned by `findResonantItems` for X-Ray spotlighting and CLI reporting. */
 export interface ResonantItemMatch {
   itemId: string;
   title: string;
@@ -71,6 +74,7 @@ export interface ResonantItemMatch {
   swatches: ItemSwatchEntry[];
 }
 
+/** Deterministic `items.move` coordinate plan and reading order produced by `planSpectrumArrange`. */
 export interface SpectrumArrangePlan {
   mode: "spectrum" | "magnet";
   moves: Array<{ itemId: string; x: number; y: number }>;
@@ -84,6 +88,7 @@ export interface SpectrumArrangePlan {
   }>;
 }
 
+/** Output of a dry-run or applied Find-and-Repaint pass over an HTML/CSS/SVG/DESIGN.md source blob. */
 export interface ColorReplaceResult {
   text: string;
   changed: boolean;
@@ -91,6 +96,7 @@ export interface ColorReplaceResult {
   replaced: Array<{ from: string; to: string; deltaE: number }>;
 }
 
+/** One 30° hue bucket in a canvas's Palette DNA histogram. */
 export interface PaletteHistogramSector {
   name: string;
   hex: string;
@@ -98,6 +104,7 @@ export interface PaletteHistogramSector {
   share: number;
 }
 
+/** Whole-canvas Palette DNA report: hue distribution, luminance balance, DESIGN.md drift, and counterpoint seeds. */
 export interface CanvasPaletteAudit {
   totalItems: number;
   indexedItems: number;
@@ -122,18 +129,21 @@ export interface CanvasPaletteAudit {
   };
 }
 
+/** Distance between a sampled colour and one hex-resolvable token in a governing DESIGN.md. */
 export interface DesignTokenMatch {
   name: string;
   hex: string;
   deltaE: number;
 }
 
+/** Classification of a sampled colour against a governing DESIGN.md (`exact`, `close`, `off-system`, or `no-system`). */
 export interface DesignTokenMatchSummary {
   status: "exact" | "close" | "off-system" | "no-system";
   nearest: DesignTokenMatch | null;
   all: DesignTokenMatch[];
 }
 
+/** Zero-spend local reverse-engineering report for a single colour (ramps, WCAG, pigments, brand radar, lighting, CVD, harmonies). */
 export interface ColorInspection {
   hex: string;
   spoken: SpokenColour | null;
@@ -432,7 +442,9 @@ export function extractHexSwatchesFromText(source: string): MoodSwatch[] {
   for (const match of source.matchAll(/#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b/g)) {
     bump(normalizeHex(`#${match[1]}`));
   }
-  for (const match of source.matchAll(/rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/gi)) {
+  for (const match of source.matchAll(
+    /rgba?\([ \t]{0,8}(\d{1,3})(?:[ \t]{0,8},[ \t]{0,8}|[ \t]{1,8})(\d{1,3})(?:[ \t]{0,8},[ \t]{0,8}|[ \t]{1,8})(\d{1,3})/gi,
+  )) {
     const r = Number(match[1]);
     const g = Number(match[2]);
     const b = Number(match[3]);
@@ -873,7 +885,7 @@ export function replaceColorsInText(
   });
 
   out = out.replace(
-    /rgb\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*\)/gi,
+    /rgb\([ \t]{0,8}(\d{1,3})[ \t]{0,8},[ \t]{0,8}(\d{1,3})[ \t]{0,8},[ \t]{0,8}(\d{1,3})[ \t]{0,8}\)/gi,
     (full, rs: string, gs: string, bs: string) => {
       const r = Number(rs);
       const g = Number(gs);

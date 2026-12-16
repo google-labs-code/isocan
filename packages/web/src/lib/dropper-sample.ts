@@ -28,7 +28,9 @@ function parseCssRgb(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const direct = normalizeHex(raw);
   if (direct) return direct;
-  const match = raw.match(/rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)(?:\s*[,/]\s*([\d.]+))?\s*\)/i);
+  const match = raw.match(
+    /rgba?\([ \t]{0,8}(\d{1,3})(?:[ \t]{0,8},[ \t]{0,8}|[ \t]{1,8})(\d{1,3})(?:[ \t]{0,8},[ \t]{0,8}|[ \t]{1,8})(\d{1,3})(?:[ \t]{0,8}[,/][ \t]{0,8}([\d.]+))?[ \t]{0,8}\)/i,
+  );
   if (!match) return null;
   const alpha = match[4] !== undefined ? Number(match[4]) : 1;
   if (alpha < 0.15) return null;

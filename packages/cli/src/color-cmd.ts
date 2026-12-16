@@ -23,6 +23,7 @@ import {
   newItemId,
   newVersionId,
   parseDesign,
+  titleSlug,
   type CanvasContents,
   type DesignTokens,
   type Item,
@@ -91,13 +92,9 @@ function isTextExtractable(mimeType: string): boolean {
   );
 }
 
-function safeSlug(title: string): string {
-  const slug = title
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-  return slug || "archive-image";
+function archiveFilename(title: string, ext: string): string {
+  const slug = titleSlug(title, { max: 48, ascii: true }) || "archive-image";
+  return `${slug}.${ext}`;
 }
 
 /**
@@ -473,7 +470,7 @@ export function registerColor(program: Command, ctxOf: (cmd: Command) => Promise
             const mime = res.headers.get("content-type")?.split(";")[0]?.trim() || "image/jpeg";
             const bytes = new Uint8Array(await res.arrayBuffer());
             const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
-            const filename = `${safeSlug(entry.title)}.${ext}`;
+            const filename = archiveFilename(entry.title, ext);
             const upload = await ctx.client.uploadBlob(handle.id, bytes, mime, filename);
             const itemId = newItemId();
             const col = i % cols;

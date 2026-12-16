@@ -29,8 +29,10 @@
 import { COLOR_SWATCHES_PROP, inspectColor, normalizeHex } from "./dropper.ts";
 import { deltaE, formatMoodSwatches } from "./mood-swatches.ts";
 
+/** Which open-access visual archive(s) `searchColorArchives` queries. */
 export type ArchiveSource = "wikimedia" | "aic" | "all";
 
+/** One colour-matched public-domain or open-license reference returned by an external archive. */
 export interface ArchiveColorItem {
   id: string;
   source: "wikimedia" | "aic";
@@ -45,6 +47,7 @@ export interface ArchiveColorItem {
   note?: string;
 }
 
+/** Combined result of searching Wikipedia, Wikimedia Commons, and museum archives for a hex colour. */
 export interface ArchiveSearchResult {
   queryHex: string;
   spoken: string | null;

@@ -24,6 +24,7 @@ import {
   newItemId,
   newVersionId,
   parseDesign,
+  titleSlug,
   type Actor,
   type DesignTokens,
 } from "@isocan/core";
@@ -68,9 +69,9 @@ function isTextEditableMime(mime: string): boolean {
   );
 }
 
-function safeFileSlug(title: string): string {
-  const s = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 42);
-  return s || "archive-tile";
+function archiveTileFilename(title: string, ext: string): string {
+  const slug = titleSlug(title, { max: 42, ascii: true }) || "archive-tile";
+  return `${slug}.${ext}`;
 }
 
 /**
@@ -272,7 +273,7 @@ export function ColorLensBar({ canvasId, actor }: { canvasId: string; actor: Act
         const blob = await res.blob();
         const mime = blob.type || "image/jpeg";
         const ext = mime.includes("png") ? "png" : mime.includes("webp") ? "webp" : "jpg";
-        const filename = `${safeFileSlug(entry.title)}.${ext}`;
+        const filename = archiveTileFilename(entry.title, ext);
         const upload = await uploadBlob(canvasId, blob, filename);
         const col = i % cols;
         const row = Math.floor(i / cols);

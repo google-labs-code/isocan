@@ -16,6 +16,7 @@
 
 import { create } from "zustand";
 
+/** Active drawer tab inside `ColorLensBar` when expanded. */
 export type ColorLensTab = "inspect" | "archive" | "dna" | "replace";
 
 /** Local state for the chromatic dropper lens (`docs/projects/dropper/design.md`). */
@@ -41,6 +42,7 @@ interface ColorLensStore {
 
 const MAX_CHORD_STOPS = 5;
 
+/** Zustand store holding local chromatic dropper lens state and per-item ΔE matches. */
 export const useColorLensStore = create<ColorLensStore>((set) => ({
   colorLens: null,
   colorLensMatches: {},
