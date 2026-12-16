@@ -18,6 +18,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentProps, type Componen
 import { deskOf, sprintState } from "@isocan/core";
 import { usePhone } from "../lib/phone.ts";
 import { useCanvasStore } from "../stores/canvasStore.ts";
+import { useColorLensStore } from "../stores/colorLensStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { useUnreadStore } from "../stores/unreadStore.ts";
 
@@ -94,6 +95,15 @@ export const ContextPanel = lazyWhen(
 export const ReactionBar = lazyWhen(
   () => import("./ReactionBar.tsx").then((m) => ({ default: m.ReactionBar })),
   () => useUiStore((s) => s.marksOpen),
+);
+
+export const ColorLensBar = lazyWhen(
+  () => import("./ColorLensBar.tsx").then((m) => ({ default: m.ColorLensBar })),
+  () => {
+    const dropper = useUiStore((s) => s.activeTool === "dropper");
+    const open = useColorLensStore((s) => s.colorLens !== null);
+    return dropper || open;
+  },
 );
 
 export const CommentToasts = lazyWhen(

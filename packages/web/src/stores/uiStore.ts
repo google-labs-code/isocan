@@ -33,7 +33,7 @@ import { readExperiments, readFlag, readHiddenChrome, readIdList, toggleExperime
 export { DEFAULT_HIDDEN_CHROME } from "./uiPrefs.ts";
 
 /** The pointer tools on the right rail. */
-export type Tool = "select" | "hand" | "comment" | "zoom" | "pen" | "text";
+export type Tool = "select" | "hand" | "comment" | "zoom" | "pen" | "text" | "dropper";
 
 /** The two faces of the ⌘K window — see `paletteOpen`. */
 export type PaletteMode = "commands" | "canvases";

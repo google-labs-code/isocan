@@ -54,6 +54,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["V"], does: "Select", group: "Tools" },
   { keys: ["H", "Space"], does: "Hand — drag the canvas", group: "Tools", note: "Holding Space borrows it; let go and your tool comes back" },
   { keys: ["Z"], does: "Zoom — click an item to fit it, or drag a region", group: "Tools", note: "Tap to keep it, hold to borrow it" },
+  { keys: ["I"], does: "Dropper — sample a color to highlight resonant nodes and inspect tokens/pigments", group: "Tools" },
   { keys: ["P"], does: "Pen — draw on the canvas", group: "Tools", note: "HOLD P and everything you draw is ONE drawing, however long you take between strokes" },
   { keys: ["T"], does: "Text — click the canvas and type", group: "Tools", note: "double-click a text node to re-word it; ⌘Enter or click away to commit" },
   { keys: ["C"], does: "Comment — click anywhere to start a thread", group: "Tools" },
