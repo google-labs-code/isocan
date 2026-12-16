@@ -485,9 +485,16 @@ describe("a self-hosted home with no attester — desk operator key (operator ph
   it("mints desk/operator.key mode 0600 on first boot and preserves it across restarts", async () => {
     await boot({ attester: null, operators: [] });
     const keyPath = operatorKeyFile(home);
-    const stat = await fs.stat(keyPath);
-    expect(stat.mode & 0o777).toBe(0o600);
-    const first = (await fs.readFile(keyPath, "utf8")).trim();
+    // One handle for both the mode and the contents, so they are facts about
+    // the same file rather than a check followed by a separate read.
+    const handle = await fs.open(keyPath, "r");
+    let first: string;
+    try {
+      expect((await handle.stat()).mode & 0o777).toBe(0o600);
+      first = (await handle.readFile("utf8")).trim();
+    } finally {
+      await handle.close();
+    }
     expect(first).toMatch(/^oprkey_[A-Za-z0-9_-]{40,}$/);
 
     await daemon.close();

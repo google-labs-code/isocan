@@ -16,6 +16,7 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { promises as fs } from "node:fs";
+import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createSign, generateKeyPairSync } from "node:crypto";
@@ -359,6 +360,68 @@ describe("a real home with no operator, asked by the real verb", () => {
     expect(summoned.code).toBe(1);
     expect(summoned.stderr).toMatch(/operator acts need the person who runs this home/);
   }, 60_000);
+
+  it("never sends this machine's desk key to a home reached in direct mode (operator phase 8 review)", async () => {
+    /**
+     * In direct mode `ctx.client.base` IS the remote home, so "the target is
+     * the client's base" proves nothing about locality. A remote home that
+     * answers `desk-key` must not get this machine's `desk/operator.key`
+     * without the caller naming a key on purpose. The home is fronted by a
+     * recording proxy so the assertion is about bytes on the wire.
+     */
+    const port = await boot({ auth: null, operators: [] });
+    const upstream = `http://127.0.0.1:${port}`;
+    const sentinel = "oprkey_acme-local-sentinel-not-for-remote";
+    const localKey = paths.operatorKeyFile(home);
+    await fs.mkdir(path.dirname(localKey), { recursive: true });
+    await fs.writeFile(localKey, `${sentinel}\n`, { mode: 0o600 });
+
+    const seen: string[] = [];
+    const proxy = createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (c: Buffer) => chunks.push(c));
+      req.on("end", async () => {
+        const body = Buffer.concat(chunks);
+        seen.push(`${req.method} ${req.url}\n${JSON.stringify(req.headers)}\n${body.toString("utf8")}`);
+        const headers: Record<string, string> = {};
+        for (const [k, v] of Object.entries(req.headers)) {
+          if (typeof v === "string" && k !== "host" && k !== "connection") headers[k] = v;
+        }
+        try {
+          const answer = await fetch(`${upstream}${req.url}`, {
+            method: req.method,
+            headers,
+            body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
+          });
+          const out: Record<string, string> = {};
+          answer.headers.forEach((v, k) => {
+            if (k !== "content-encoding" && k !== "content-length" && k !== "transfer-encoding") out[k] = v;
+          });
+          res.writeHead(answer.status, out);
+          res.end(Buffer.from(await answer.arrayBuffer()));
+        } catch {
+          res.writeHead(502);
+          res.end();
+        }
+      });
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyAddress = proxy.address();
+    const proxyUrl = `http://127.0.0.1:${typeof proxyAddress === "object" && proxyAddress ? proxyAddress.port : 0}`;
+    try {
+      const out = await runCli(["operator", "log", "--home", proxyUrl], {
+        cwd: work,
+        env: cliEnv({ ISOCAN_HOME: home, ISOCAN_DIRECT: proxyUrl, CLAUDE_CODE_SESSION_ID: "s-olu", CI: "" }),
+      });
+      expect(seen.some((r) => r.includes("/api/operator/"))).toBe(true);
+      expect(seen.filter((r) => r.includes(sentinel))).toEqual([]);
+      expect(out.code).toBe(1);
+      expect(out.stderr).toMatch(/--key-file/);
+      expect(out.stdout).not.toContain(PROVE_PATH_PREFIX);
+    } finally {
+      await new Promise<void>((resolve) => proxy.close(() => resolve()));
+    }
+  }, 30_000);
 });
 
 /**

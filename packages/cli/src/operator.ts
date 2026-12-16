@@ -24,6 +24,7 @@ import {
   provePath,
   type OperatorHandoff,
   inForce,
+  isLoopbackBase,
   LINK,
   normalizeHomeUrl as normalizeAddress,
   normalizeSubject,
@@ -367,20 +368,35 @@ async function requireOperatorHome(client: DaemonRoutes, home: string): Promise<
 }
 
 /**
+ * **Is `home` this machine's own daemon** — the one whose desk is
+ * `<ISOCAN_HOME>/desk`? Only then may the desk key be read without being named.
+ *
+ * `home === ctx.client.base` alone does not say so: in direct mode
+ * (`ISOCAN_DIRECT`, or `direct` in config) the client's base IS the remote
+ * home, so a remote that answered `desk-key` would be handed this machine's
+ * key. Locality is the CLI's own resolution instead: not direct, so the base
+ * is the daemon `resolveBase` pointed at on this machine's port — and, as a
+ * second witness, a loopback address.
+ */
+function isLocalDaemon(ctx: Ctx, home: string): boolean {
+  return !ctx.client.direct && home === ctx.client.base && isLoopbackBase(home);
+}
+
+/**
  * **Read the desk operator key for a self-hosted home with no attester**
  * (operator phase 8; journey 11 step 2).
  *
  * Resolution order: explicit `--key-file`, then `ISOCAN_OPERATOR_KEY_FILE`,
  * then this machine's `<ISOCAN_HOME>/desk/operator.key` ONLY when targeting
- * this machine's own daemon (`home === ctx.client.base`) so a local key is
- * never sent to a remote home by accident. Held in memory for one invocation
- * and never written onto any badge or config file.
+ * this machine's own daemon ({@link isLocalDaemon}) so a local key is never
+ * sent to a remote home by accident. Held in memory for one invocation and
+ * never written onto any badge or config file.
  */
 async function readDeskKey(home: string, ctx: Ctx, keyFile?: string): Promise<string> {
   const explicit = keyFile?.trim();
   const fromEnv = process.env["ISOCAN_OPERATOR_KEY_FILE"]?.trim();
   const targetPath =
-    explicit || fromEnv || (home === ctx.client.base ? paths.operatorKeyFile(ctx.home) : null);
+    explicit || fromEnv || (isLocalDaemon(ctx, home) ? paths.operatorKeyFile(ctx.home) : null);
   const missingHint =
     `${home} borrows no attester, so operator acts are proved with the key in its desk ` +
     "directory (desk/operator.key). Pass --key-file <path>, set ISOCAN_OPERATOR_KEY_FILE, " +
