@@ -15,7 +15,9 @@
  */
 
 import { classifyAutomaticSource } from "@isocan/api/context";
-import { contextPinPort, pinFromSource } from "@isocan/api";
+import { clearPinPatch, pinRoleLabel, planPinRoleUpdate } from "@isocan/core/pin-roles";
+import { normalizeOutputRole, planOutputRoleUpdate } from "@isocan/core/output-mode";
+import { contextPinPort, copyCanvasWithCtx, pinFromSource } from "@isocan/api";
 import { registerPersonalContext } from "./personal-context.ts";
 import { noteOnBench, registerBench } from "./bench.ts";
 import { summaryColumn, summaryReport, summaryStatsReport } from "./summary.ts";
@@ -80,7 +82,9 @@ import type {
   SweepReport,
 } from "@isocan/core";
 import {
+  defaultCanvasCopyTitle,
   fitMoves,
+  formatCanvasCopySummary,
   groupChildren,
   groupDescendants,
   groupSelectionRoots,
@@ -385,6 +389,7 @@ import {
   slides,
   SLIDE_EMOJI,
   DECK_TRANSITIONS,
+  type DeckTransition,
   deckTransitionHint,
   deckTransitionLabel,
   deckTransitionOf,
@@ -5323,6 +5328,55 @@ canvas
         console.log(`(set as default canvas)`);
       }
     }),
+  );
+
+canvas
+  .command("copy [title]")
+  .description("Copy a canvas into a new one with its accessible items, groups, and background")
+  .option("--from <ref>", "source canvas ID or title prefix (default: this directory's canvas)")
+  .option("--space <name-or-id>", "create the copy in this space, inheriting its access; requires an owner")
+  .option("-d, --description <text>", "override the copied description")
+  .option("--dry-run", "preview what would be copied and skipped without creating a canvas")
+  .action(
+    run(
+      async (
+        title: string | undefined,
+        opts: { from?: string; space?: string; description?: string; dryRun?: boolean },
+        cmd: Command,
+      ) => {
+        const ctx = await ctxOf(cmd);
+        if (opts.from !== undefined) ctx.canvasRef = opts.from;
+        const source = await resolveCanvas(ctx);
+        const space = opts.space === undefined ? null : await resolveSpace(ctx, opts.space);
+        const writeCtx = opts.dryRun ? ctx : await ownerCtx(ctx);
+        const targetTitle =
+          title !== undefined && title.trim() !== "" ? title.trim() : defaultCanvasCopyTitle(source.title);
+        const result = await copyCanvasWithCtx(ctx, {
+          sourceCanvasId: source.id,
+          title: targetTitle,
+          ...(opts.description !== undefined ? { description: opts.description } : {}),
+          ownerActor: writeCtx.actor,
+          ...(space ? { spaceId: space.id } : {}),
+          dryRun: opts.dryRun === true,
+        });
+        if (ctx.json) return printJson(result);
+        if (result.dryRun) {
+          console.log(
+            `would copy "${source.title}" (${source.id}) as "${result.title}" — ` +
+              `${result.copiedCount} ${result.copiedCount === 1 ? "item" : "items"}, ` +
+              `${result.blobCount} ${result.blobCount === 1 ? "file" : "files"}` +
+              (space ? ` in ${space.name}` : ""),
+          );
+        } else {
+          console.log(
+            `${formatCanvasCopySummary(result)} → ${result.canvasId}${space ? ` in ${space.name}` : ""}`,
+          );
+        }
+        for (const item of result.skipped) {
+          console.log(`  skipped "${item.title}" (${item.itemId}): ${item.detail}`);
+        }
+      },
+    ),
   );
 
 canvas
@@ -10593,15 +10647,36 @@ function markVerb(name: "pin" | "exclude" | "unmark", mark: "pinned" | "excluded
    * and one act because a copy whose pin arrived in a second write would undo
    * in two steps and leave an unpinned orphan in between.
    */
-  if (name === "pin") verb.option("--from <canvas>", "copy this piece from a visible inherited source and pin the copy here");
+  if (name === "pin") {
+    verb
+      .option("--from <canvas>", "copy this piece from a visible inherited source and pin the copy here")
+      .option("--role <role>", "canonical reference role (e.g. design_reference, main, style, layout, context)")
+      .option("--notes <text>", "short guidance note attached to the canonical pin");
+  }
   verb
     .action(
-      run(async (itemRef: string, opts: { canvas?: string; from?: string }, cmd: Command) => {
+      run(async (itemRef: string, opts: { canvas?: string; from?: string; role?: string; notes?: string }, cmd: Command) => {
         const ctx = await ctxOf(cmd);
         if (opts.canvas) ctx.canvasRef = opts.canvas;
         if (opts.from) return pinFromInheritedSource(ctx, itemRef, opts.from);
         const { canvas: p, snapshot } = await canvasAndSnapshot(ctx);
         const item = resolveItem(snapshot, itemRef);
+        if (name === "pin" && (opts.role || opts.notes)) {
+          const plan = planPinRoleUpdate(snapshot.canvas, item.id, opts.role ?? "context", {
+            ...(opts.notes !== undefined ? { notes: opts.notes } : {}),
+          });
+          const group = plan.ops.length > 1 ? newGroupId() : undefined;
+          for (const op of plan.ops) {
+            await sendOp(ctx, p.id, op, group);
+          }
+          const label = pinRoleLabel(plan.role);
+          console.log(
+            plan.note
+              ? `${plan.note} (${label})`
+              : `"${item.title}" is pinned as ${label}`,
+          );
+          return;
+        }
         const was = contextMark(item);
         if (was === mark) {
           return console.log(
@@ -10613,7 +10688,7 @@ function markVerb(name: "pin" | "exclude" | "unmark", mark: "pinned" | "excluded
         await sendOp(ctx, p.id, {
           type: "item.update",
           itemId: item.id,
-          patch: markPatch(mark),
+          patch: mark === null ? clearPinPatch() : markPatch(mark),
         });
         console.log(
           mark === null
@@ -10646,6 +10721,36 @@ async function pinFromInheritedSource(ctx: Ctx, pieceRef: string, from: string):
 markVerb("pin", "pinned", "Say an agent should read this first — with `--from <canvas>`, copy a piece from an inherited source and pin the copy");
 markVerb("exclude", "excluded", "Say an agent should skip this — it stays on the canvas");
 markVerb("unmark", null, "Take back a pin or an exclusion");
+
+context
+  .command("output <item> <role>")
+  .description("Set or clear an item's Output Mode role (`primary`, `deliverable`, `work`, or `clear`)")
+  .option("--canvas <canvas>")
+  .action(
+    run(async (itemRef: string, rawRole: string, opts: { canvas?: string }, cmd: Command) => {
+      const ctx = await ctxOf(cmd);
+      if (opts.canvas) ctx.canvasRef = opts.canvas;
+      const normalized = rawRole.trim().toLowerCase();
+      const role = normalized === "clear" ? null : normalizeOutputRole(normalized);
+      if (normalized !== "clear" && role === null) {
+        throw new Error(`Invalid output role "${rawRole}". Expected primary, deliverable, work, or clear.`);
+      }
+      const { canvas: p, snapshot } = await canvasAndSnapshot(ctx);
+      const item = resolveItem(snapshot, itemRef);
+      const plan = planOutputRoleUpdate(snapshot.canvas, item.id, role);
+      const group = plan.ops.length > 1 ? newGroupId() : undefined;
+      for (const op of plan.ops) {
+        await sendOp(ctx, p.id, op, group);
+      }
+      if (ctx.json) return printJson({ itemId: item.id, role: plan.role, demotedIds: plan.demotedIds });
+      console.log(
+        plan.note ??
+          (plan.role === null
+            ? `"${item.title}" output role cleared`
+            : `"${item.title}" marked as ${plan.role} output`),
+      );
+    }),
+  );
 
 context
   .command("show", { isDefault: true })
@@ -10765,9 +10870,19 @@ slidesCmd
  * two surfaces cannot disagree about what a transition is. No argument is a
  * question: it says what the deck flips with now and lists the rest.
  */
+function slideTransitionTip(motion: DeckTransition): string | null {
+  if (motion === "poof" || motion === "drift" || motion === "rise") {
+    return "HTML slides: add `data-sticky` on persistent chrome (sidebars, footers, headers) so it stays pinned across flips (`isocan --agent-help present`).";
+  }
+  if (motion === "morph") {
+    return 'HTML slides: add `data-morph="<name>"` on matching elements so they travel between slides (`isocan --agent-help present`).';
+  }
+  return null;
+}
+
 slidesCmd
   .command("transition [motion]")
-  .description(`How full screen moves between slides, for everybody watching: ${DECK_TRANSITIONS.join(", ")}`)
+  .description(`How full screen moves between slides, for everybody watching: ${DECK_TRANSITIONS.join(", ")} (HTML hooks: data-sticky, data-morph)`)
   .option("--canvas <canvas>")
   .action(
     run(async (motion: string | undefined, opts: { canvas?: string }, cmd: Command) => {
@@ -10781,16 +10896,25 @@ slidesCmd
         for (const one of DECK_TRANSITIONS) {
           console.log(`${one === now ? "●" : " "} ${one.padEnd(6)} ${isDeckTransition3d(one) ? "3D  " : "    "}${deckTransitionHint(one)}`);
         }
+        console.log('\nHTML slide hooks: `data-sticky` pins persistent chrome across poof/drift/rise; `data-morph="<name>"` pairs elements across morph.');
         return;
       }
       const wanted = motion === "none" ? "cut" : motion;
       if (!isDeckTransition(wanted)) {
         throw new Error(`not a transition: ${motion} — ${DECK_TRANSITIONS.join(", ")}`);
       }
-      if (wanted === now) return console.log(`the deck already flips with ${deckTransitionLabel(now)}`);
+      if (wanted === now) {
+        if (ctx.json) return printJson({ transition: now });
+        console.log(`the deck already flips with ${deckTransitionLabel(now)}`);
+        const tip = slideTransitionTip(now);
+        if (tip) console.log(tip);
+        return;
+      }
       await sendOp(ctx, p.id, { type: "project.update", patch: deckTransitionPatch(wanted) });
       if (ctx.json) return printJson({ transition: wanted });
       console.log(`the deck flips with ${deckTransitionLabel(wanted)} — ${deckTransitionHint(wanted)}`);
+      const tip = slideTransitionTip(wanted);
+      if (tip) console.log(tip);
     }),
   );
 

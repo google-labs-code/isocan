@@ -207,6 +207,10 @@ export interface TurnEvent {
    *  `usage_update` carries a USD `cost` — absent when it carries none
    *  (codex-acp 1.11 sends tokens only). */
   usd?: number;
+  /** `usage`: per-model token lines from the prompt result, when the turn
+   *  streamed no USD cost. `inputTokens` is fresh input. `outputTokens`
+   *  already includes reasoning. The room prices these; this client does not. */
+  tokens?: { model: string; inputTokens: number; cachedReadTokens: number; cachedWriteTokens: number; outputTokens: number }[];
 }
 
 /**
@@ -221,6 +225,44 @@ export interface TurnEvent {
  * everything, for the day the chatter is the clue.
  */
 const ABSL_CHATTER = /^[IWDV]\d{4} \d\d:\d\d:\d\d\.\d+ +\d+ [\w./-]+:\d+\] /;
+
+/** A non-negative finite count, or null when the field is not one. */
+function tokenCount(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Per-model token lines from a prompt result, as published codex-acp puts
+ * them on `_meta.quota.model_usage`. Each `token_count` uses Codex's names
+ * (`cachedInputTokens`, `cacheWriteInputTokens`); ACP's names are accepted
+ * too. `inputTokens` is fresh input. Reasoning is already inside
+ * `outputTokens`, so `reasoningOutputTokens` and `thoughtTokens` are not
+ * added. No `model_usage`, or any unreadable line, is null — a top-level
+ * `usage` with no model cannot be priced, and a partial read would look
+ * complete.
+ */
+function tokensFromPromptResult(result: unknown): TurnEvent["tokens"] | null {
+  if (!result || typeof result !== "object") return null;
+  const rows = (result as { _meta?: { quota?: { model_usage?: unknown } } })._meta?.quota?.model_usage;
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const lines: NonNullable<TurnEvent["tokens"]> = [];
+  for (const row of rows) {
+    if (!row || typeof row !== "object") return null;
+    const model = (row as { model?: unknown }).model;
+    const count = (row as { token_count?: unknown }).token_count;
+    if (typeof model !== "string" || model.trim() === "" || !count || typeof count !== "object") return null;
+    const fields = count as Record<string, unknown>;
+    const input = tokenCount(fields.inputTokens);
+    const cachedRaw = fields.cachedReadTokens !== undefined ? fields.cachedReadTokens : fields.cachedInputTokens;
+    const writeRaw = fields.cachedWriteTokens !== undefined ? fields.cachedWriteTokens : fields.cacheWriteInputTokens;
+    const cached = cachedRaw === undefined ? 0 : tokenCount(cachedRaw);
+    const write = writeRaw === undefined ? 0 : tokenCount(writeRaw);
+    const output = fields.outputTokens === undefined ? 0 : tokenCount(fields.outputTokens);
+    if (input === null || cached === null || write === null || output === null) return null;
+    lines.push({ model, inputTokens: input, cachedReadTokens: cached, cachedWriteTokens: write, outputTokens: output });
+  }
+  return lines;
+}
 
 function relayStderr(child: ChildProcess): void {
   if (!child.stderr) return;
@@ -522,8 +564,10 @@ export class AcpAgentProcess {
     onEvent?: (event: TurnEvent) => void,
   ): Promise<{ stopReason: string; text: string }> {
     const collected: string[] = [];
+    let reportedUsd = false;
     this.onEvent = (event) => {
       if (event.kind === "chunk" && event.text) collected.push(event.text);
+      if (event.kind === "usage" && typeof event.usd === "number") reportedUsd = true;
       onEvent?.(event);
     };
     try {
@@ -532,6 +576,14 @@ export class AcpAgentProcess {
         { sessionId, prompt: [{ type: "text", text }] },
         600_000,
       );
+      // Codex puts the turn's tokens on the prompt result and never sends a
+      // USD cost. One event, the whole turn, and only when no cost was
+      // streamed — pricing both would bill the turn twice. A result with no
+      // model is not $0; the room then says the harness reported no spend.
+      if (!reportedUsd) {
+        const tokens = tokensFromPromptResult(result);
+        if (tokens) this.onEvent?.({ kind: "usage", tokens });
+      }
       return { stopReason: String(result?.stopReason ?? "?"), text: collected.join("") };
     } finally {
       this.onEvent = null;

@@ -9,7 +9,7 @@ note: "the walk: the nightly practice page, records that can't disagree, issues 
 
 **2 October 2026.** Held to [design.md](design.md).
 
-**Where we are, 7 Oct 2026: phases 0 and 1 are CLOSED. Next: practice phase 2, issues as the public ledger.**
+**Where we are, 9 Dec 2026: phases 0 and 1 are CLOSED; phase 2 is RETIRED. Next: practice phase 3, queues with ages.**
 
 Rules for every phase, on top of `AGENTS.md`:
 
@@ -67,7 +67,7 @@ disagreement.
 
 ## Phase 2 — Issues as the public ledger
 
-**Status: NOT STARTED.**
+**Status: RETIRED, 9 December 2026.** Superseded by adopting `dalmaer/practice` (pinned at 2.1.0 in `.practice.json` with the `unison` module, #621/#630/#636/#644/#662): the Unison workspace (`ws_7ea6df51`) is now the single ledger for plans, claims and open phases, reconciled weekly against `docs/projects/*/phases.md` by the `backlog-tidy` routine (`.practice/unison-schedules.json`, schedule `139`), so mirroring project/phase state in GitHub issues and per-project labels would create a duplicate ledger that drifts. The nightly `docs/practice/` health page whose section 2 rows defined the Proof (`scripts/practice.mjs`, later `keel-night.yml`) was also retired when isocan left Plates (#621). Kept below as written for history.
 
 **Outcome:** a check that links issues and docs in both directions, and one
 label per project. The closing and triage list goes to Dion.

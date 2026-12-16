@@ -30,11 +30,17 @@ import {
 } from "@isocan/core";
 import { startDaemon, type Daemon } from "../../../server/src/daemon.ts";
 import {
+  DRIVE_MAX_BYTES,
   WORKSPACE_IMPORT_ROUTE,
   WORKSPACE_PROPS,
   WORKSPACE_SYNC_ROUTE,
   buildWorkspaceEmbedUrls,
+  canonicalDriveFileUrl,
+  classifyDriveFile,
+  formatDriveFailureReason,
+  isWorkspaceItemStale,
   parseWorkspaceUrl,
+  refreshStaleWorkspaceItems,
   resolveDriveCandidates,
   resolveWorkspaceFocusMode,
   workspaceModule,
@@ -249,5 +255,130 @@ describe("@isocan/workspace F1 fullscreen, shared privacy gate & Drive ambiguity
     expect(res.candidates.map((c) => c.id)).toEqual(["b", "a"]);
     expect(res.candidates[0]?.thumbnailUrl).toBeUndefined();
     expect(res.candidates[1]?.thumbnailUrl).toBe("https://lh3.googleusercontent.com/thumbA");
+  });
+
+  it("classifies Drive Picker files, normalizes aliases, enforces 200 MB & shared owner-only media rules (ADR 0364)", () => {
+    const doc = classifyDriveFile({
+      id: "1AbCdEfGhIjKlMnOp",
+      name: "Acme Spec",
+      mimeType: "application/vnd.google-apps.document",
+      isSharedCanvas: true,
+      isCanvasOwner: false,
+    });
+    expect(doc).toEqual({
+      ok: true,
+      mode: "workspace",
+      kind: "docs",
+      mimeType: "application/vnd.google-apps.document",
+      canonicalUrl: "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/edit",
+    });
+
+    // Drive alias normalization + octet-stream extension fallback (.glb / .md).
+    expect(
+      classifyDriveFile({ id: "2AbCdEfGhIjKlMnOp", name: "photo.jpg", mimeType: "image/pjpeg", sizeBytes: 1024 }),
+    ).toMatchObject({ ok: true, mode: "binary-upload", mimeType: "image/jpeg" });
+
+    expect(
+      classifyDriveFile({
+        id: "3AbCdEfGhIjKlMnOp",
+        name: "scene.glb",
+        mimeType: "application/octet-stream",
+        sizeBytes: 2048,
+      }),
+    ).toMatchObject({ ok: true, mode: "binary-upload", mimeType: "model/gltf-binary" });
+
+    expect(
+      classifyDriveFile({
+        id: "4AbCdEfGhIjKlMnOp",
+        name: "notes.md",
+        mimeType: "application/octet-stream",
+        isSharedCanvas: true,
+        isCanvasOwner: false,
+      }),
+    ).toMatchObject({ ok: true, mode: "inline-text", mimeType: "text/markdown" });
+
+    // Non-owner editor picking binary media on shared canvas fails fast before download.
+    expect(
+      classifyDriveFile({
+        id: "5AbCdEfGhIjKlMnOp",
+        name: "hero.png",
+        mimeType: "image/png",
+        sizeBytes: 1024,
+        isSharedCanvas: true,
+        isCanvasOwner: false,
+      }),
+    ).toEqual({
+      ok: false,
+      code: "shared-owner-only",
+      reason: formatDriveFailureReason("shared-owner-only"),
+    });
+
+    // Exceeds 200 MB cap.
+    expect(
+      classifyDriveFile({
+        id: "6AbCdEfGhIjKlMnOp",
+        name: "huge.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: DRIVE_MAX_BYTES + 1,
+      }),
+    ).toEqual({
+      ok: false,
+      code: "over-limit",
+      reason: "Over 200 MB",
+    });
+
+    // Unsupported octet-stream extension.
+    expect(
+      classifyDriveFile({
+        id: "7AbCdEfGhIjKlMnOp",
+        name: "archive.zip",
+        mimeType: "application/octet-stream",
+      }),
+    ).toEqual({
+      ok: false,
+      code: "unsupported-type",
+      reason: "This file type isn't supported",
+    });
+
+    expect(canonicalDriveFileUrl("1AbCdEfGhIjKlMnOp")).toBe(
+      "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view",
+    );
+    expect(canonicalDriveFileUrl("short")).toBeNull();
+    expect(formatDriveFailureReason("downloads-disabled")).toBe("The owner turned off downloads");
+  });
+
+  it("refreshes only stale Workspace items before agent turns (ADR 0364 D11)", async () => {
+    const freshItem = {
+      id: "itm_fresh",
+      properties: {
+        [WORKSPACE_PROPS.url]: "https://docs.google.com/document/d/111111111111/edit",
+        [WORKSPACE_PROPS.docId]: "111111111111",
+        [WORKSPACE_PROPS.syncedAt]: "2026-12-10T10:00:00Z",
+      },
+    };
+    const staleItem = {
+      id: "itm_stale",
+      properties: {
+        [WORKSPACE_PROPS.url]: "https://docs.google.com/document/d/222222222222/edit",
+        [WORKSPACE_PROPS.docId]: "222222222222",
+        [WORKSPACE_PROPS.syncedAt]: "2026-12-09T10:00:00Z",
+      },
+    };
+    expect(isWorkspaceItemStale(freshItem, "2026-12-10T09:00:00Z")).toBe(false);
+    expect(isWorkspaceItemStale(staleItem, "2026-12-10T12:00:00Z")).toBe(true);
+
+    const refreshed: string[] = [];
+    const res = await refreshStaleWorkspaceItems([freshItem, staleItem], {
+      async getModifiedTime(docId) {
+        return docId === "111111111111" ? "2026-12-10T09:00:00Z" : "2026-12-10T12:00:00Z";
+      },
+      async refreshItem(itemId) {
+        refreshed.push(itemId);
+      },
+    });
+    expect(res.refreshedIds).toEqual(["itm_stale"]);
+    expect(res.skippedIds).toEqual(["itm_fresh"]);
+    expect(res.errors).toEqual([]);
+    expect(refreshed).toEqual(["itm_stale"]);
   });
 });

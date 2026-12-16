@@ -161,6 +161,8 @@ interface UiStore {
   /** Membership scope; separate from an embedded document owning the pointer. */
   activeGroupId: string | null;
   groupDialog: { kind: "create" | "add" | "inspect" | "migrate"; itemIds: string[]; groupId?: string; at?: { x: number; y: number } } | null;
+  /** Canvas currently being copied through the Copy Canvas dialog. */
+  copyCanvasTarget: { canvasId: string; title: string; sourceSpaceId?: string | null } | null;
   /** Item whose name is being edited in place — double-clicking the label, or
    * F2 on the selection. */
   renamingItemId: string | null;
@@ -234,6 +236,9 @@ interface UiStore {
   shareOpen: boolean;
   /** The facepile agent-invite popover — active agents and invite doors. */
   agentInviteOpen: boolean;
+  /** Number of mounted FocusHeader covers (FullScreen / Workbench) taking
+   *  over top-right popovers from the underlying canvas Toolbar. */
+  focusHeaderCount: number;
   /** The ⌘K command bar: the friction-free lane to your emissary. */
   /** The docked main-thread panel (pill when closed). Persisted per canvas
    * by openMainPanel in MainThreadPanel — set only through it. */
@@ -415,6 +420,7 @@ interface UiStore {
   setEntered: (itemId: string | null) => void;
   setActiveGroup: (itemId: string | null) => void;
   setGroupDialog: (dialog: UiStore["groupDialog"]) => void;
+  setCopyCanvasTarget: (target: UiStore["copyCanvasTarget"]) => void;
   setRenaming: (itemId: string | null) => void;
   setOpenThread: (threadId: string | null) => void;
   setPendingComment: (pending: PendingComment | null) => void;
@@ -443,6 +449,8 @@ interface UiStore {
   setIdentityOpen: (open: boolean) => void;
   setShareOpen: (open: boolean) => void;
   setAgentInviteOpen: (open: boolean) => void;
+  /** Register a mounted FocusHeader so covered Toolbar popovers stay dormant. */
+  mountFocusHeader: () => () => void;
   setMainPanelOpen: (open: boolean) => void;
   /** A person folding or unfolding the map. Written to storage only on a
    *  wide window; on a narrow one it holds for this visit. */
@@ -744,6 +752,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     enteredItemId: null,
     activeGroupId: null,
     groupDialog: null,
+    copyCanvasTarget: null,
     renamingItemId: null,
     openThreadId: null,
     pendingComment: null,
@@ -771,6 +780,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     identityOpen: false,
     shareOpen: false,
     agentInviteOpen: false,
+    focusHeaderCount: 0,
     mainPanelOpen: false,
     chatAt: readChatAt(),
     chatBarOpen: false,
@@ -855,6 +865,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     setEntered: (enteredItemId) => set({ enteredItemId }),
     setActiveGroup: (activeGroupId) => set({ activeGroupId, enteredItemId: null, selectedItemIds: [] }),
     setGroupDialog: (groupDialog) => set({ groupDialog }),
+    setCopyCanvasTarget: (copyCanvasTarget) => set({ copyCanvasTarget }),
     setRenaming: (renamingItemId) => set({ renamingItemId }),
     setOpenThread: (openThreadId) => set({ openThreadId }),
     setPendingComment: (pendingComment) => set({ pendingComment }),
@@ -923,6 +934,15 @@ export const useUiStore = create<UiStore>((set, get) => {
       set({ shareOpen, ...(shareOpen ? { identityOpen: false, agentInviteOpen: false } : {}) }),
     setAgentInviteOpen: (agentInviteOpen) =>
       set({ agentInviteOpen, ...(agentInviteOpen ? { identityOpen: false, shareOpen: false } : {}) }),
+    mountFocusHeader: () => {
+      set((s) => ({ focusHeaderCount: s.focusHeaderCount + 1 }));
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        set((s) => ({ focusHeaderCount: Math.max(0, s.focusHeaderCount - 1) }));
+      };
+    },
     setMainPanelOpen: (mainPanelOpen) => set({ mainPanelOpen }),
     setFilesPanelOpen: (filesPanelOpen) => set({ filesPanelOpen }),
     setAgentsPanelOpen: (agentsPanelOpen) => set({ agentsPanelOpen }),

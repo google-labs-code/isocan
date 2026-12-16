@@ -40,7 +40,7 @@ const UPSTREAM = "workspace-upstream";
 export type WorkspaceFetchSeam = (
   parsed: ParsedWorkspaceUrl,
   opts: { oauthToken?: string },
-) => Promise<{ content: string | Uint8Array; title?: string; mimeType?: string }>;
+) => Promise<{ content: string | Uint8Array; title?: string; mimeType?: string; modifiedTime?: string }>;
 
 async function resolveActor(actor: Actor | undefined, host: ServerHost): Promise<Actor | null> {
   if (actor) {
@@ -54,7 +54,7 @@ async function fetchWorkspaceDocument(
   parsed: ParsedWorkspaceUrl,
   oauthToken: string | undefined,
   host: ServerHost,
-): Promise<{ ok: true; bytes: Uint8Array; title?: string; mimeType: string } | { ok: false; response: ModuleResponse }> {
+): Promise<{ ok: true; bytes: Uint8Array; title?: string; mimeType: string; modifiedTime?: string } | { ok: false; response: ModuleResponse }> {
   const scrub = (s: string) => (oauthToken ? s.split(oauthToken).join("[token]") : s);
   const seam = host.options.workspaceFetch as WorkspaceFetchSeam | undefined;
 
@@ -66,6 +66,7 @@ async function fetchWorkspaceDocument(
         ok: true,
         bytes,
         ...(result.title ? { title: result.title } : {}),
+        ...(result.modifiedTime ? { modifiedTime: result.modifiedTime } : {}),
         mimeType: result.mimeType ?? parsed.mimeType,
       };
     }
@@ -160,6 +161,8 @@ async function handleImport(req: ModuleRequest, host: ServerHost): Promise<Modul
         [WORKSPACE_PROPS.docId]: parsed.docId,
         [WORKSPACE_PROPS.url]: parsed.url,
         [WORKSPACE_PROPS.syncedAt]: syncedAt,
+        [WORKSPACE_PROPS.checkedAt]: syncedAt,
+        ...(fetched.modifiedTime ? { [WORKSPACE_PROPS.modifiedTime]: fetched.modifiedTime } : {}),
       },
     },
   });
@@ -247,6 +250,8 @@ async function handleSync(req: ModuleRequest, host: ServerHost): Promise<ModuleR
       patch: {
         properties: {
           [WORKSPACE_PROPS.syncedAt]: syncedAt,
+          [WORKSPACE_PROPS.checkedAt]: syncedAt,
+          ...(fetched.modifiedTime ? { [WORKSPACE_PROPS.modifiedTime]: fetched.modifiedTime } : {}),
         },
       },
     },

@@ -23,6 +23,7 @@ import type { HomeInboxItem } from "@isocan/core/inbox-model";
 import { HomeInbox } from "../src/components/shell/HomeInbox.tsx";
 import { PromptPill } from "../src/components/shell/PromptPill.tsx";
 import { AgentDock } from "../src/components/shell/AgentDock.tsx";
+import { NotificationBell } from "../src/components/shell/NotificationBell.tsx";
 import MarkdownBody from "../src/lib/markdown-body.tsx";
 import { ShareDialog } from "../src/components/ShareDialog.tsx";
 import { useCanvasStore } from "../src/stores/canvasStore.ts";
@@ -122,27 +123,37 @@ describe("HomeInbox 3/10/scroll cap (OS1 cbce6d3d)", () => {
   });
 });
 
-describe("gcert <2h warning & offline recovery popover (OS1 fa11a206)", () => {
-  it("renders clickable recovery popover on PromptPill and AgentDock", async () => {
+describe("gcert <2h warning & offline recovery popover (OS1 fa11a206 / ADR 0362 R1+R3)", () => {
+  it("routes gcert recovery to top-bar NotificationBell (never above PromptPill) and supports AgentDock fallback", async () => {
     const onCheck = vi.fn();
+    // ADR 0362 R1: PromptPill keeps the area above the input quiet (no .shell-auth-pill).
     await act(async () => {
       root.render(
         h(PromptPill, {
           canvasId: "prj_1",
           actor,
+        }),
+      );
+    });
+    expect(host.querySelector(".shell-auth-pill")).toBeNull();
+
+    // ADR 0362 R3: NotificationBell owns gcert warnings, 5s peek, and recovery popover.
+    await act(async () => {
+      root.render(
+        h(NotificationBell, {
           gcertStatus: { remainingSec: 45 * 60 },
           onCheckConnection: onCheck,
         }),
       );
     });
 
-    const pill = host.querySelector<HTMLButtonElement>(".shell-auth-pill")!;
-    expect(pill).toBeTruthy();
-    expect(pill.dataset.level).toBe("expiring");
-    expect(pill.textContent).toContain("45m");
+    const bell = host.querySelector<HTMLButtonElement>(".shell-bell-trigger")!;
+    expect(bell).toBeTruthy();
+    expect(bell.dataset.authLevel).toBe("expiring");
+    expect(host.querySelector(".shell-bell-peek")?.textContent).toContain("45m");
 
     await act(async () => {
-      pill.click();
+      bell.click();
     });
     const popover = host.querySelector(".shell-auth-popover")!;
     expect(popover.textContent).toContain("gcert");

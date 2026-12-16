@@ -48,12 +48,14 @@ import {
   type CommentReceipt,
   type CommentThread,
   type ContextGraph,
+  type Item,
   type MetaPatch,
   type Operation,
   type PresenceSession,
   type ResolvedModel,
   type UserModelSettings,
 } from "@isocan/core";
+import { canAttachChatSearchGrounding } from "@isocan/core/careful";
 import {
   HOUSE_HANDLE,
   HOUSE_ROLE,
@@ -106,6 +108,10 @@ export interface HouseModelAdapter {
     prompt: string;
     graph: ContextGraph;
     model: ResolvedModel;
+    /** Opt-in Google Search grounding alongside tools (ADR 0371 G1; suppressed in Careful Mode). */
+    searchGrounding?: boolean | undefined;
+    /** When true, suppresses chat `google_search` grounding (OS1 `8a07de32`). */
+    carefulMode?: boolean | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<HouseModelResponse>;
 }
@@ -127,6 +133,15 @@ export interface HouseAgentOptions {
    */
   stationOnCanvas?: boolean | undefined;
   waitTimeoutMs?: number | undefined;
+  /** Optional pre-turn Google Workspace freshness hook (OS1 ADR 0364 D11). */
+  refreshWorkspaceDocs?:
+    | ((input: {
+        canvasId: string;
+        items: readonly Item[];
+        prompt: string;
+        signal?: AbortSignal | undefined;
+      }) => Promise<boolean | number | void>)
+    | undefined;
   onLog?: ((message: string) => void) | undefined;
 }
 
@@ -236,7 +251,7 @@ export function createDefaultModelAdapter(
   env: Record<string, string | undefined> = process.env,
 ): HouseModelAdapter {
   return {
-    async generate({ prompt, graph, model, signal }) {
+    async generate({ prompt, graph, model, searchGrounding, carefulMode, signal }) {
       const apiKey = resolveApiKey(model.provider, env);
       if (!apiKey) {
         throw new AdapterError(
@@ -260,12 +275,16 @@ export function createDefaultModelAdapter(
 
       if (model.provider === "gemini") {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const attachSearch =
+          searchGrounding === true &&
+          canAttachChatSearchGrounding({ modelId: model.id, enabled: true, carefulMode });
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: "user", parts: [{ text: userContent }] }],
+            ...(attachSearch ? { tools: [{ google_search: {} }] } : {}),
             generationConfig: { responseMimeType: "application/json" },
           }),
           ...(signal ? { signal } : {}),
@@ -389,6 +408,7 @@ export class HouseAgent {
   private readonly userSettings: UserModelSettings | null;
   private readonly stationOnCanvas: boolean;
   private readonly waitTimeoutMs: number;
+  private readonly refreshWorkspaceDocs: HouseAgentOptions["refreshWorkspaceDocs"];
   private readonly onLog: (message: string) => void;
   private sessionId: string | null = null;
   private stopped = false;
@@ -402,6 +422,7 @@ export class HouseAgent {
     this.stationOnCanvas = options.stationOnCanvas === true;
     this.modelAdapter = options.modelAdapter ?? createDefaultModelAdapter(this.env);
     this.waitTimeoutMs = options.waitTimeoutMs ?? 30_000;
+    this.refreshWorkspaceDocs = options.refreshWorkspaceDocs;
     this.onLog = options.onLog ?? (() => {});
   }
 
@@ -595,11 +616,30 @@ export class HouseAgent {
         });
       }
 
-      const [snap, sessions, leasesRes] = await Promise.all([
+      let [snap, sessions, leasesRes] = await Promise.all([
         this.client.snapshot(this.canvasId, signal),
         this.client.listSessions(this.canvasId),
         this.client.leases(this.canvasId).catch(() => ({ leases: [] })),
       ]);
+
+      // Pre-turn Workspace doc freshness check (OS1 ADR 0364 D11): refresh
+      // stale Google Workspace docs before building the turn's context graph.
+      if (this.refreshWorkspaceDocs) {
+        const workspaceItems = Object.values(snap.canvas.items).filter((item) =>
+          Boolean(item.properties?.["workspace.url"] && item.properties?.["workspace.docId"]),
+        );
+        if (workspaceItems.length > 0) {
+          const refreshed = await this.refreshWorkspaceDocs({
+            canvasId: this.canvasId,
+            items: workspaceItems,
+            prompt,
+            ...(signal ? { signal } : {}),
+          }).catch(() => false);
+          if (refreshed === true || (typeof refreshed === "number" && refreshed > 0)) {
+            snap = await this.client.snapshot(this.canvasId, signal);
+          }
+        }
+      }
 
       // Auto-name "Untitled" canvases from the first user request (OS1 ADR 0333).
       if (isUntitledCanvasTitle(snap.project.title)) {

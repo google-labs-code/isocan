@@ -73,13 +73,13 @@ describe("isocan models", () => {
       expect(row.implemented, row.role).toBe(entry.implemented);
       expect(row.key, row.role).toBe(null);
     }
-    expect(out.models.find((r) => r.role === "image")).toMatchObject({ model: "gemini-nano-banana-2.1", provider: "gemini" });
+    expect(out.models.find((r) => r.role === "image")).toMatchObject({ model: "gemini-nano-banana-3", provider: "gemini" });
     expect(out.models.find((r) => r.role === "judge")).toMatchObject({ model: "jev-latest", provider: "typesafe" });
 
     const table = await runCli(["models"], { env: env() });
     expect(table.code, table.stderr).toBe(0);
     expect(table.stdout).toMatch(/^ROLE\s+MODEL\s+PROVIDER\s+KEY\s+FROM\s+STATUS/m);
-    expect(table.stdout).toMatch(/^image\s+gemini-nano-banana-2\.1\s+gemini\s+no\s+default\s+wired/m);
+    expect(table.stdout).toMatch(/^image\s+gemini-nano-banana-3\s+gemini\s+no\s+default\s+wired/m);
     expect(table.stdout).toMatch(/^video\s+\S+\s+gemini\s+no\s+default\s+wired/m);
     expect(table.stdout).toContain(path.join(home, "keys.json"));
   });

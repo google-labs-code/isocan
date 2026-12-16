@@ -135,14 +135,58 @@ export function noteTarget(item: Item): string | null {
 }
 
 /**
+ * The outermost group that owns `itemId`, or null when the item lives at the
+ * canvas root. Walking to the top-level group keeps nested sub-groups (such as
+ * chapters inside one presentation) in one deck while preventing presentation
+ * mode from spilling into sibling presentation groups.
+ */
+export function deckGroupFor(canvas: CanvasContents, itemId: string | null | undefined): string | null {
+  if (!itemId) return null;
+  const item = canvas.items[itemId];
+  if (!item) return null;
+  let groupId: string | null = item.properties?.kind === "group" ? item.id : null;
+  let parentId = item.containerId;
+  const visited = new Set<string>([item.id]);
+  while (parentId && !visited.has(parentId)) {
+    visited.add(parentId);
+    const parent = canvas.items[parentId];
+    if (!parent) break;
+    if (parent.properties?.kind === "group") groupId = parent.id;
+    parentId = parent.containerId;
+  }
+  return groupId;
+}
+
+/**
+ * The deck that `currentId` belongs to when presenting:
+ * - Inside a group: that group's deck (`deck(canvas, groupId)`), so arrows,
+ *   number jumps, counters and loops stay inside the presentation you started.
+ * - At the canvas root (ungrouped): only ungrouped items, so loose slides do
+ *   not jump into grouped presentations (and canvases with no groups behave
+ *   identically to `deck(canvas)`).
+ * - Unknown / absent item: the whole canvas's `deck(canvas)`.
+ */
+export function deckForItem(canvas: CanvasContents, currentId: string | null | undefined): Item[] {
+  if (!currentId || !canvas.items[currentId]) return deck(canvas);
+  const groupId = deckGroupFor(canvas, currentId);
+  if (groupId) return deck(canvas, groupId);
+  const ungrouped = Object.fromEntries(
+    Object.entries(canvas.items).filter(([, item]) => !deckGroupFor(canvas, item.id)),
+  );
+  const rootDeck = deck({ ...canvas, items: ungrouped });
+  return rootDeck.length > 0 ? rootDeck : deck(canvas);
+}
+
+/**
  * The slide a flip lands on, or null at the deck's edge — stay put rather
  * than wrap, the same answer the spatial walk gives at the canvas's edge.
  *
  * Standing OUTSIDE the deck (an unmarked item opened full screen while slides
- * exist), a flip steps INTO it: forward to the first slide, back to the last.
+ * exist in its scope), a flip steps INTO it: forward to the first slide, back
+ * to the last.
  */
 export function deckStep(canvas: CanvasContents, currentId: string, delta: 1 | -1): Item | null {
-  const order = deck(canvas);
+  const order = deckForItem(canvas, currentId);
   const at = order.findIndex((item) => item.id === currentId);
   if (at === -1) return order[delta === 1 ? 0 : order.length - 1] ?? null;
   return order[at + delta] ?? null;
@@ -170,7 +214,7 @@ export function deckJump(
   currentId: string | null,
   digit: SlideDigit,
 ): { item: Item; forward: boolean } | null {
-  const order = deck(canvas);
+  const order = deckForItem(canvas, currentId);
   if (order.length === 0) return null;
   const targetIndex = digit === 9 ? order.length - 1 : digit - 1;
   const item = order[targetIndex];

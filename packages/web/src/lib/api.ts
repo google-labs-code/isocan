@@ -63,6 +63,15 @@ import type {
   ContextContentPage,
 } from "@isocan/core";
 
+/** Re-sync a workspace-backed item's text through the workspace module route. */
+export function syncWorkspaceItem(
+  canvasId: string,
+  itemId: string,
+  actor: Actor,
+): Promise<unknown> {
+  return request("POST", "/api/m/workspace/sync", { canvasId, itemId, actor });
+}
+
 /** Conversion previews are writer reads, so the reviewed revision guards one apply. */
 export function fetchGroupMigration(
   canvasId: string,

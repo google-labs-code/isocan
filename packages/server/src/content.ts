@@ -15,6 +15,7 @@
  */
 
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { attachmentAssetHeaders } from "@isocan/core/careful";
 import type { Engine } from "./engine.ts";
 import type { Store } from "./store.ts";
 import type { HomeLinks } from "./home-links.ts";
@@ -363,22 +364,36 @@ export function registerContentRoutes(
         range && range !== "unsatisfiable" ? range : undefined,
       );
       if (!remote) return reply.status(404).send({ error: "blob not found" });
+      const attachHeaders = attachmentAssetHeaders(remote.mimeType, hash);
       reply
         .header("Content-Type", remote.mimeType)
         .header("X-Content-Type-Options", "nosniff")
         .header("Cache-Control", cache);
-      if (csp) reply.header("Content-Security-Policy", csp);
+      if (attachHeaders) {
+        reply
+          .header("Content-Security-Policy", attachHeaders["content-security-policy"]!)
+          .header("Content-Disposition", attachHeaders["content-disposition"]!);
+      } else if (csp) {
+        reply.header("Content-Security-Policy", csp);
+      }
       return reply.send(remote.stream);
     }
     if (!meta) return reply.status(404).send({ error: "blob not found" });
 
+    const attachHeaders = attachmentAssetHeaders(meta.mimeType, hash);
     reply
       .header("Content-Type", meta.mimeType)
       .header("X-Content-Type-Options", "nosniff")
       .header("Cache-Control", cache)
       // Said unconditionally, so a player knows it may seek BEFORE it asks.
       .header("Accept-Ranges", "bytes");
-    if (csp) reply.header("Content-Security-Policy", csp);
+    if (attachHeaders) {
+      reply
+        .header("Content-Security-Policy", attachHeaders["content-security-policy"]!)
+        .header("Content-Disposition", attachHeaders["content-disposition"]!);
+    } else if (csp) {
+      reply.header("Content-Security-Policy", csp);
+    }
 
     const range = parseRange(req.headers.range, meta.size);
     if (range === "unsatisfiable") {
