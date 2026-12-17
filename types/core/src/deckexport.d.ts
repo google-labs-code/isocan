@@ -54,9 +54,10 @@ export interface DeckPageContent extends DeckPage {
     notes?: string;
 }
 /**
- * One file that plays the deck: every slide inlined, arrows and Page keys and
- * a click to flip, a counter, and a print stylesheet that puts one slide on
- * each 16:9 sheet — so the same file is the slideshow and the PDF's source.
+ * One file that plays the deck: every slide inlined, arrows, Page keys,
+ * Space / Enter (Shift reverses), Backspace, Home / End, 1–9, and a click to
+ * flip, a counter, and a print stylesheet that puts one slide on each 16:9
+ * sheet — so the same file is the slideshow and the PDF's source.
  * Screens are `srcdoc` frames with scripts allowed, as they are on the
  * canvas; a screen that reaches for the canvas's own blobs by path will find
  * nothing off the canvas, which the file says in its footer rather than
