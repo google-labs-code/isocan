@@ -1,2 +1,0 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/MorphStage-PLBkIhwP.js","assets/index-CuXWhQrx.js","assets/index-DpiS-GMc.css","assets/morph-x-Vrz36H.js"])))=>i.map(i=>d[i]);
-import{ba as i,$ as c,fQ as u,bs as l,j as a,r,a7 as p}from"./index-CuXWhQrx.js";const f=r.lazy(()=>p(()=>import("./MorphStage-PLBkIhwP.js"),__vite__mapDeps([0,1,2,3])).then(s=>({default:s.MorphStage})));function d({canvasId:s,itemId:t}){const n=i(),e=c(o=>u(l(o.record??{})));return!n||!e?null:a.jsx(r.Suspense,{fallback:null,children:a.jsx(f,{canvasId:s,itemId:t})})}export{d as L};
