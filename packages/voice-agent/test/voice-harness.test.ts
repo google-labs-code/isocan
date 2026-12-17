@@ -1288,6 +1288,32 @@ describe("the page", () => {
     }
   });
 
+  it("an OpenAI harness stores the page's key as OpenAI and never overwrites the Gemini key", async () => {
+    await writeVoiceKey(home, { provider: "gemini", key: "fake-gemini-kept" });
+    const server = await startVoiceServer({
+      home, port: 0, identity: await identityFor(), canvas: "prj_1",
+      daemonPort: Number(new URL(base).port), provider: "openai",
+    });
+    close = server.close;
+    const facts = (await (await fetch(`${server.state.url}connection`)).json()) as Record<string, any>;
+    // The page needs the ACTIVE provider even before any key is stored.
+    expect(facts.provider.active).toBe("openai");
+    // A page that still says "gemini" (an older build) is refused, not obeyed.
+    const stale = await fetch(`${server.state.url}key`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: "fake-openai-pasted", provider: "gemini" }),
+    });
+    expect(stale.status).toBe(409);
+    expect(await readVoiceKey(home, "gemini", {})).toEqual({ provider: "gemini", key: "fake-gemini-kept" });
+    const set = await fetch(`${server.state.url}key`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: "fake-openai-pasted", provider: "openai" }),
+    });
+    expect(set.status).toBe(200);
+    expect(await readVoiceKey(home, "openai", {})).toEqual({ provider: "openai", key: "fake-openai-pasted" });
+    expect(await readVoiceKey(home, "gemini", {})).toEqual({ provider: "gemini", key: "fake-gemini-kept" });
+  });
+
   it("sends a typed utterance as the ENROLLED agent, and the canvas says so", async () => {
     const server = await serve();
     const out = (await (

@@ -795,6 +795,30 @@ describe("devices, keys and the project link", () => {
     expect(save.disabled).toBe(false);
   });
 
+  it("saves the key for the provider the harness is running, not a hard-coded Gemini", async () => {
+    stateReply = { ...LIVE, provider: { name: null, active: "openai", model: "gpt-realtime-2.1", key: false } };
+    await wire();
+    const key = element<HTMLInputElement>("key");
+    key.value = "fake-openai-not-a-real-key";
+    key.dispatchEvent(new Event("input"));
+    element<HTMLButtonElement>("save-key").click();
+    await flush();
+    const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/key"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ key: "fake-openai-not-a-real-key", provider: "openai" });
+  });
+
+  it("leaves the provider to the harness when the facts do not name one", async () => {
+    stateReply = {};
+    await wire();
+    const key = element<HTMLInputElement>("key");
+    key.value = "fake-key";
+    key.dispatchEvent(new Event("input"));
+    element<HTMLButtonElement>("save-key").click();
+    await flush();
+    const call = vi.mocked(fetch).mock.calls.find(([url]) => String(url).endsWith("/key"));
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ key: "fake-key" });
+  });
+
   it("forgets through the harness's POST verb and reports a refusal", async () => {
     await wire();
     element<HTMLButtonElement>("forget-key").click();
