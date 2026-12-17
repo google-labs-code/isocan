@@ -33,18 +33,65 @@ export function stageFrameHolding(doc: Document): HTMLIFrameElement | null {
   return active.closest(".fullscreen-stage") ? (active as HTMLIFrameElement) : null;
 }
 
+/** How often a mounted presentation surface checks for cross-frame focus jumps. */
+const FOCUS_POLL_MS = 120;
+
 /**
  * Take the keyboard back from the slide. The click that put focus there has
  * already gone to the slide by then — a click is delivered where the pointer
  * is, not where focus is — so its links and buttons still work; only a text
  * field inside a slide loses its caret, which presenting has no use for.
+ *
+ * Guarded by `doc.hasFocus()` so a cached iframe `activeElement` never pulls
+ * focus back from an outer host window or a sibling pane (in the HTML spec,
+ * `hasFocus()` stays `true` while a descendant frame owns focus).
  */
 export function reclaimKeyboard(doc: Document): boolean {
+  if (!doc.hasFocus()) return false;
   const frame = stageFrameHolding(doc);
   if (!frame) return false;
   frame.blur();
   doc.defaultView?.focus();
   return true;
+}
+
+/**
+ * Keep the keyboard on the presenting window while a slide fills the stage.
+ *
+ * `blur` catches a click from this window into its cross-origin slide frame.
+ * When this window is embedded and already blurred (for example while typing
+ * in a host pane beside the canvas), clicking straight into the slide frame
+ * jumps focus across this window without firing `blur`, `focus`, `focusin`, or
+ * `visibilitychange` here. Polling while visible catches that transition, and
+ * `reclaimKeyboard`'s `hasFocus()` guard keeps focus from ever being stolen
+ * away from an outer host.
+ */
+export function watchPresentingKeyboard(
+  win: Window,
+  doc: Document,
+  pollMs: number = FOCUS_POLL_MS,
+): () => void {
+  let frame = 0;
+  const check = () => {
+    if (doc.visibilityState === "visible") reclaimKeyboard(doc);
+  };
+  const schedule = () => {
+    win.cancelAnimationFrame(frame);
+    frame = win.requestAnimationFrame(check);
+  };
+  const interval = pollMs > 0 ? win.setInterval(check, pollMs) : 0;
+  // A frame later, not inside `blur`: a blur taken back from within the
+  // handler does not stick.
+  win.addEventListener("blur", schedule);
+  win.addEventListener("focus", schedule);
+  doc.addEventListener("visibilitychange", schedule);
+  return () => {
+    win.cancelAnimationFrame(frame);
+    if (interval) win.clearInterval(interval);
+    win.removeEventListener("blur", schedule);
+    win.removeEventListener("focus", schedule);
+    doc.removeEventListener("visibilitychange", schedule);
+  };
 }
 
 /** Seconds between slides when the deck turns itself, unless the presenter says otherwise. */
