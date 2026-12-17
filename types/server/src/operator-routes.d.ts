@@ -43,6 +43,8 @@ export interface OperatorRouteScope {
     auth: AuthConfig | null;
     signingKeys: SigningKeys;
     operators: readonly string[];
+    /** Desk operator key for a self-hosted home with no attester (operator phase 8), or null. */
+    operatorKey: string | null;
     refusals: Refusals;
     wakeWatchers: (canvasId: string) => number;
     cdnPurgeFor: (canvasId: string) => CdnPurge | null;

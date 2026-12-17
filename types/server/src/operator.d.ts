@@ -83,7 +83,19 @@ export declare function resolveOperators(env?: NodeJS.ProcessEnv): string[];
  * the verb — and because a route added in phase 2 must not be able to forget
  * it.
  */
-export declare function operatorAbsence(auth: AuthConfig | null, operators: readonly string[], proxyAuth?: ProxyAuthConfig | null): string | null;
+export declare function operatorAbsence(auth: AuthConfig | null, operators: readonly string[], proxyAuth?: ProxyAuthConfig | null, operatorKey?: string | null): string | null;
+/**
+ * **Mint or load the desk operator key for a self-hosted home with no attester**
+ * (operator phase 8; journey 11 step 2).
+ *
+ * Written mode `0600` to `<home>/desk/operator.key` on first boot, beside the
+ * desk's ledgers. Whoever already has OS read access to the desk directory can
+ * read every ledger and canvas on disk anyway, so the key grants nothing they
+ * lack while keeping every operator act inside the running daemon (D3) and
+ * recorded on the operator ledger before it answers. Rotating the key is
+ * deleting or replacing the file and restarting the daemon.
+ */
+export declare function ensureOperatorKey(home: string): Promise<string>;
 /** Yes, with the row the ledger keeps — or no, with the code and the words. */
 type OperatorVerdict = {
     ok: true;
@@ -141,7 +153,22 @@ export declare function proveOperatorFromProxy(args: {
     operators: readonly string[];
     now?: number;
 }): OperatorVerdict | null;
+/**
+ * **Prove an operator act on a self-hosted home with no attester** (operator
+ * phase 8) by constant-time comparison against its desk operator key.
+ *
+ * The ledger records `desk:operator-key` and the SHA-256 hash of the presented
+ * proof — never the plaintext key — so failed guesses and completed acts are
+ * both auditable without turning the ledger into a credential store.
+ */
+export declare function proveOperatorWithDeskKey(args: {
+    token: string;
+    operatorKey: string;
+    now?: number;
+}): OperatorVerdict;
 /** The refusal for a request to an operator route that carried no proof. */
 export declare const NO_PROOF_PRESENTED: string;
+/** The refusal for a request to an operator route on a desk-key home that carried no key. */
+export declare const NO_DESK_KEY_PRESENTED: string;
 /** `no-operator`, re-exported so a route imports one module rather than two. */
 export { NO_OPERATOR };

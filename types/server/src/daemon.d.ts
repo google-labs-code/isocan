@@ -163,6 +163,13 @@ export interface DaemonOptions {
      * environment says otherwise.
      */
     operators?: string[];
+    /**
+     * **Desk operator key override for a self-hosted home with no attester**
+     * (operator phase 8). Absent on a file-backed home with no attester, the
+     * daemon mints or loads `<home>/desk/operator.key` (`0600`) at boot. Pass
+     * `null` in tests to disable the desk key and exercise `no-operator`.
+     */
+    operatorKey?: string | null;
     /** Where the public keys a presented ID token is checked against come from.
      * Defaults to Google's published endpoint; `SigningKeys` in `attest.ts`
      * carries the argument for why it is configuration at all. */

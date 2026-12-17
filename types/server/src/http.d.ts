@@ -182,6 +182,12 @@ export interface RouteOptions {
      */
     operators?: readonly string[];
     /**
+     * **The desk operator key for a self-hosted home with no attester** (operator
+     * phase 8), or null/absent. Ignored whenever `auth` or `proxyAuth` is set, so
+     * a home with an attester never falls back to a file on disk.
+     */
+    operatorKey?: string | null;
+    /**
      * **How many sockets are open on a canvas right now**, for the reach
      * `isocan operator show` prints. Absent in a caller that wired the routes
      * without a socket layer, and then the number is simply absent rather than

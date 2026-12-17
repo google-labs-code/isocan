@@ -2350,7 +2350,26 @@ export declare function liveSetup(model?: string, instructions?: {
  * running socket would be lying. The caller stops and starts; the
  * transcript is React state and survives that untouched.
  */
-voice?: string | null): object;
+voice?: string | null, 
+/**
+ * Gemini Live session resumption config (voice-agent phase 3): pass `{}` to
+ * request resumption tokens from the server, or `{ handle }` when
+ * reconnecting after a `goAway` / socket drop so conversation context
+ * survives the ~10–15 minute connection limit.
+ */
+sessionResumption?: {
+    handle?: string;
+} | null, 
+/**
+ * The function declarations to advertise; unset means `LIVE_TOOLS`. An
+ * empty list sends no `tools` field at all, so a session can be tool-free
+ * the same way on every provider.
+ */
+tools?: readonly {
+    name: string;
+    description: string;
+    parameters: Record<string, unknown>;
+}[]): object;
 /**
  * **What one item looks like to a live session.**
  *

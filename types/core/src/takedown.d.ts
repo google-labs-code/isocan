@@ -175,6 +175,16 @@ export declare function takedownDateShort(iso: string): string;
  * stores is not the shape it goes out in. */
 /** Strip the `email:` attribute prefix so notices display a bare address. */
 export declare function addressOf(attribute: string): string;
+/**
+ * **The contact tail of an operator sentence.**
+ *
+ * Homes with an attester prove an email address (`email:olu@example.com`), so
+ * affected people are told who to email (*Write to olu@example.com.*). A
+ * self-hosted home with no attester proves acts with its desk key
+ * (`desk:operator-key`, operator phase 8), which carries no mailbox — telling a
+ * person to *Write to desk:operator-key* would hand them an unsendable string.
+ */
+export declare function operatorContact(by: string): string;
 /** `POST /api/operator/canvases/:id/takedown`. */
 export declare const OPERATOR_TAKEDOWN_ROUTE = "/api/operator/canvases/:id/takedown";
 /** `POST /api/operator/canvases/:id/look`. */
