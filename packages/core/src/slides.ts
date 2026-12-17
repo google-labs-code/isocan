@@ -178,6 +178,19 @@ export function deckForItem(canvas: CanvasContents, currentId: string | null | u
 }
 
 /**
+ * **The repeatable axis/clicker keys that turn a deck forward and back.**
+ *
+ * Kept in core so every presentation surface — `FullScreen`, `Viewer`, and the
+ * standalone `deck.html` export — answers the exact same keyboard. Non-repeating
+ * presenter keys (`Space`, `Enter`, `Shift+Space`, `Shift+Enter`, `Backspace`,
+ * `Home`, `End`, `1–9`) live directly beside their repeat/guard rules in the
+ * decoder (`presenting.ts` and `deckexport.ts`).
+ */
+export const DECK_REPEAT_NEXT_KEYS = ["ArrowRight", "ArrowDown", "PageDown"] as const;
+/** Repeatable keys that step backward through the deck (arrows and presenter clicker `PageUp`). */
+export const DECK_REPEAT_PREV_KEYS = ["ArrowLeft", "ArrowUp", "PageUp"] as const;
+
+/**
  * The slide a flip lands on, or null at the deck's edge — stay put rather
  * than wrap, the same answer the spatial walk gives at the canvas's edge.
  *

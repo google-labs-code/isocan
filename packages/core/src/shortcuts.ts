@@ -72,7 +72,7 @@ export const SHORTCUTS: Shortcut[] = [
   { keys: ["F", "⇧2"], does: "Fit the selection", group: "Moving around", note: "With nothing selected, fits everything" },
   { keys: ["⌘0", "0", "⇧1"], does: "Fit everything", group: "Moving around" },
   { keys: ["W"], does: "Workbench — the agent room", group: "Moving around", note: "Who is here to work and what each is doing, the main thread beside them, and one item on a stage. A single selection comes along as the stage's focus; Esc steps back out" },
-  { keys: ["⌘\\"], does: "Hide or show the interface", group: "Moving around", note: "Tucks away bars and panels while keeping the canvas live; press ⌘\\ or Esc to bring them back" },
+  { keys: ["⌘\\"], does: "Hide or show the interface", group: "Moving around", note: "Tucks away bars and panels while keeping the canvas live; press ⌘\\ or Esc to bring them back. In full screen, shows or hides the top bar until you press ⌘\\ again or move the mouse" },
   { keys: ["⌘,"], does: "Open Settings", group: "Moving around", note: "Preferences, appearance, API keys, connections and experiments" },
   { keys: ["⇧0"], does: "Actual size (100%)", group: "Moving around" },
   {
@@ -89,9 +89,9 @@ export const SHORTCUTS: Shortcut[] = [
   },
   { keys: ["⌘←", "⌘→", "⌘↑", "⌘↓"], does: "Jump to the nearest item that way", group: "Moving around", note: "Only items clear of the edge you leave — something overlapping you is beside you, not above it. In full screen the next item opens full screen too: a row of screens is a slideshow" },
   { keys: ["←", "→", "↑", "↓", "PgUp", "PgDn"], does: "Flip through the slides", group: "Moving around", note: "Full screen only. Items marked 🎬 (right-click → Make this a slide) are the deck, in reading order; with none marked, every item is. Slides inside a group stay within that group's deck. Page Up/Down flip too, so a presenter's clicker works. Forward from the last slide comes round to the first" },
-  { keys: ["1–8", "9"], does: "Jump to a slide, or the last, in full screen", group: "Moving around", note: "Like browser tabs: 1–8 jump to those slides in the deck, and 9 jumps to the last one, however many slides there are" },
+  { keys: ["Space", "⏎", "⌫"], does: "Advance or step back in full screen", group: "Moving around", note: "Space and Enter advance; ⇧Space, ⇧Enter, and Backspace go back. Forward from the last slide comes round to the first" },
+  { keys: ["1–8", "9", "Home", "End"], does: "Jump to a slide, or the last, in full screen", group: "Moving around", note: "Like browser tabs: 1–8 jump to those slides in the deck, Home jumps to the first, and 9 or End jumps to the last one, however many slides there are" },
   { keys: ["A"], does: "Start or stop the slides turning themselves, in full screen", group: "Moving around", note: "The ▶ Auto button in the bar: the next slide every few seconds, looping from the last to the first" },
-  { keys: ["Space"], does: "Show or hide the bar, in full screen", group: "Moving around", note: "Shown this way it stays until you press Space again or move the mouse" },
   { keys: ["N"], does: "Speaker notes, in full screen", group: "Moving around" },
   { keys: ["Scroll", "Pinch"], does: "Pan and zoom", group: "Moving around" },
 

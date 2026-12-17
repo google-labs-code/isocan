@@ -93,6 +93,7 @@ export function Navigation({ actor }: { actor: Actor }) {
     function onKeyDown(e: KeyboardEvent) {
       const ui = useUiStore.getState();
       if (e.key === "Escape" && ui.uiHidden) {
+        if (document.querySelector(".fullscreen")) return;
         e.preventDefault();
         ui.setUiHidden(false);
         return;
@@ -104,6 +105,9 @@ export function Navigation({ actor }: { actor: Actor }) {
       } else if (e.key.toLowerCase() === "o") {
         e.preventDefault(); ui.setPaletteOpen(ui.paletteOpen === "canvases" ? null : "canvases");
       } else if (e.key === "\\") {
+        // Presentation views (FullScreen / Viewer) own ⌘\ for toggling their
+        // floating bar so it does not secretly toggle canvas chrome underneath.
+        if (document.querySelector(".fullscreen")) return;
         e.preventDefault(); ui.toggleUiHidden();
       } else if (e.key === ",") {
         e.preventDefault(); ui.setSettingsOpen(!ui.settingsOpen);

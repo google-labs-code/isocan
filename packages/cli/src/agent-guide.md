@@ -3306,9 +3306,11 @@ speaks in the thread.
 
 ## The slide deck
 
-A canvas gets presented, and full screen is the projector: bare arrows (and a
-clicker's Page Up/Down) flip from item to item, `1`–`8` jump straight to those
-slides and `9` jumps to the last one, each filling the window. With
+A canvas gets presented, and full screen is the projector: bare arrows, a
+clicker's Page Up/Down, `Space`/`Enter` (`⇧` reverses), and `Backspace` flip
+from item to item; `1`–`8` jump straight to those slides, `Home` jumps to the
+first, and `9` or `End` jumps to the last one, each filling the window (`⌘\`
+shows or hides the bar). With
 nothing marked they flip through **everything**, in reading order — rows top
 to bottom, left to right. Marking narrows the walk to just the slides:
 
@@ -3324,7 +3326,8 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   decides the format: `deck.pdf` is one slide per landscape page, printed by
   headless Chrome from the app's deck view (needs a repository checkout and
   Chrome, like `canvas shot`); `deck.html` is one self-contained file that
-  plays the deck anywhere — arrows and Page keys flip, and its own print
+  plays the deck anywhere — arrows, Page keys, `Space`/`Enter` (`⇧` reverses),
+  `Backspace`, `Home`/`End`, and `1`–`9` flip, and its own print
   stylesheet makes the same PDF — built here without a browser; `--png <dir>`
   writes one PNG per slide beside either. The app's ⌘K "Export the deck"
   opens the same view with Save as PDF and Download deck.html; both surfaces

@@ -482,7 +482,8 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
 
     function down(e: KeyboardEvent) {
       withAim((aim) => aim.aimKeys(e)); // ⌘ under a still pointer re-aims the hover
-      if (isTyping(e.target)) return;
+      if (e.defaultPrevented || isTyping(e.target)) return;
+      if (document.querySelector(".fullscreen, .workbench, .deck-print, .module-page")) return;
       if (e.code === "Space" && spacePrevTool.current === null) {
         const ui = useUiStore.getState();
         spacePrevTool.current = ui.activeTool; // capture once; keydown repeats while held

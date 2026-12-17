@@ -27,7 +27,7 @@ import { publishGesturePatch, syncUiDerivedStores } from "./gestureStore.ts";
 import { useViewportStore } from "./viewportStore.ts";
 import { chooseMinimap, minimapShown, narrowNow, type MinimapFold } from "../lib/minimapfold.ts";
 import { readChatAt, type ChatAt } from "../lib/chatplace.ts";
-import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds as clampAutoAdvance } from "../lib/presenting.ts";
+import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds as clampAutoAdvance } from "../lib/autoadvance.ts";
 import { readExperiments, readFlag, readHiddenChrome, readIdList, toggleExperimentId, writeFlag, writeHiddenChrome, writeIdList } from "./uiPrefs.ts";
 /** Controls hidden on a fresh browser (re-exported for chrome controls and tests). */
 export { DEFAULT_HIDDEN_CHROME } from "./uiPrefs.ts";
