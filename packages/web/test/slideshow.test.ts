@@ -17,9 +17,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { SHORTCUTS } from "@isocan/core";
+import { DECK_REPEAT_NEXT_KEYS, DECK_REPEAT_PREV_KEYS, SHORTCUTS } from "@isocan/core";
 import { crossesCover } from "../src/lib/keys.ts";
-import { FLIP_NEXT, FLIP_PREV } from "../src/lib/deckflip.ts";
 import { loadedWith } from "./cssrules.ts";
 
 /**
@@ -99,11 +98,8 @@ describe("bare arrows and presentation keys flip the deck", () => {
   });
 
   it("asks core's shared deck key sets and presenting's slideKeyAction/deckTurnTarget on both faces", () => {
-    expect(FLIP_NEXT.has("PageDown")).toBe(true);
-    expect(FLIP_NEXT.has(" ")).toBe(true);
-    expect(FLIP_NEXT.has("Enter")).toBe(true);
-    expect(FLIP_PREV.has("PageUp")).toBe(true);
-    expect(FLIP_PREV.has("Backspace")).toBe(true);
+    expect(DECK_REPEAT_NEXT_KEYS).toContain("PageDown");
+    expect(DECK_REPEAT_PREV_KEYS).toContain("PageUp");
     for (const face of ["FullScreen.tsx", "Viewer.tsx"]) {
       const text = readFileSync(fileURLToPath(new URL(`../src/components/${face}`, import.meta.url)), "utf8");
       expect(text, face).toMatch(/import \{[^}]*\bslideKeyAction\b[^}]*\} from "\.\.\/lib\/presenting\.ts"/);
@@ -127,10 +123,12 @@ describe("bare arrows and presentation keys flip the deck", () => {
   it("is registered in the help panel", () => {
     const entry = SHORTCUTS.find((s) => s.does === "Flip through the slides");
     expect(entry).toBeDefined();
-    expect(entry!.keys).toContain("Space");
-    expect(entry!.keys).toContain("⏎");
-    expect(entry!.keys).toContain("⌫");
     expect(entry!.note!.toLowerCase()).toContain("full screen");
+    const step = SHORTCUTS.find((s) => s.does === "Advance or step back in full screen");
+    expect(step).toBeDefined();
+    expect(step!.keys).toContain("Space");
+    expect(step!.keys).toContain("⏎");
+    expect(step!.keys).toContain("⌫");
     const hideUi = SHORTCUTS.find((s) => s.does === "Hide or show the interface");
     expect(hideUi?.keys).toContain("⌘\\");
     expect(hideUi?.note?.toLowerCase()).toContain("full screen");

@@ -31,7 +31,7 @@ vi.mock("../src/components/LazyMorphStage.tsx", () => ({
   LazyMorphStage: () => null,
 }));
 vi.mock("../src/components/FocusHeader.tsx", () => ({
-  FocusHeader: () => h("div", { className: "fs-bar" }, h("button", { type: "button" }, "Auto")),
+  FocusHeader: () => h("div", { className: "fs-bar" }, h("button", { type: "button", id: "auto-btn" }, "Auto")),
 }));
 vi.mock("../src/components/ItemView.tsx", () => ({
   VersionContent: ({ blobHash }: { blobHash: string }) => h("div", { "data-blob": blobHash }),
@@ -247,10 +247,46 @@ describe("mounted presentation keyboard behavior", () => {
       pressKey("Home", { target: document.body });
       expect(currentPath(host)).toBe("/p/prj_deck/i/s1");
 
-      // Space over a mouse-clicked button in .fs-bar advances rather than activating it.
-      const btn = host.querySelector<HTMLButtonElement>(".fs-bar button")!;
-      pressKey(" ", { code: "Space", target: btn });
+      // Autorepeated arrows DO advance; autorepeated Enter/Backspace/Home/End/9 do NOT.
+      pressKey("ArrowRight", { repeat: true, target: document.body });
       expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+      pressKey("Enter", { repeat: true, target: document.body });
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+      pressKey("Backspace", { repeat: true, target: document.body });
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+      pressKey("9", { repeat: true, target: document.body });
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+      pressKey("End", { repeat: true, target: document.body });
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+      pressKey("Home", { target: document.body });
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s1");
+
+      // Space over a mouse-clicked focused button (not :focus-visible) in .fs-bar
+      // advances rather than clicking the button. (In jsdom, programmatic focus()
+      // reports :focus-visible=true, so stub the pointer-click state explicitly.)
+      const btn = host.querySelector<HTMLButtonElement>(".fs-bar button")!;
+      let clicks = 0;
+      btn.addEventListener("click", () => { clicks += 1; });
+      const origMatches = btn.matches.bind(btn);
+      let keyboardVisible = false;
+      btn.matches = (sel: string) => (sel === ":focus-visible" ? keyboardVisible : origMatches(sel));
+      act(() => { btn.focus(); });
+      const clickedEv = pressKey(" ", { code: "Space", target: btn });
+      expect(clickedEv.defaultPrevented).toBe(true);
+      expect(clicks).toBe(0);
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+
+      // A keyboard-focused (:focus-visible) button keeps Space while the bar is visible.
+      keyboardVisible = true;
+      const kbEv = pressKey(" ", { code: "Space", target: btn });
+      expect(kbEv.defaultPrevented).toBe(false);
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s2");
+
+      // Cmd+\ hides the bar AND blurs the keyboard-focused button so Space advances instead of firing an invisible button.
+      pressKey("\\", { metaKey: true });
+      expect(document.activeElement).not.toBe(btn);
+      pressKey(" ", { code: "Space", target: document.body });
+      expect(currentPath(host)).toBe("/p/prj_deck/i/s3");
     } finally {
       window.removeEventListener("keydown", onBubble);
     }
@@ -293,6 +329,73 @@ describe("mounted presentation keyboard behavior", () => {
     // Space does NOT toggle resting — it advances slides instead.
     pressKey(" ", { code: "Space", target: document.body });
     expect(el.classList.contains("resting")).toBe(false);
+  });
+
+  it("pins the bar awake past REST_AFTER_MS on Cmd+\\ until pointer moves, and preserves uiHidden on Esc", () => {
+    vi.useFakeTimers();
+    try {
+      useUiStore.setState({ uiHidden: true });
+      act(() => {
+        root.render(
+          h(
+            MemoryRouter,
+            { initialEntries: ["/p/prj_deck/i/s1"] },
+            h(PathTracker),
+            h(Navigation, { actor }),
+            h(
+              Routes,
+              null,
+              h(Route, { path: "/p/prj_deck/i/:itemId", element: h(FullScreenRoute) }),
+              h(Route, { path: "/p/prj_deck", element: h("div", { "data-canvas": "1" }) }),
+            ),
+          ),
+        );
+      });
+      const el = host.querySelector(".fullscreen")!;
+      // Hide via Cmd+\, then re-open via Cmd+\ — it stays visible past 2500ms!
+      pressKey("\\", { metaKey: true });
+      expect(el.classList.contains("resting")).toBe(true);
+      expect(useUiStore.getState().uiHidden).toBe(true);
+      pressKey("\\", { metaKey: true });
+      expect(el.classList.contains("resting")).toBe(false);
+      act(() => { vi.advanceTimersByTime(10_000); });
+      expect(el.classList.contains("resting")).toBe(false);
+
+      // Moving the pointer restarts the resting timer.
+      act(() => { window.dispatchEvent(new Event("pointermove")); });
+      act(() => { vi.advanceTimersByTime(3_000); });
+      expect(el.classList.contains("resting")).toBe(true);
+
+      // Esc leaves FullScreen without silently clearing the canvas's pre-existing uiHidden.
+      pressKey("Escape");
+      expect(currentPath(host)).toBe("/p/prj_deck");
+      expect(useUiStore.getState().uiHidden).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops capturing keys in Viewer when the canvas connection is terminal", () => {
+    useCanvasStore.setState({ connection: "gone" });
+    act(() => {
+      root.render(
+        h(
+          MemoryRouter,
+          { initialEntries: ["/p/prj_deck/i/s1"] },
+          h(PathTracker),
+          h(
+            Routes,
+            null,
+            h(Route, { path: "/p/prj_deck/i/:itemId", element: h(ViewerRoute) }),
+          ),
+        ),
+      );
+    });
+    const sp = pressKey(" ", { code: "Space", target: document.body });
+    expect(sp.defaultPrevented).toBe(false);
+    expect(currentPath(host)).toBe("/p/prj_deck/i/s1");
+    const cmd = pressKey("\\", { metaKey: true });
+    expect(cmd.defaultPrevented).toBe(false);
   });
 
   it("answers the exact same keys and Cmd+\\ bar toggle in Viewer", () => {

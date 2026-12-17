@@ -33,7 +33,16 @@ import { findNextItem, type Direction } from "../lib/spatialnav.ts";
 import { DECK_TRANSITION_MS, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
 import { revealItem } from "../lib/zoomactions.ts";
 import { isTyping } from "../lib/keys.ts";
-import { chromeToggleFromKey, deckTurnTarget, nextInLoop, slideKeyAction, watchPresentingKeyboard } from "../lib/presenting.ts";
+import {
+  TOP_MODAL_OVERLAY_SELECTOR,
+  blurBarFocus,
+  chromeToggleFromKey,
+  deckTurnTarget,
+  hasVisibleOverlay,
+  nextInLoop,
+  slideKeyAction,
+  watchPresentingKeyboard,
+} from "../lib/presenting.ts";
 
 const DIRECTIONS = new Set<string>(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
@@ -212,6 +221,7 @@ export function FullScreen({
         if (isTyping(e.target)) return;
         e.preventDefault();
         e.stopPropagation();
+        if (e.repeat) return;
         // A phone's notes are a sheet its presenting bar owns, and that bar
         // answers N itself (PhonePresenting).
         const ui = useUiStore.getState();
@@ -225,6 +235,7 @@ export function FullScreen({
         if (isTyping(e.target) || phone) return;
         e.preventDefault();
         e.stopPropagation();
+        if (e.repeat) return;
         const ui = useUiStore.getState();
         ui.setAutoAdvance(!ui.autoAdvance);
         return;
@@ -355,8 +366,8 @@ export function FullScreen({
     const rest = () => {
       clearTimeout(timer);
       // Not while a menu or popover in the bar is open (Transition, Share,
-      // Profile, or Agent invite): somebody holding still to read or act is
-      // using the chrome, not done with it. Ask again on the next beat.
+      // Profile, Agent invite, or Canvas rename), or while the user is typing
+      // or holding keyboard focus on a bar control: keep chrome awake until done.
       if (document.querySelector('.fs-bar [role="menu"]')) {
         timer = window.setTimeout(rest, REST_AFTER_MS);
         return;
@@ -364,6 +375,23 @@ export function FullScreen({
       if (document.querySelector(".fs-bar .identity-popover")) {
         timer = window.setTimeout(rest, REST_AFTER_MS);
         return;
+      }
+      if (document.querySelector(".fs-bar .canvas-popover")) {
+        timer = window.setTimeout(rest, REST_AFTER_MS);
+        return;
+      }
+      const activeInBar = (document.activeElement as Element | null)?.closest?.(".fs-bar");
+      if (activeInBar && isTyping(document.activeElement)) {
+        timer = window.setTimeout(rest, REST_AFTER_MS);
+        return;
+      }
+      if (activeInBar) {
+        let keyboardFocused = false;
+        try { keyboardFocused = Boolean(document.activeElement?.matches?.(":focus-visible")); } catch { /* ignore */ }
+        if (keyboardFocused) {
+          timer = window.setTimeout(rest, REST_AFTER_MS);
+          return;
+        }
       }
       restingNow = true;
       setResting(true);
@@ -391,6 +419,7 @@ export function FullScreen({
     };
     const toggleChrome = (event: KeyboardEvent) => {
       if (!chromeToggleFromKey(event)) return;
+      if (hasVisibleOverlay(document, TOP_MODAL_OVERLAY_SELECTOR)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
@@ -398,7 +427,22 @@ export function FullScreen({
         // Shown by ⌘\, it stays: no fade until the pointer takes over.
         wake();
         clearTimeout(timer);
-      } else rest();
+      } else {
+        // Drop focus from any bar control/input before hiding so Space/Enter
+        // never triggers an invisible button behind the faded bar.
+        blurBarFocus(document);
+        clearTimeout(timer);
+        if (
+          document.querySelector('.fs-bar [role="menu"]') ||
+          document.querySelector(".fs-bar .identity-popover") ||
+          document.querySelector(".fs-bar .canvas-popover")
+        ) {
+          timer = window.setTimeout(rest, REST_AFTER_MS);
+          return;
+        }
+        restingNow = true;
+        setResting(true);
+      }
     };
     window.addEventListener("pointermove", wake, { passive: true });
     window.addEventListener("focusin", wake);

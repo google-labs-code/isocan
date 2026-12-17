@@ -30,11 +30,18 @@ const REPEAT_NEXT: ReadonlySet<string> = new Set(DECK_REPEAT_NEXT_KEYS);
 const REPEAT_PREV: ReadonlySet<string> = new Set(DECK_REPEAT_PREV_KEYS);
 
 const ACTIVATABLE_CONTROL_SELECTOR =
-  'button, a[href], summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="radio"], [role="slider"]';
+  'button, a[href], summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"], [role="option"], [role="radio"], [role="slider"], video[controls], audio[controls]';
 
+const MEDIA_CONTROL_SELECTOR = "video[controls], audio[controls]";
 const BLOCKING_MENU_SELECTOR = '[role="menu"], [role="listbox"]';
+const CLOSED_OVERLAY_ANCESTOR_SELECTOR =
+  '[hidden], [inert], [aria-hidden="true"], [data-closed]';
+/** Top-level modal overlays layered above `--z-fullscreen` (55). Deliberately
+ * omits `.stack-open` (`--z-overlay` = 50), which lives underneath the cover. */
+export const TOP_MODAL_OVERLAY_SELECTOR =
+  '.palette[role="dialog"], .shell-settings-dialog[role="dialog"], .modal-card[role="dialog"], .identity-backdrop';
 const PRESENTATION_OVERLAY_SELECTOR =
-  '.fs-bar [role="menu"], .fs-bar .identity-popover, .fullscreen [role="dialog"]';
+  `.fs-bar [role="menu"], .fs-bar .identity-popover, .fs-bar .canvas-popover, .fullscreen .thread-popover, .fullscreen [role="dialog"], ${TOP_MODAL_OVERLAY_SELECTOR}`;
 
 /**
  * **The slide's frame, when it is holding the keyboard.**
@@ -133,9 +140,55 @@ export function nextInLoop(canvas: CanvasContents, itemId: string): Item | null 
 export function chromeToggleFromKey(
   e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & { isComposing?: boolean },
 ): boolean {
-  if (e.isComposing) return false;
+  if (e.isComposing || e.key === "Process") return false;
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return false;
   return e.key === "\\";
+}
+
+function isVisibleOverlayMatch(el: Element): boolean {
+  if (el.hasAttribute?.("data-closed")) return false;
+  if (typeof el.closest === "function" && el.closest(CLOSED_OVERLAY_ANCESTOR_SELECTOR) !== null) {
+    return false;
+  }
+  return true;
+}
+
+/** True when a visible top-level overlay matching `selector` is currently open. */
+export function hasVisibleOverlay(
+  doc: SlideOverlayDoc | null | undefined,
+  selector: string,
+): boolean {
+  if (!doc) return false;
+  if (typeof doc.querySelectorAll === "function") {
+    for (const el of doc.querySelectorAll(selector)) {
+      if (isVisibleOverlayMatch(el)) return true;
+    }
+    return false;
+  }
+  const match = doc.querySelector?.(selector);
+  return match ? isVisibleOverlayMatch(match) : false;
+}
+
+/** True when `node` matches `:focus-visible` (safe on browsers/jsdom without it). */
+function matchesFocusVisible(el: Element | null | undefined): boolean {
+  if (!el || typeof el.matches !== "function") return false;
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Drop focus from a `.fs-bar` descendant when the bar is explicitly hidden via
+ * `⌘\`, so a keyboard-focused button or `<input>` does not stay armed behind an
+ * invisible `opacity: 0` strip.
+ */
+export function blurBarFocus(doc: Document): void {
+  const active = doc.activeElement as HTMLElement | null;
+  if (active && typeof active.closest === "function" && active.closest(".fs-bar")) {
+    active.blur?.();
+  }
 }
 
 function isInsideSelector(target: EventTarget | null | undefined, selector: string): boolean {
@@ -144,21 +197,25 @@ function isInsideSelector(target: EventTarget | null | undefined, selector: stri
 }
 
 /**
- * True when a user reached an interactive control **by keyboard** (`:focus-visible`),
- * so `Space`/`Enter` should activate it. A button left focused by a mouse click
- * (`▶ Auto`, `Notes`) returns `false` so pressing `Space`/`Enter` still turns
- * the slide instead of double-clicking the button.
+ * True when a user reached a **visible** interactive control **by keyboard**
+ * (`:focus-visible`), so `Space`/`Enter` should activate it instead of flipping
+ * slides. Controls left focused by a mouse click (`▶ Auto`, `Notes`), inside a
+ * hidden resting `.fs-bar`, or mounted on the covered canvas underneath
+ * `.fullscreen` return `false` so pressing `Space`/`Enter` never triggers an
+ * invisible button.
  */
-function isKeyboardFocusedControl(target: EventTarget | null | undefined): boolean {
+function isKeyboardFocusedControl(
+  target: EventTarget | null | undefined,
+  hasFullscreenRoot: boolean,
+  selector: string = ACTIVATABLE_CONTROL_SELECTOR,
+): boolean {
   const el = target as Element | null | undefined;
   if (!el || typeof el.closest !== "function") return false;
-  const control = el.closest(ACTIVATABLE_CONTROL_SELECTOR);
-  if (!control || typeof control.matches !== "function") return false;
-  try {
-    return control.matches(":focus-visible");
-  } catch {
-    return false;
-  }
+  const control = el.closest(selector);
+  if (!control) return false;
+  if (control.closest(".fullscreen.resting .fs-bar")) return false;
+  if (hasFullscreenRoot && !control.closest(".fullscreen")) return false;
+  return matchesFocusVisible(control);
 }
 
 /**
@@ -173,7 +230,7 @@ function isKeyboardFocusedControl(target: EventTarget | null | undefined): boole
 export function slideDigitFromKey(
   e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "target"> & { isComposing?: boolean },
 ): SlideDigit | null {
-  if (e.isComposing) return null;
+  if (e.isComposing || e.key === "Process") return null;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
   if (e.key.length !== 1 || e.key < "1" || e.key > "9") return null;
   if (isTyping(e.target)) return null;
@@ -200,6 +257,7 @@ export interface SlideKeyEvent {
 interface SlideOverlayDoc {
   activeElement?: Element | null;
   querySelector?: (selector: string) => Element | null;
+  querySelectorAll?: (selector: string) => Iterable<Element>;
 }
 
 /**
@@ -210,16 +268,17 @@ interface SlideOverlayDoc {
  *   `Shift+Enter`, `Backspace`
  * - Jump: `1`–`8` (slide N), `9` (last), `Home` (first), `End` (last)
  *
- * Returns `null` for typing targets, open presentation menus/popovers/dialogs
- * (scoped to the presentation face so a hidden canvas stack behind `FullScreen`
- * never blocks flipping), IME composition, modifier combos (`⌘`/`Ctrl`/`Alt`),
- * and controls reached by keyboard (`:focus-visible`) on `Space`/`Enter`.
+ * Returns `null` for typing targets, open presentation menus/popovers/dialogs,
+ * top-level modals layered above `.fullscreen` (never background `.stack-open`),
+ * IME composition (`isComposing` / `"Process"`), modifier combos, keyboard-focused
+ * visible controls (`:focus-visible`) on `Space`/`Enter`, `[role="slider"]`, and
+ * keyboard-focused native `<video controls>` / `<audio controls>`.
  */
 export function slideKeyAction(
   e: SlideKeyEvent,
   overlayDoc?: SlideOverlayDoc | null,
 ): SlideKeyAction | null {
-  if (e.isComposing) return null;
+  if (e.isComposing || e.key === "Process") return null;
   if (e.metaKey || e.ctrlKey || e.altKey) return null;
   const doc =
     overlayDoc === undefined
@@ -230,11 +289,19 @@ export function slideKeyAction(
   if (isInsideSelector(e.target, BLOCKING_MENU_SELECTOR) || isInsideSelector(active, BLOCKING_MENU_SELECTOR)) {
     return null;
   }
-  if (doc?.querySelector?.(PRESENTATION_OVERLAY_SELECTOR)) return null;
+  if (hasVisibleOverlay(doc, PRESENTATION_OVERLAY_SELECTOR)) return null;
 
-  const isSpace = e.key === " " || e.code === "Space";
+  const hasFullscreenRoot = Boolean(doc?.querySelector?.(".fullscreen"));
+  const isSpace =
+    e.key === " " ||
+    (e.code === "Space" && (e.key === "" || e.key === "Spacebar" || e.key === "Unidentified"));
   if (isSpace || e.key === "Enter") {
-    if (isKeyboardFocusedControl(e.target) || isKeyboardFocusedControl(active)) return null;
+    if (
+      isKeyboardFocusedControl(e.target, hasFullscreenRoot) ||
+      isKeyboardFocusedControl(active, hasFullscreenRoot)
+    ) {
+      return null;
+    }
     return { kind: "step", delta: e.shiftKey ? -1 : 1, repeatable: false };
   }
   if (e.shiftKey) return null;
@@ -248,14 +315,17 @@ export function slideKeyAction(
     target: e.target,
   });
   if (digit !== null) return { kind: "jump", digit, repeatable: false };
-  const onSlider = () =>
-    isInsideSelector(e.target, '[role="slider"]') || isInsideSelector(active, '[role="slider"]');
-  if (e.key === "Home") return onSlider() ? null : { kind: "jump", digit: 1, repeatable: false };
-  if (e.key === "End") return onSlider() ? null : { kind: "jump", digit: 9, repeatable: false };
+  const keepsRangeKeys = () =>
+    isInsideSelector(e.target, '[role="slider"]') ||
+    isInsideSelector(active, '[role="slider"]') ||
+    isKeyboardFocusedControl(e.target, hasFullscreenRoot, MEDIA_CONTROL_SELECTOR) ||
+    isKeyboardFocusedControl(active, hasFullscreenRoot, MEDIA_CONTROL_SELECTOR);
+  if (e.key === "Home") return keepsRangeKeys() ? null : { kind: "jump", digit: 1, repeatable: false };
+  if (e.key === "End") return keepsRangeKeys() ? null : { kind: "jump", digit: 9, repeatable: false };
   if (e.key === "Backspace") return { kind: "step", delta: -1, repeatable: false };
 
-  if (REPEAT_NEXT.has(e.key)) return onSlider() ? null : { kind: "step", delta: 1, repeatable: true };
-  if (REPEAT_PREV.has(e.key)) return onSlider() ? null : { kind: "step", delta: -1, repeatable: true };
+  if (REPEAT_NEXT.has(e.key)) return keepsRangeKeys() ? null : { kind: "step", delta: 1, repeatable: true };
+  if (REPEAT_PREV.has(e.key)) return keepsRangeKeys() ? null : { kind: "step", delta: -1, repeatable: true };
   return null;
 }
 

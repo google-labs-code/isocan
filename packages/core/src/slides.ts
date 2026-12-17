@@ -178,24 +178,17 @@ export function deckForItem(canvas: CanvasContents, currentId: string | null | u
 }
 
 /**
- * **The bare keys that turn a deck forward and back.**
+ * **The repeatable axis/clicker keys that turn a deck forward and back.**
  *
  * Kept in core so every presentation surface — `FullScreen`, `Viewer`, and the
- * standalone `deck.html` export — answers the exact same keyboard.
- *
- * - Axis / clicker keys (`Arrow*`, `Page*`) allow auto-repeat scrubbing across
- *   long decks.
- * - Presentation keys (`Space`, `Enter`, `Backspace`) do not auto-repeat, so a
- *   lingering thumb never skips half a talk (`Shift+Space` and `Shift+Enter`
- *   step backward).
+ * standalone `deck.html` export — answers the exact same keyboard. Non-repeating
+ * presenter keys (`Space`, `Enter`, `Shift+Space`, `Shift+Enter`, `Backspace`,
+ * `Home`, `End`, `1–9`) live directly beside their repeat/guard rules in the
+ * decoder (`presenting.ts` and `deckexport.ts`).
  */
 export const DECK_REPEAT_NEXT_KEYS = ["ArrowRight", "ArrowDown", "PageDown"] as const;
 /** Repeatable keys that step backward through the deck (arrows and presenter clicker `PageUp`). */
 export const DECK_REPEAT_PREV_KEYS = ["ArrowLeft", "ArrowUp", "PageUp"] as const;
-/** Every unmodified bare key that advances to the next slide. */
-export const DECK_NEXT_KEYS = [...DECK_REPEAT_NEXT_KEYS, " ", "Enter"] as const;
-/** Every unmodified bare key that steps back to the previous slide (`Shift+Space` / `Shift+Enter` also reverse). */
-export const DECK_PREV_KEYS = [...DECK_REPEAT_PREV_KEYS, "Backspace"] as const;
 
 /**
  * The slide a flip lands on, or null at the deck's edge — stay put rather

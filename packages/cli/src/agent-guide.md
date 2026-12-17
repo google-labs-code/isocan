@@ -3326,7 +3326,8 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   decides the format: `deck.pdf` is one slide per landscape page, printed by
   headless Chrome from the app's deck view (needs a repository checkout and
   Chrome, like `canvas shot`); `deck.html` is one self-contained file that
-  plays the deck anywhere — arrows and Page keys flip, and its own print
+  plays the deck anywhere — arrows, Page keys, `Space`/`Enter` (`⇧` reverses),
+  `Backspace`, `Home`/`End`, and `1`–`9` flip, and its own print
   stylesheet makes the same PDF — built here without a browser; `--png <dir>`
   writes one PNG per slide beside either. The app's ⌘K "Export the deck"
   opens the same view with Save as PDF and Download deck.html; both surfaces

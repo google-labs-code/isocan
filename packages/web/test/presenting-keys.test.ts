@@ -250,6 +250,8 @@ describe("slideKeyAction decodes presentation keys", () => {
     expect(action("Enter", { metaKey: true })).toBeNull();
     expect(action("Enter", { isComposing: true })).toBeNull();
     expect(action(" ", { isComposing: true })).toBeNull();
+    expect(action("Process", { code: "Space" })).toBeNull();
+    expect(action("x", { code: "Space" })).toBeNull();
     expect(action("n")).toBeNull();
     expect(action("0")).toBeNull();
 
@@ -278,19 +280,99 @@ describe("slideKeyAction decodes presentation keys", () => {
     expect(action("Backspace", { target: button })).toEqual({ kind: "step", delta: -1, repeatable: false });
   });
 
-  it("yields to open presentation menus, popovers, and speaker notes dialogs — never a hidden canvas stack", () => {
+  it("ignores :focus-visible buttons inside a resting bar or covered canvas underneath .fullscreen", () => {
+    document.body.innerHTML = `
+      <div class="toolbar"><button id="bg" type="button">Behind</button></div>
+      <div class="fullscreen resting">
+        <div class="fs-bar"><button id="bar" type="button">Back</button></div>
+      </div>
+    `;
+    const barBtn = document.getElementById("bar")!;
+    const bgBtn = document.getElementById("bg")!;
+    for (const el of [barBtn, bgBtn]) {
+      const orig = el.matches.bind(el);
+      el.matches = (sel: string) => (sel === ":focus-visible" ? true : orig(sel));
+    }
+    expect(action(" ", { code: "Space", target: barBtn })).toEqual({ kind: "step", delta: 1, repeatable: false });
+    expect(action("Enter", { target: barBtn })).toEqual({ kind: "step", delta: 1, repeatable: false });
+    expect(action(" ", { code: "Space", target: bgBtn })).toEqual({ kind: "step", delta: 1, repeatable: false });
+    expect(action("Enter", { target: bgBtn })).toEqual({ kind: "step", delta: 1, repeatable: false });
+
+    // Once the bar is visible (no `.resting`), keyboard-focused bar buttons keep Space/Enter.
+    document.querySelector(".fullscreen")!.classList.remove("resting");
+    expect(action(" ", { code: "Space", target: barBtn })).toBeNull();
+    expect(action("Enter", { target: barBtn })).toBeNull();
+    // Background canvas buttons remain invisible underneath and still do not hijack Space/Enter.
+    expect(action(" ", { code: "Space", target: bgBtn })).toEqual({ kind: "step", delta: 1, repeatable: false });
+  });
+
+  it("yields arrows/Home/End/Space/Enter to [role=slider] and keyboard-focused native media controls", () => {
+    document.body.innerHTML = `
+      <div class="fullscreen">
+        <div role="slider" id="s"></div>
+        <video controls id="v"></video>
+        <audio controls id="a"></audio>
+      </div>
+    `;
+    const slider = document.getElementById("s")!;
+    for (const key of ["ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"]) {
+      expect(action(key, { target: slider }), key).toBeNull();
+    }
+    for (const id of ["v", "a"]) {
+      const media = document.getElementById(id)!;
+      // Not :focus-visible -> pointer user still flips slides.
+      expect(action(" ", { code: "Space", target: media })).toEqual({ kind: "step", delta: 1, repeatable: false });
+      expect(action("ArrowRight", { target: media })).toEqual({ kind: "step", delta: 1, repeatable: true });
+      const orig = media.matches.bind(media);
+      media.matches = (sel: string) => (sel === ":focus-visible" ? true : orig(sel));
+      for (const key of [" ", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"]) {
+        expect(action(key, { target: media }), `${id}:${key}`).toBeNull();
+      }
+    }
+  });
+
+  it("yields to open presentation menus, popovers, threads, and top-level modals — never a hidden canvas stack or closed portal", () => {
     document.body.innerHTML = `<div class="stack-open" role="dialog">hidden canvas stack</div>`;
     expect(action(" ", { code: "Space" })).toEqual({ kind: "step", delta: 1, repeatable: false });
 
-    document.body.innerHTML = `<div class="fullscreen"><div class="fs-bar"><div role="menu"></div></div></div>`;
-    expect(action(" ", { code: "Space" })).toBeNull();
-    expect(action("ArrowRight")).toBeNull();
+    document.body.innerHTML = `<div class="fullscreen"><div class="fs-bar"><div role="menu" hidden></div></div></div>`;
+    expect(action(" ", { code: "Space" })).toEqual({ kind: "step", delta: 1, repeatable: false });
 
-    document.body.innerHTML = `<div class="fullscreen"><div class="fs-bar"><div class="identity-popover"></div></div></div>`;
-    expect(action(" ", { code: "Space" })).toBeNull();
+    document.body.innerHTML = `<div class="palette" role="dialog" data-closed></div>`;
+    expect(action(" ", { code: "Space" })).toEqual({ kind: "step", delta: 1, repeatable: false });
 
-    document.body.innerHTML = `<div class="fullscreen"><aside role="dialog">notes</aside></div>`;
-    expect(action(" ", { code: "Space" })).toBeNull();
+    for (const markup of [
+      `<div class="fullscreen"><div class="fs-bar"><div role="menu"></div></div></div>`,
+      `<div class="fullscreen"><div class="fs-bar"><div class="identity-popover"></div></div></div>`,
+      `<div class="fullscreen"><div class="fs-bar"><div class="canvas-popover"></div></div></div>`,
+      `<div class="fullscreen"><div class="thread-popover"></div></div>`,
+      `<div class="fullscreen"><aside role="dialog">notes</aside></div>`,
+      `<div class="palette" role="dialog"></div>`,
+      `<div class="shell-settings-dialog" role="dialog"></div>`,
+      `<div class="modal-card" role="dialog"></div>`,
+      `<div class="identity-backdrop"></div>`,
+    ]) {
+      document.body.innerHTML = markup;
+      expect(action(" ", { code: "Space" }), markup).toBeNull();
+      expect(action("ArrowRight"), markup).toBeNull();
+    }
+  });
+
+  it("resolves actions against a group-scoped deck via deckTurnTarget (#694)", () => {
+    const group = (id: string): Item =>
+      ({ ...slide(id, 0), properties: { kind: "group" } }) as unknown as Item;
+    const grouped = canvasOf([
+      group("grp_a"),
+      slide("a-1", 0, "grp_a"),
+      slide("a-2", 150, "grp_a"),
+      group("grp_b"),
+      slide("b-1", 400, "grp_b"),
+      slide("b-2", 550, "grp_b"),
+    ]);
+    expect(deckTurnTarget(grouped, "a-2", { kind: "step", delta: 1, repeatable: false })?.item.id).toBe("a-1");
+    expect(deckTurnTarget(grouped, "a-1", { kind: "step", delta: -1, repeatable: false })).toBeNull();
+    expect(deckTurnTarget(grouped, "a-1", { kind: "jump", digit: 9, repeatable: false })?.item.id).toBe("a-2");
+    expect(deckTurnTarget(grouped, "b-2", { kind: "jump", digit: 1, repeatable: false })?.item.id).toBe("b-1");
   });
 
   it("resolves actions against a deck via deckTurnTarget (wrapping forward, stopping backward)", () => {
@@ -327,6 +409,8 @@ describe("number keys while presenting", () => {
     for (const other of ["0", "10", "F1", "a", " ", "ArrowRight"]) {
       expect(press(other), other).toBeNull();
     }
+    expect(press("1", document.body, { isComposing: true })).toBeNull();
+    expect(press("Process")).toBeNull();
   });
 
   it("leaves modified numbers to the browser's tabs and the canvas's zoom keys", () => {

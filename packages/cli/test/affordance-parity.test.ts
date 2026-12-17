@@ -122,6 +122,7 @@ export const USER_ONLY_SHORTCUTS: Record<string, string> = {
   "Actual size (100%)": "viewport camera reset to 100% zoom",
   "Jump to the nearest item that way": "viewport camera focus navigation between items",
   "Flip through the slides": "full-screen projector navigation between slides",
+  "Advance or step back in full screen": "full-screen presenter Space/Enter/Backspace slide stepping",
   "Jump to a slide, or the last, in full screen": "full-screen projector jump to a numbered slide",
   "Start or stop the slides turning themselves, in full screen": "full-screen projector auto-advance timer",
   "Speaker notes, in full screen": "full-screen presenter notes drawer toggle",

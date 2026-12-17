@@ -16,13 +16,7 @@
 
 import { flushSync } from "react-dom";
 import type { NavigateFunction } from "react-router-dom";
-import {
-  DECK_NEXT_KEYS,
-  DECK_PREV_KEYS,
-  DEFAULT_DECK_TRANSITION,
-  isDeckTransitionPiece,
-  type DeckTransition,
-} from "@isocan/core";
+import { DEFAULT_DECK_TRANSITION, isDeckTransitionPiece, type DeckTransition } from "@isocan/core";
 import { useUiStore } from "../stores/uiStore.ts";
 
 /**
@@ -51,15 +45,6 @@ export function useTransitionsOn(): boolean {
   return useUiStore((s) => s.experiments.includes(TRANSITIONS_EXPERIMENT));
 }
 
-
-/** Bare keys that flip the deck (#87), derived from core so `FullScreen`,
- * `Viewer`, and the standalone `deck.html` export stay on one vocabulary.
- * The deck is LINEAR, in reading order, so both axes plus presenter clicker
- * (`PageUp`/`PageDown`) and slide keys (`Space`, `Enter`, `Backspace`) flip
- * instead of stranding a presenter at the end of a row. */
-export const FLIP_NEXT: ReadonlySet<string> = new Set(DECK_NEXT_KEYS);
-/** Back — see `FLIP_NEXT` (`Shift+Space` and `Shift+Enter` also step back). */
-export const FLIP_PREV: ReadonlySet<string> = new Set(DECK_PREV_KEYS);
 
 /** Still for this long and the deck's chrome bows out, on both faces. Long
  *  enough that reading a slide does not dismiss it by accident, short enough

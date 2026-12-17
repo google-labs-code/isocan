@@ -23,7 +23,15 @@ import { KindIcon } from "./KindIcon.tsx";
 import { LazyMorphStage } from "./LazyMorphStage.tsx";
 import { iconKindFor } from "../lib/kinds.ts";
 import { REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
-import { chromeToggleFromKey, deckTurnTarget, slideKeyAction, watchPresentingKeyboard } from "../lib/presenting.ts";
+import {
+  TOP_MODAL_OVERLAY_SELECTOR,
+  blurBarFocus,
+  chromeToggleFromKey,
+  deckTurnTarget,
+  hasVisibleOverlay,
+  slideKeyAction,
+  watchPresentingKeyboard,
+} from "../lib/presenting.ts";
 
 import { usePhone } from "../lib/phone.ts";
 import { useTouchNavigation } from "../lib/touchnavigation.ts";
@@ -74,6 +82,15 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   const takenDown = useCanvasStore((s) => s.takenDown);
   const ended = useCanvasStore((s) => s.ended);
   const refusedHere = useCanvasStore((s) => s.refusedHere);
+  const terminal =
+    connection === "refused" ||
+    connection === "withdrawn" ||
+    connection === "gone" ||
+    connection === "taken-down" ||
+    connection === "ended" ||
+    connection === "refused-here" ||
+    connection === "upgrade-required" ||
+    connection === "absent";
 
   // The stranger path connects here (no actor — nobody to announce); the
   // CanvasPage path arrives already connected, and reconnecting would drop a
@@ -94,6 +111,7 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   }, [canvas, itemId, canvasId, navigate]);
 
   useEffect(() => {
+    if (terminal) return;
     const turnTo = (next: Item, forward: boolean) => {
       const now = useCanvasStore.getState().canvas;
       if (!now) return;
@@ -120,7 +138,10 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
-  useEffect(() => watchPresentingKeyboard(window, document), []);
+  useEffect(() => {
+    if (terminal) return;
+    return watchPresentingKeyboard(window, document);
+  }, [terminal]);
 
   // FullScreen's resting chrome, same rhythm and same honesty: pointer
   // movement is the signal somebody wants the bar; a key press is the act of
@@ -128,6 +149,7 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   const [resting, setResting] = useState(false);
   const wakeChrome = useRef<() => void>(() => {});
   useEffect(() => {
+    if (terminal) return;
     let restingNow = false;
     let timer = 0;
     const rest = () => {
@@ -144,13 +166,17 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
     timer = window.setTimeout(rest, REST_AFTER_MS);
     const toggleChrome = (event: KeyboardEvent) => {
       if (!chromeToggleFromKey(event)) return;
+      if (hasVisibleOverlay(document, TOP_MODAL_OVERLAY_SELECTOR)) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat) return;
       if (restingNow) {
         wake();
         clearTimeout(timer);
-      } else rest();
+      } else {
+        blurBarFocus(document);
+        rest();
+      }
     };
     wakeChrome.current = wake;
     window.addEventListener("pointermove", wake, { passive: true });
@@ -163,18 +189,9 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
       window.removeEventListener("focusin", wake);
       window.removeEventListener("keydown", toggleChrome, true);
     };
-  }, []);
+  }, [terminal]);
 
-  if (
-    connection === "refused" ||
-    connection === "withdrawn" ||
-    connection === "gone" ||
-    connection === "taken-down" ||
-    connection === "ended" ||
-    connection === "refused-here" ||
-    connection === "upgrade-required" ||
-    connection === "absent"
-  ) {
+  if (terminal) {
     return (
       <div className="page-note">
         {connection === "upgrade-required"
