@@ -317,7 +317,7 @@ describe("the registry survives a restart", () => {
 describe("a home with no operator", () => {
   it("refuses the whole operator prefix, so refuse is unreachable without one", async () => {
     const bare = await fs.mkdtemp(path.join(os.tmpdir(), "isocan-refuse-noop-"));
-    const plain = await startDaemon({ port: 0, home: bare, birthHome: null });
+    const plain = await startDaemon({ port: 0, home: bare, birthHome: null, auth: null, operatorKey: null });
     try {
       const addr = plain.app.server.address();
       const at = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;

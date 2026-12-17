@@ -40,7 +40,7 @@
  * stops.
  */
 
-import { addressOf, takedownDate, TAKEDOWN_REASONS, type TakedownReason } from "./takedown.ts";
+import { addressOf, operatorContact, takedownDate, TAKEDOWN_REASONS, type TakedownReason } from "./takedown.ts";
 
 /**
  * **The close reason, and the `reason` beside `not-admitted` on a woken
@@ -165,7 +165,7 @@ export function endedSentence(end: {
   if (end.by === "operator" && end.reason && end.address) {
     return (
       `This surface was ended by the operator of this home on ${date}: ` +
-      `${TAKEDOWN_REASONS[end.reason]}. Write to ${end.address}.`
+      `${TAKEDOWN_REASONS[end.reason]}. ${operatorContact(end.address)}`
     );
   }
   return `This surface was ended on ${date} from another of its holder's surfaces.`;

@@ -43,7 +43,7 @@ import {
   type ProxyAuthConfig,
   type SigningKeys,
 } from "./attest.ts";
-import { resolveOperators } from "./operator.ts";
+import { ensureOperatorKey, resolveOperators } from "./operator.ts";
 import { startBlobKeeper } from "./blobkeeper.ts";
 import { gcIntervalFromEnv, startGcSweeper } from "./gc.ts";
 import { retentionPolicyFromEnv, sweepRetention, type RetentionPolicy } from "./retention.ts";
@@ -192,6 +192,13 @@ export interface DaemonOptions {
    * environment says otherwise.
    */
   operators?: string[];
+  /**
+   * **Desk operator key override for a self-hosted home with no attester**
+   * (operator phase 8). Absent on a file-backed home with no attester, the
+   * daemon mints or loads `<home>/desk/operator.key` (`0600`) at boot. Pass
+   * `null` in tests to disable the desk key and exercise `no-operator`.
+   */
+  operatorKey?: string | null;
   /** Where the public keys a presented ID token is checked against come from.
    * Defaults to Google's published endpoint; `SigningKeys` in `attest.ts`
    * carries the argument for why it is configuration at all. */
@@ -496,6 +503,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   const desk = options.desk ?? opened.desk;
   await store.init();
   await desk.init();
+  /**
+   * **Desk operator key** (operator phase 8): minted at first boot inside the
+   * file desk's own directory (`desk.home/desk/operator.key`, mode `0600`) when
+   * this home borrows no attester (`!auth && !proxyAuth`). Anchoring on
+   * `desk.home` rather than `ISOCAN_HOME` keeps hosted homes with an injected
+   * `FileDesk` from writing anything into `ISOCAN_HOME`, and leaves cloud desks
+   * (`!(desk instanceof FileDesk)`) untouched. Never minted or honoured when an
+   * attester is configured.
+   */
+  const operatorKey =
+    auth || proxyAuth
+      ? null
+      : options.operatorKey !== undefined
+        ? options.operatorKey
+        : desk instanceof FileDesk
+          ? await ensureOperatorKey(desk.home)
+          : null;
   await refusals.load(desk);
   // The desk-backed link-grants migration runs on every home (local or cloud),
   // recording its marker on `Desk` rather than in `home`.
@@ -628,6 +652,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       wakeWatchers = wake;
     },
     operators,
+    operatorKey,
     sockets,
     sweeps,
     refusals,

@@ -110,6 +110,25 @@ export const PROOF_STALE = "proof-stale";
  */
 export const NO_OPERATOR_PROOF = "no-operator-proof";
 
+/**
+ * **Refusal `reason` on `NO_OPERATOR_PROOF` when a self-hosted home borrows no
+ * attester** (operator phase 8; journey 11 step 2).
+ *
+ * The CLI's preflight reads this to tell a home that expects a browser sign-in
+ * from one that proves operator acts with the key minted in its desk directory
+ * (`desk/operator.key`), so `isocan operator` never opens a browser at a home
+ * that has no sign-in page.
+ */
+export const OPERATOR_DESK_KEY_REASON = "desk-key";
+
+/**
+ * **Ledger `proof.attribute` for an act proved with a home's desk operator key**
+ * (operator phase 8). Never fabricates an email address that no attester proved;
+ * `operatorContact` reads its non-email shape and prints *Contact the operator
+ * of this home.* instead of *Write to …*.
+ */
+export const OPERATOR_DESK_KEY_ATTRIBUTE = "desk:operator-key";
+
 /** The refusals a surface may meet from an operator route. */
 export type OperatorRefusalCode = typeof NO_OPERATOR | typeof NOT_OPERATOR | typeof PROOF_STALE;
 

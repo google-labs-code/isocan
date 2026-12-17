@@ -44,7 +44,7 @@
  */
 
 import type { EndReach } from "./ended.ts";
-import { addressOf, TAKEDOWN_REASONS, takedownDate, type TakedownReason } from "./takedown.ts";
+import { addressOf, operatorContact, TAKEDOWN_REASONS, takedownDate, type TakedownReason } from "./takedown.ts";
 import { normalizeAttribute } from "./grants.ts";
 
 // Preserve the existing module export while clients load only the wire word.
@@ -354,7 +354,7 @@ export function refusalSentence(
   const until = row.expiresAt !== undefined ? `, until ${refusalUntil(row.expiresAt)}` : "";
   return (
     `This home will not admit ${subjectShown(row)} — its operator refused ${what} on ` +
-    `${takedownDate(row.at)}: ${TAKEDOWN_REASONS[row.reason]}${until}. Write to ${addressOf(row.by)}.`
+    `${takedownDate(row.at)}: ${TAKEDOWN_REASONS[row.reason]}${until}. ${operatorContact(row.by)}`
   );
 }
 
