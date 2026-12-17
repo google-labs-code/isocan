@@ -33,7 +33,7 @@ import { findNextItem, type Direction } from "../lib/spatialnav.ts";
 import { DECK_TRANSITION_MS, FLIP_NEXT, FLIP_PREV, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
 import { revealItem } from "../lib/zoomactions.ts";
 import { isTyping } from "../lib/keys.ts";
-import { nextInLoop, reclaimKeyboard, slideDigitFromKey, spaceTogglesChrome } from "../lib/presenting.ts";
+import { nextInLoop, slideDigitFromKey, spaceTogglesChrome, watchPresentingKeyboard } from "../lib/presenting.ts";
 
 const DIRECTIONS = new Set<string>(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
@@ -280,27 +280,7 @@ export function FullScreen({
    * page hears focus leave for a frame; `focus` and `visibilitychange` cover
    * a tab returned to with the frame already holding it.
    */
-  useEffect(() => {
-    let frame = 0;
-    const reclaim = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        if (document.visibilityState === "visible") reclaimKeyboard(document);
-      });
-    };
-    // A frame later, not inside `blur`: a blur taken back from within the
-    // handler does not stick (measured). A key pressed within that one frame
-    // of the click is the slide's; a person's next key is not that quick.
-    window.addEventListener("blur", reclaim);
-    window.addEventListener("focus", reclaim);
-    document.addEventListener("visibilitychange", reclaim);
-    return () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("blur", reclaim);
-      window.removeEventListener("focus", reclaim);
-      document.removeEventListener("visibilitychange", reclaim);
-    };
-  }, []);
+  useEffect(() => watchPresentingKeyboard(window, document), []);
 
   /**
    * **The deck turning itself.** Each slide starts its own clock, so a slide
@@ -387,6 +367,7 @@ export function FullScreen({
    * ring on an invisible button is the worst of both.
    */
   const [resting, setResting] = useState(false);
+  const wakeChrome = useRef<() => void>(() => {});
   useEffect(() => {
     let restingNow = false;
     let timer = 0;
@@ -412,6 +393,7 @@ export function FullScreen({
       clearTimeout(timer);
       timer = window.setTimeout(rest, REST_AFTER_MS);
     };
+    wakeChrome.current = wake;
     timer = window.setTimeout(rest, REST_AFTER_MS);
     /**
      * **Typing into a FIELD wakes it; typing to flip a slide does not.**
@@ -442,6 +424,7 @@ export function FullScreen({
     window.addEventListener("keydown", typingWake);
     window.addEventListener("keydown", toggleChrome, true);
     return () => {
+      wakeChrome.current = () => {};
       clearTimeout(timer);
       window.removeEventListener("pointermove", wake);
       window.removeEventListener("focusin", wake);
@@ -476,6 +459,14 @@ export function FullScreen({
             onToggle: () => useUiStore.getState().setAutoAdvance(!autoAdvance),
             onSeconds: (seconds) => useUiStore.getState().setAutoAdvanceSeconds(seconds),
           }}
+        />
+      )}
+      {!phone && resting && (
+        <div
+          className="fs-wake"
+          aria-hidden="true"
+          onPointerEnter={() => wakeChrome.current()}
+          onPointerMove={() => wakeChrome.current()}
         />
       )}
       {/* The morph's twins, when the deck is set to morph (MorphStage) —

@@ -87,4 +87,16 @@ describe("full screen presents", () => {
   it("respects reduced motion", () => {
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{ \.fs-bar \{ transition: none; \} \}/);
   });
+
+  it("wakes resting chrome from a top-edge strip and keeps Viewer watching focus", () => {
+    const viewer = readFileSync(
+      fileURLToPath(new URL("../src/components/Viewer.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(css).toMatch(/\.fs-wake \{[^}]*top: 0[^}]*height: 14px/);
+    expect(view).toContain('className="fs-wake"');
+    expect(viewer).toContain('className="fs-wake"');
+    expect(view).toMatch(/watchPresentingKeyboard\(window, document\)/);
+    expect(viewer).toMatch(/watchPresentingKeyboard\(window, document\)/);
+  });
 });

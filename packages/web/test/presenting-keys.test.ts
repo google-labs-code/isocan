@@ -16,9 +16,9 @@
  * limitations under the License.
  */
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasContents, Item } from "@isocan/core";
-import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds, nextInLoop, reclaimKeyboard, slideDigitFromKey, spaceTogglesChrome, stageFrameHolding } from "../src/lib/presenting.ts";
+import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds, nextInLoop, reclaimKeyboard, slideDigitFromKey, spaceTogglesChrome, stageFrameHolding, watchPresentingKeyboard } from "../src/lib/presenting.ts";
 
 /**
  * **Presenting keeps the keyboard, and a deck left running loops.**
@@ -54,6 +54,8 @@ const canvasOf = (items: Item[]) =>
 
 describe("the slide's frame never keeps the keyboard", () => {
   afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
     document.body.innerHTML = "";
   });
 
@@ -79,6 +81,56 @@ describe("the slide's frame never keeps the keyboard", () => {
     expect(stageFrameHolding(document)).toBeNull();
     expect(reclaimKeyboard(document)).toBe(false);
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("does not steal focus when an outer host window owns focus", () => {
+    const frame = stage();
+    frame.focus();
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    const winFocus = vi.spyOn(window, "focus").mockImplementation(() => {});
+    const frameBlur = vi.spyOn(frame, "blur");
+    expect(reclaimKeyboard(document)).toBe(false);
+    expect(frameBlur).not.toHaveBeenCalled();
+    expect(winFocus).not.toHaveBeenCalled();
+  });
+
+  it("reclaims focus across skipped blur events when embedded and stops after teardown", () => {
+    vi.useFakeTimers();
+    const frame = stage();
+    frame.focus();
+    let owned = false;
+    vi.spyOn(document, "hasFocus").mockImplementation(() => owned);
+    const winFocus = vi.spyOn(window, "focus").mockImplementation(() => {});
+    const stop = watchPresentingKeyboard(window, document, 50);
+
+    // Focus sits in an outer host pane: do not disturb it.
+    vi.advanceTimersByTime(120);
+    expect(document.activeElement).toBe(frame);
+    expect(winFocus).not.toHaveBeenCalled();
+
+    // User clicks straight into the cross-origin slide frame (no blur/focus on this window).
+    owned = true;
+    vi.advanceTimersByTime(60);
+    expect(document.activeElement).not.toBe(frame);
+    expect(winFocus).toHaveBeenCalledTimes(1);
+
+    // After unmount, the poll stops.
+    stop();
+    frame.focus();
+    vi.advanceTimersByTime(200);
+    expect(document.activeElement).toBe(frame);
+    expect(winFocus).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips reclaiming while the document is hidden", () => {
+    vi.useFakeTimers();
+    const frame = stage();
+    frame.focus();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    const stop = watchPresentingKeyboard(window, document, 50);
+    vi.advanceTimersByTime(150);
+    expect(document.activeElement).toBe(frame);
+    stop();
   });
 });
 

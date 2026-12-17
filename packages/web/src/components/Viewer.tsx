@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { deckJump, deckTransitionOf, sourceOf, deck, deckForItem, deckStep, isDesignSystem, isTextItem, itemPath, isFramedItem, visualFaceOf, type Item } from "@isocan/core";
 import { connectToCanvas, disconnect, useCanvasStore } from "../stores/canvasStore.ts";
@@ -24,7 +24,7 @@ import { LazyMorphStage } from "./LazyMorphStage.tsx";
 import { iconKindFor } from "../lib/kinds.ts";
 import { isTyping } from "../lib/keys.ts";
 import { FLIP_NEXT, FLIP_PREV, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
-import { slideDigitFromKey } from "../lib/presenting.ts";
+import { slideDigitFromKey, watchPresentingKeyboard } from "../lib/presenting.ts";
 
 import { usePhone } from "../lib/phone.ts";
 import { useTouchNavigation } from "../lib/touchnavigation.ts";
@@ -132,10 +132,13 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
+  useEffect(() => watchPresentingKeyboard(window, document), []);
+
   // FullScreen's resting chrome, same rhythm and same honesty: pointer
   // movement is the signal somebody wants the bar; a key press is the act of
   // presenting and must not blink it back.
   const [resting, setResting] = useState(false);
+  const wakeChrome = useRef<() => void>(() => {});
   useEffect(() => {
     let timer = window.setTimeout(() => setResting(true), REST_AFTER_MS);
     const wake = () => {
@@ -143,8 +146,10 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
       clearTimeout(timer);
       timer = window.setTimeout(() => setResting(true), REST_AFTER_MS);
     };
+    wakeChrome.current = wake;
     window.addEventListener("pointermove", wake, { passive: true });
     return () => {
+      wakeChrome.current = () => {};
       clearTimeout(timer);
       window.removeEventListener("pointermove", wake);
     };
@@ -227,6 +232,14 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
         )}
       </div>
       </>}
+      {!phone && resting && (
+        <div
+          className="fs-wake"
+          aria-hidden="true"
+          onPointerEnter={() => wakeChrome.current()}
+          onPointerMove={() => wakeChrome.current()}
+        />
+      )}
       {/* The morph's twins (MorphStage), before the stage so they paint
           beneath the live slide until a morph raises them. */}
       {!phone && itemId && <LazyMorphStage canvasId={canvasId} itemId={itemId} />}
