@@ -24,9 +24,9 @@ import {
 } from "../src/lib/faces.ts";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   delete document.documentElement.dataset.notice;
   localStorage.clear();
-  vi.restoreAllMocks();
 });
 
 describe("homeNoticeBanner", () => {
@@ -47,7 +47,7 @@ describe("notice banner dismissal", () => {
     expect(isNoticeBannerDismissed("Retention notice v1")).toBe(false);
 
     dismissNoticeBanner("  Retention notice v1  ");
-    expect(localStorage.getItem(DISMISSED_NOTICE_KEY)).toBe("Retention notice v1");
+    expect(localStorage.getItem(DISMISSED_NOTICE_KEY)).toMatch(/^[0-9a-f]{8}$/);
     expect(isNoticeBannerDismissed("Retention notice v1")).toBe(true);
     expect(isNoticeBannerDismissed("  Retention notice v1 ")).toBe(true);
     expect(isNoticeBannerDismissed("Retention notice v2")).toBe(false);
