@@ -119,6 +119,36 @@ export function homeNoticeBanner(): string | null {
   return typeof fromVite === "string" && fromVite.trim().length > 0 ? fromVite.trim() : null;
 }
 
+/** `localStorage` key recording the exact operator notice text the user dismissed. */
+export const DISMISSED_NOTICE_KEY = "isocan.notice.dismissed";
+
+/**
+ * Whether this browser has already dismissed the given operator notice text.
+ * Keyed to the trimmed text so updated wording is shown again.
+ */
+export function isNoticeBannerDismissed(text: string): boolean {
+  const normalized = text.trim();
+  if (normalized.length === 0) return true;
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(DISMISSED_NOTICE_KEY) === normalized;
+  } catch {
+    return false;
+  }
+}
+
+/** Persist that this browser dismissed the given operator notice text. */
+export function dismissNoticeBanner(text: string): void {
+  const normalized = text.trim();
+  if (normalized.length === 0) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(DISMISSED_NOTICE_KEY, normalized);
+    }
+  } catch {
+    // Ignore storage failures (e.g. restricted browsing contexts); caller still hides for the session.
+  }
+}
+
 /**
  * Which face this browser meets, at this address, being who it is.
  *

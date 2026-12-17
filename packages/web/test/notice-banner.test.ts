@@ -15,11 +15,18 @@
  */
 
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { homeNoticeBanner } from "../src/lib/faces.ts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DISMISSED_NOTICE_KEY,
+  dismissNoticeBanner,
+  homeNoticeBanner,
+  isNoticeBannerDismissed,
+} from "../src/lib/faces.ts";
 
 afterEach(() => {
   delete document.documentElement.dataset.notice;
+  localStorage.clear();
+  vi.restoreAllMocks();
 });
 
 describe("homeNoticeBanner", () => {
@@ -32,5 +39,29 @@ describe("homeNoticeBanner", () => {
   it("returns trimmed plain-text banner from documentElement.dataset.notice", () => {
     document.documentElement.dataset.notice = "  Retention notice text  ";
     expect(homeNoticeBanner()).toBe("Retention notice text");
+  });
+});
+
+describe("notice banner dismissal", () => {
+  it("persists dismissal for the exact trimmed notice text and re-shows on change", () => {
+    expect(isNoticeBannerDismissed("Retention notice v1")).toBe(false);
+
+    dismissNoticeBanner("  Retention notice v1  ");
+    expect(localStorage.getItem(DISMISSED_NOTICE_KEY)).toBe("Retention notice v1");
+    expect(isNoticeBannerDismissed("Retention notice v1")).toBe(true);
+    expect(isNoticeBannerDismissed("  Retention notice v1 ")).toBe(true);
+    expect(isNoticeBannerDismissed("Retention notice v2")).toBe(false);
+  });
+
+  it("fails closed to not-dismissed and does not throw when localStorage is unavailable", () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+
+    expect(() => dismissNoticeBanner("Retention notice v1")).not.toThrow();
+    expect(isNoticeBannerDismissed("Retention notice v1")).toBe(false);
   });
 });

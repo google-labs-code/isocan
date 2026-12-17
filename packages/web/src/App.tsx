@@ -26,7 +26,7 @@ import { adoptIdentity, enterFromAttestOffer, knownIdentities, readIdentity } fr
 import { noteClaimed, useSelf } from "./lib/names.ts";
 import type { Arrival, ArrivalRefused } from "./lib/arrival.ts";
 import { attesterOffer, type SignIn, type SignInLanding } from "./lib/signin.ts";
-import { faceFor, homeNoticeBanner, isSsoHome, PUBLIC_PATH } from "./lib/faces.ts";
+import { dismissNoticeBanner, faceFor, homeNoticeBanner, isNoticeBannerDismissed, isSsoHome, PUBLIC_PATH } from "./lib/faces.ts";
 import { IdentityDialog } from "./components/IdentityDialog.tsx";
 import { CanvasPage } from "./pages/CanvasPage.tsx";
 import { FrontPage } from "./pages/FrontPage.tsx";
@@ -535,7 +535,11 @@ export function SignInNotice({
 /** Fixed top operator banner that exports its rendered height via `--notice-h` so top-anchored shells shift down without clipping. */
 function NoticeBanner({ text }: { text: string }) {
   const { pathname } = useLocation();
-  const hidden = matchPath(MOTION_RENDER_ROUTE, pathname) !== null;
+  const [dismissedText, setDismissedText] = useState<string | null>(() =>
+    isNoticeBannerDismissed(text) ? text : null,
+  );
+  const dismissed = dismissedText === text || isNoticeBannerDismissed(text);
+  const hidden = dismissed || matchPath(MOTION_RENDER_ROUTE, pathname) !== null;
   const ref = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -562,7 +566,19 @@ function NoticeBanner({ text }: { text: string }) {
   if (hidden) return null;
   return (
     <div ref={ref} className="home-notice-banner" role="note">
-      {text}
+      <span className="home-notice-banner-text">{text}</span>
+      <button
+        type="button"
+        className="home-notice-banner-dismiss"
+        aria-label="Dismiss notice"
+        title="Dismiss notice"
+        onClick={() => {
+          dismissNoticeBanner(text);
+          setDismissedText(text);
+        }}
+      >
+        ✕
+      </button>
     </div>
   );
 }
