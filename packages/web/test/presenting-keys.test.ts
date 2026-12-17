@@ -18,7 +18,18 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasContents, Item } from "@isocan/core";
-import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds, nextInLoop, reclaimKeyboard, slideDigitFromKey, spaceTogglesChrome, stageFrameHolding, watchPresentingKeyboard } from "../src/lib/presenting.ts";
+import {
+  AUTO_ADVANCE_DEFAULT_S,
+  autoAdvanceSeconds,
+  chromeToggleFromKey,
+  deckTurnTarget,
+  nextInLoop,
+  reclaimKeyboard,
+  slideDigitFromKey,
+  slideKeyAction,
+  stageFrameHolding,
+  watchPresentingKeyboard,
+} from "../src/lib/presenting.ts";
 
 /**
  * **Presenting keeps the keyboard, and a deck left running loops.**
@@ -82,7 +93,6 @@ describe("the slide's frame never keeps the keyboard", () => {
     expect(reclaimKeyboard(document)).toBe(false);
     expect(document.activeElement).toBe(elsewhere);
   });
-
   it("does not steal focus when an outer host window owns focus", () => {
     const frame = stage();
     frame.focus();
@@ -173,31 +183,136 @@ describe("a deck left running", () => {
   });
 });
 
-describe("Space and the bar", () => {
-  const space = (target: EventTarget | null, mods: Partial<KeyboardEvent> = {}) =>
-    spaceTogglesChrome({ code: "Space", key: " ", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target, ...mods });
+describe("⌘\\ toggles the bar while presenting", () => {
+  it("matches Cmd+\\ and Ctrl+\\, and leaves bare \\ or other modifiers alone", () => {
+    expect(chromeToggleFromKey({ key: "\\", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false })).toBe(true);
+    expect(chromeToggleFromKey({ key: "\\", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false })).toBe(true);
+    expect(chromeToggleFromKey({ key: "\\", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false })).toBe(false);
+    expect(chromeToggleFromKey({ key: "\\", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false })).toBe(false);
+    expect(chromeToggleFromKey({ key: "\\", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true })).toBe(false);
+    expect(chromeToggleFromKey({ key: "\\", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, isComposing: true })).toBe(false);
+    expect(chromeToggleFromKey({ key: " ", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false })).toBe(false);
+  });
+});
 
-  it("shows or hides the bar from the slide itself", () => {
-    expect(space(document.body)).toBe(true);
+describe("slideKeyAction decodes presentation keys", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
   });
 
-  it("leaves Space to a field being typed in", () => {
-    const field = document.createElement("input");
-    document.body.append(field);
-    expect(space(field)).toBe(false);
-    field.remove();
+  const action = (
+    key: string,
+    opts: {
+      code?: string;
+      shiftKey?: boolean;
+      metaKey?: boolean;
+      ctrlKey?: boolean;
+      altKey?: boolean;
+      isComposing?: boolean;
+      target?: EventTarget | null;
+    } = {},
+  ) => slideKeyAction({ key, target: opts.target ?? document.body, ...opts });
+
+  it("advances on arrows, PageDown, Space, and Enter", () => {
+    expect(action("ArrowRight")).toEqual({ kind: "step", delta: 1, repeatable: true });
+    expect(action("ArrowDown")).toEqual({ kind: "step", delta: 1, repeatable: true });
+    expect(action("PageDown")).toEqual({ kind: "step", delta: 1, repeatable: true });
+    expect(action(" ", { code: "Space" })).toEqual({ kind: "step", delta: 1, repeatable: false });
+    expect(action("", { code: "Space" })).toEqual({ kind: "step", delta: 1, repeatable: false });
+    expect(action("Enter")).toEqual({ kind: "step", delta: 1, repeatable: false });
   });
 
-  it("is not a modified Space, nor any other key", () => {
-    expect(space(document.body, { shiftKey: true })).toBe(false);
-    expect(spaceTogglesChrome({ code: "KeyA", key: "a", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, target: document.body })).toBe(false);
+  it("steps back on arrows, PageUp, Shift+Space, Shift+Enter, and Backspace", () => {
+    expect(action("ArrowLeft")).toEqual({ kind: "step", delta: -1, repeatable: true });
+    expect(action("ArrowUp")).toEqual({ kind: "step", delta: -1, repeatable: true });
+    expect(action("PageUp")).toEqual({ kind: "step", delta: -1, repeatable: true });
+    expect(action(" ", { code: "Space", shiftKey: true })).toEqual({ kind: "step", delta: -1, repeatable: false });
+    expect(action("Enter", { shiftKey: true })).toEqual({ kind: "step", delta: -1, repeatable: false });
+    expect(action("Backspace")).toEqual({ kind: "step", delta: -1, repeatable: false });
   });
 
-  it("takes Space from a button a click left focused, so ▶ Auto is not pressed twice", () => {
+  it("jumps straight to slides with 1–8, 9, Home, and End", () => {
+    for (const d of [1, 2, 3, 4, 5, 6, 7, 8, 9] as const) {
+      expect(action(String(d))).toEqual({ kind: "jump", digit: d, repeatable: false });
+    }
+    expect(action("Home")).toEqual({ kind: "jump", digit: 1, repeatable: false });
+    expect(action("End")).toEqual({ kind: "jump", digit: 9, repeatable: false });
+  });
+
+  it("ignores Shift on non-Space/Enter keys, modifiers, IME composition, and typing fields", () => {
+    expect(action("ArrowRight", { shiftKey: true })).toBeNull();
+    expect(action("Backspace", { shiftKey: true })).toBeNull();
+    expect(action("Home", { shiftKey: true })).toBeNull();
+    expect(action("End", { shiftKey: true })).toBeNull();
+    expect(action(" ", { metaKey: true })).toBeNull();
+    expect(action(" ", { ctrlKey: true })).toBeNull();
+    expect(action(" ", { altKey: true })).toBeNull();
+    expect(action("Enter", { metaKey: true })).toBeNull();
+    expect(action("Enter", { isComposing: true })).toBeNull();
+    expect(action(" ", { isComposing: true })).toBeNull();
+    expect(action("n")).toBeNull();
+    expect(action("0")).toBeNull();
+
+    const input = document.createElement("input");
+    document.body.append(input);
+    expect(action(" ", { code: "Space", target: input })).toBeNull();
+    expect(action("Enter", { target: input })).toBeNull();
+    expect(action("Backspace", { target: input })).toBeNull();
+    expect(action("Home", { target: input })).toBeNull();
+    expect(action("ArrowRight", { target: input })).toBeNull();
+    input.focus();
+    expect(action(" ", { code: "Space", target: document.body })).toBeNull();
+  });
+
+  it("takes Space and Enter from a button a mouse click left focused, but yields to keyboard-focused controls", () => {
     const button = document.createElement("button");
     document.body.append(button);
-    expect(space(button)).toBe(true);
-    button.remove();
+    expect(action(" ", { code: "Space", target: button })).toEqual({ kind: "step", delta: 1, repeatable: false });
+    expect(action("Enter", { target: button })).toEqual({ kind: "step", delta: 1, repeatable: false });
+
+    const origMatches = button.matches.bind(button);
+    button.matches = (sel: string) => (sel === ":focus-visible" ? true : origMatches(sel));
+    expect(action(" ", { code: "Space", target: button })).toBeNull();
+    expect(action("Enter", { target: button })).toBeNull();
+    expect(action("ArrowRight", { target: button })).toEqual({ kind: "step", delta: 1, repeatable: true });
+    expect(action("Backspace", { target: button })).toEqual({ kind: "step", delta: -1, repeatable: false });
+  });
+
+  it("yields to open presentation menus, popovers, and speaker notes dialogs — never a hidden canvas stack", () => {
+    document.body.innerHTML = `<div class="stack-open" role="dialog">hidden canvas stack</div>`;
+    expect(action(" ", { code: "Space" })).toEqual({ kind: "step", delta: 1, repeatable: false });
+
+    document.body.innerHTML = `<div class="fullscreen"><div class="fs-bar"><div role="menu"></div></div></div>`;
+    expect(action(" ", { code: "Space" })).toBeNull();
+    expect(action("ArrowRight")).toBeNull();
+
+    document.body.innerHTML = `<div class="fullscreen"><div class="fs-bar"><div class="identity-popover"></div></div></div>`;
+    expect(action(" ", { code: "Space" })).toBeNull();
+
+    document.body.innerHTML = `<div class="fullscreen"><aside role="dialog">notes</aside></div>`;
+    expect(action(" ", { code: "Space" })).toBeNull();
+  });
+
+  it("resolves actions against a deck via deckTurnTarget (wrapping forward, stopping backward)", () => {
+    const canvas = canvasOf([slide("acme-1", 0), slide("acme-2", 150), slide("acme-3", 300)]);
+    expect(deckTurnTarget(canvas, "acme-1", { kind: "step", delta: 1, repeatable: false })?.item.id).toBe("acme-2");
+    expect(deckTurnTarget(canvas, "acme-3", { kind: "step", delta: 1, repeatable: false })).toEqual({
+      item: expect.objectContaining({ id: "acme-1" }),
+      forward: true,
+    });
+    expect(deckTurnTarget(canvas, "acme-1", { kind: "step", delta: -1, repeatable: false })).toBeNull();
+    expect(deckTurnTarget(canvas, "acme-2", { kind: "step", delta: -1, repeatable: false })).toEqual({
+      item: expect.objectContaining({ id: "acme-1" }),
+      forward: false,
+    });
+    expect(deckTurnTarget(canvas, "acme-1", { kind: "jump", digit: 9, repeatable: false })).toEqual({
+      item: expect.objectContaining({ id: "acme-3" }),
+      forward: true,
+    });
+    expect(deckTurnTarget(canvas, "acme-3", { kind: "jump", digit: 1, repeatable: false })).toEqual({
+      item: expect.objectContaining({ id: "acme-1" }),
+      forward: false,
+    });
   });
 });
 

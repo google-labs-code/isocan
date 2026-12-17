@@ -124,7 +124,6 @@ export const USER_ONLY_SHORTCUTS: Record<string, string> = {
   "Flip through the slides": "full-screen projector navigation between slides",
   "Jump to a slide, or the last, in full screen": "full-screen projector jump to a numbered slide",
   "Start or stop the slides turning themselves, in full screen": "full-screen projector auto-advance timer",
-  "Show or hide the bar, in full screen": "full-screen projector HUD visibility toggle",
   "Speaker notes, in full screen": "full-screen presenter notes drawer toggle",
   "Pan and zoom": "trackpad/wheel viewport camera gesture",
   "Select one item inside a group": "pointer click-through selection inside a group",

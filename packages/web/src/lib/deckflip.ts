@@ -16,7 +16,13 @@
 
 import { flushSync } from "react-dom";
 import type { NavigateFunction } from "react-router-dom";
-import { DEFAULT_DECK_TRANSITION, isDeckTransitionPiece, type DeckTransition } from "@isocan/core";
+import {
+  DECK_NEXT_KEYS,
+  DECK_PREV_KEYS,
+  DEFAULT_DECK_TRANSITION,
+  isDeckTransitionPiece,
+  type DeckTransition,
+} from "@isocan/core";
 import { useUiStore } from "../stores/uiStore.ts";
 
 /**
@@ -46,18 +52,14 @@ export function useTransitionsOn(): boolean {
 }
 
 
-/** Bare keys that flip the deck (#87). Forward and back each answer to three
- * keys because a presenter's clicker sends Page Up/Down, and because "left/
- * right (and up/down)" is how the ask was written: the deck is LINEAR, in
- * reading order, so both axes flip rather than up/down meaning something
- * spatial that would strand a presenter at the end of a row.
- *
- * Here rather than in `FullScreen`, because `Viewer` held a copy "kept in
- * step with it" by nothing (cleanup DU-1, 27 Sep 2026): the two faces of one
- * deck answer the same keys and rest on the same beat, so they read one. */
-export const FLIP_NEXT: ReadonlySet<string> = new Set(["ArrowRight", "ArrowDown", "PageDown"]);
-/** Back, the same three ways — see `FLIP_NEXT`. */
-export const FLIP_PREV: ReadonlySet<string> = new Set(["ArrowLeft", "ArrowUp", "PageUp"]);
+/** Bare keys that flip the deck (#87), derived from core so `FullScreen`,
+ * `Viewer`, and the standalone `deck.html` export stay on one vocabulary.
+ * The deck is LINEAR, in reading order, so both axes plus presenter clicker
+ * (`PageUp`/`PageDown`) and slide keys (`Space`, `Enter`, `Backspace`) flip
+ * instead of stranding a presenter at the end of a row. */
+export const FLIP_NEXT: ReadonlySet<string> = new Set(DECK_NEXT_KEYS);
+/** Back — see `FLIP_NEXT` (`Shift+Space` and `Shift+Enter` also step back). */
+export const FLIP_PREV: ReadonlySet<string> = new Set(DECK_PREV_KEYS);
 
 /** Still for this long and the deck's chrome bows out, on both faces. Long
  *  enough that reading a slide does not dismiss it by accident, short enough

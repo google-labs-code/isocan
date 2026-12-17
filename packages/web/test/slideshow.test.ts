@@ -89,66 +89,66 @@ describe("the help panel tells the truth about it", () => {
  * spatial, and decided in core (`deckStep`), so `isocan slides` and this walk
  * cannot disagree about the same deck.
  */
-describe("bare arrows flip the deck", () => {
+describe("bare arrows and presentation keys flip the deck", () => {
   it("the cover keeps them from the canvas underneath", () => {
-    for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown"]) {
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", " ", "Enter", "Backspace", "Home", "End"]) {
       expect(crossesCover({ key }), key).toBe(false);
     }
+    expect(crossesCover({ key: "\\", metaKey: true }), "⌘\\").toBe(false);
+    expect(crossesCover({ key: "\\", ctrlKey: true }), "Ctrl+\\").toBe(false);
   });
 
-  it("asks core which slide is next, not its own idea of the deck", () => {
-    expect(source).toMatch(/import \{[^}]*\bdeckStep\b[^}]*\} from "@isocan\/core"/);
-    expect(source).toContain("deckStep(canvas, itemId");
-  });
-
-  it("answers a clicker too — Page Up/Down flip", () => {
-    // The keys live in `deckflip.ts` beside the flip itself, so full screen
-    // and the viewer read one set (cleanup DU-1, 27 Sep 2026: the viewer's
-    // was a copy "kept in step" by nothing). Ask the set, and that both read it.
+  it("asks core's shared deck key sets and presenting's slideKeyAction/deckTurnTarget on both faces", () => {
     expect(FLIP_NEXT.has("PageDown")).toBe(true);
+    expect(FLIP_NEXT.has(" ")).toBe(true);
+    expect(FLIP_NEXT.has("Enter")).toBe(true);
     expect(FLIP_PREV.has("PageUp")).toBe(true);
+    expect(FLIP_PREV.has("Backspace")).toBe(true);
     for (const face of ["FullScreen.tsx", "Viewer.tsx"]) {
       const text = readFileSync(fileURLToPath(new URL(`../src/components/${face}`, import.meta.url)), "utf8");
-      expect(text, face).toMatch(/import \{[^}]*\bFLIP_NEXT\b[^}]*\} from "\.\.\/lib\/deckflip\.ts"/);
+      expect(text, face).toMatch(/import \{[^}]*\bslideKeyAction\b[^}]*\} from "\.\.\/lib\/presenting\.ts"/);
+      expect(text, face).toMatch(/import \{[^}]*\bdeckTurnTarget\b[^}]*\} from "\.\.\/lib\/presenting\.ts"/);
+      expect(text, face).toMatch(/import \{[^}]*\bwatchPresentingKeyboard\b[^}]*\} from "\.\.\/lib\/presenting\.ts"/);
+      expect(text, face).toMatch(/import \{[^}]*\bchromeToggleFromKey\b[^}]*\} from "\.\.\/lib\/presenting\.ts"/);
       expect(text, `${face} spells the keys again`).not.toContain('"PageDown"');
+      expect(text, `${face} repeat guard`).toContain("if (e.repeat && !action.repeatable) return;");
     }
+    const nav = readFileSync(fileURLToPath(new URL("../src/components/Navigation.tsx", import.meta.url)), "utf8");
+    expect(nav).toContain('if (document.querySelector(".fullscreen")) return;');
   });
 
-  it("leaves arrows alone while typing — that is the caret's business", () => {
-    // The flip branch must carry its own isTyping guard, not borrow the
-    // ⌘-branch's: each returns before the other runs.
-    const flip = source.slice(source.indexOf("FLIP_NEXT.has(e.key) || FLIP_PREV.has(e.key)"));
-    expect(flip.slice(0, 400)).toMatch(/isTyping\(e\.target\)/);
+  it("checks typing inside the shared decoder before answering bare keys", () => {
+    const presenting = readFileSync(fileURLToPath(new URL("../src/lib/presenting.ts", import.meta.url)), "utf8");
+    expect(presenting).toMatch(/export function slideKeyAction[\s\S]*?isTyping\(e\.target\)/);
+    expect(presenting).toContain("deckStep(canvas, itemId, -1)");
+    expect(presenting).toContain("deckJump(canvas, itemId, action.digit)");
   });
 
   it("is registered in the help panel", () => {
     const entry = SHORTCUTS.find((s) => s.does === "Flip through the slides");
     expect(entry).toBeDefined();
+    expect(entry!.keys).toContain("Space");
+    expect(entry!.keys).toContain("⏎");
+    expect(entry!.keys).toContain("⌫");
     expect(entry!.note!.toLowerCase()).toContain("full screen");
+    const hideUi = SHORTCUTS.find((s) => s.does === "Hide or show the interface");
+    expect(hideUi?.keys).toContain("⌘\\");
+    expect(hideUi?.note?.toLowerCase()).toContain("full screen");
   });
 });
 
-describe("1–8 and 9 jump straight to a slide, or the last", () => {
+describe("1–8, 9, Home, and End jump straight to a slide, first, or last", () => {
   it("the cover keeps 0–9 from the canvas underneath", () => {
     for (const key of ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
       expect(crossesCover({ key }), key).toBe(false);
     }
   });
 
-  it("both presentation faces ask core's deckJump and presenting's slideDigitFromKey, ignoring key repeat", () => {
-    for (const face of ["FullScreen.tsx", "Viewer.tsx"]) {
-      const text = readFileSync(fileURLToPath(new URL(`../src/components/${face}`, import.meta.url)), "utf8");
-      expect(text, face).toMatch(/import \{[^}]*\bdeckJump\b[^}]*\} from "@isocan\/core"/);
-      expect(text, face).toMatch(/import \{[^}]*\bslideDigitFromKey\b[^}]*\} from "\.\.\/lib\/presenting\.ts"/);
-      const branch = text.slice(text.indexOf("const digit = slideDigitFromKey(e);"));
-      expect(branch.slice(0, 320), `${face} repeat guard`).toContain("if (e.repeat) return;");
-      expect(branch.slice(0, 320), `${face} calls deckJump`).toContain("deckJump(");
-    }
-  });
-
   it("is registered in the help panel", () => {
     const entry = SHORTCUTS.find((s) => s.keys.includes("1–8") && s.keys.includes("9"));
     expect(entry).toBeDefined();
+    expect(entry!.keys).toContain("Home");
+    expect(entry!.keys).toContain("End");
     expect(entry!.does).toMatch(/^Jump /);
   });
 });

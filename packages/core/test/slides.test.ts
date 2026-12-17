@@ -17,6 +17,10 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasContents, Item } from "../src/model.ts";
 import {
+  DECK_NEXT_KEYS,
+  DECK_PREV_KEYS,
+  DECK_REPEAT_NEXT_KEYS,
+  DECK_REPEAT_PREV_KEYS,
   SLIDE_PROP,
   deck,
   deckForItem,
@@ -146,6 +150,13 @@ describe("flipping", () => {
     // on the first slide, back on the last, rather than doing nothing.
     expect(deckStep(canvas, "b", 1)?.id).toBe("a");
     expect(deckStep(canvas, "b", -1)?.id).toBe("c");
+  });
+
+  it("exposes one shared list of deck navigation keys for every presentation surface", () => {
+    expect(DECK_REPEAT_NEXT_KEYS).toEqual(["ArrowRight", "ArrowDown", "PageDown"]);
+    expect(DECK_REPEAT_PREV_KEYS).toEqual(["ArrowLeft", "ArrowUp", "PageUp"]);
+    expect(DECK_NEXT_KEYS).toEqual(["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"]);
+    expect(DECK_PREV_KEYS).toEqual(["ArrowLeft", "ArrowUp", "PageUp", "Backspace"]);
   });
 
   it("an empty canvas has nowhere to go", () => {

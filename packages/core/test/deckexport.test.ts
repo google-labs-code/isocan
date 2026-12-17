@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import type { CanvasContents, Item } from "../src/model.ts";
 import { DECK_ROUTE, deckPath, deckUrl, modulePagePath, modulePageUrl } from "../src/address.ts";
@@ -80,12 +81,115 @@ describe("the one file that plays the deck", () => {
 
   it("flips with the keys the presenter uses, jumps on 1–8 and 9, and prints one slide to a landscape sheet", () => {
     expect(html).toContain('"ArrowRight", "ArrowDown", "PageDown"');
-    expect(html).toContain("if (e.metaKey || e.ctrlKey || e.altKey) return;");
+    expect(html).toContain("if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;");
     expect(html).toContain('e.key.length === 1 && e.key >= "1" && e.key <= "9"');
     expect(html).toContain("if (d === 9) { if (slides.length > 0) show(slides.length - 1); }");
     expect(html).toContain("@page { size: 13.333in 7.5in; margin: 0; }");
     expect(html).toContain("break-after: page;");
     expect(html).toContain("<title>Season planning</title>");
+  });
+
+  it("runs exported keyboard navigation end to end for Space, Enter, Shift, Backspace, arrows, Home/End, 1–9, and N", () => {
+    const match = html.match(/<script>([\s\S]*?)<\/script>/);
+    expect(match).not.toBeNull();
+    const slideNodes = Array.from({ length: 3 }, () => {
+      const classes = new Set<string>();
+      return {
+        classes,
+        classList: {
+          toggle(name: string, force?: boolean) {
+            if (force === undefined) {
+              if (classes.has(name)) classes.delete(name);
+              else classes.add(name);
+            } else if (force) classes.add(name);
+            else classes.delete(name);
+          },
+        },
+      };
+    });
+    const counter = { textContent: "" };
+    const bodyClasses = new Set<string>();
+    const body = {
+      classList: {
+        toggle(name: string) {
+          if (bodyClasses.has(name)) bodyClasses.delete(name);
+          else bodyClasses.add(name);
+        },
+      },
+    };
+    const listeners = new Map<string, (e: unknown) => void>();
+    const replaced: string[] = [];
+    const context = {
+      location: { hash: "" },
+      history: { replaceState: (_s: unknown, _t: string, url: string) => replaced.push(url) },
+      document: {
+        body,
+        querySelectorAll: (sel: string) => (sel === ".slide" ? slideNodes : []),
+        getElementById: (id: string) => (id === "n" ? counter : null),
+      },
+      window: {
+        addEventListener: (type: string, fn: (e: unknown) => void) => listeners.set(type, fn),
+      },
+    };
+    vm.runInNewContext(match![1]!, context);
+    const onKey = listeners.get("keydown")!;
+    expect(onKey).toBeTypeOf("function");
+
+    const press = (key: string, opts: { code?: string; shiftKey?: boolean; metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; repeat?: boolean; isComposing?: boolean; target?: unknown } = {}) => {
+      let prevented = false;
+      onKey({
+        key,
+        code: opts.code ?? "",
+        shiftKey: opts.shiftKey ?? false,
+        metaKey: opts.metaKey ?? false,
+        ctrlKey: opts.ctrlKey ?? false,
+        altKey: opts.altKey ?? false,
+        repeat: opts.repeat ?? false,
+        isComposing: opts.isComposing ?? false,
+        target: opts.target ?? body,
+        preventDefault: () => { prevented = true; },
+      });
+      return { prevented, slide: counter.textContent };
+    };
+
+    expect(counter.textContent).toBe("1");
+    expect(press(" ", { code: "Space" })).toEqual({ prevented: true, slide: "2" });
+    expect(press(" ", { code: "Space", repeat: true })).toEqual({ prevented: true, slide: "2" });
+    expect(press("Enter")).toEqual({ prevented: true, slide: "3" });
+    expect(press(" ", { code: "Space", shiftKey: true })).toEqual({ prevented: true, slide: "2" });
+    expect(press("Enter", { shiftKey: true })).toEqual({ prevented: true, slide: "1" });
+    expect(press("End")).toEqual({ prevented: true, slide: "3" });
+    expect(press("Backspace")).toEqual({ prevented: true, slide: "2" });
+    expect(press("Backspace", { repeat: true })).toEqual({ prevented: true, slide: "2" });
+    expect(press("Home")).toEqual({ prevented: true, slide: "1" });
+    expect(press("ArrowRight")).toEqual({ prevented: true, slide: "2" });
+    expect(press("ArrowDown")).toEqual({ prevented: true, slide: "3" });
+    expect(press("PageUp")).toEqual({ prevented: true, slide: "2" });
+    expect(press("ArrowLeft")).toEqual({ prevented: true, slide: "1" });
+    expect(press("PageDown")).toEqual({ prevented: true, slide: "2" });
+    expect(press("ArrowUp")).toEqual({ prevented: true, slide: "1" });
+    expect(press("9")).toEqual({ prevented: true, slide: "3" });
+    expect(press("2")).toEqual({ prevented: true, slide: "2" });
+    // Typing in an input or IME composition yields.
+    const input = { closest: (sel: string) => (sel.includes("input") ? {} : null) };
+    expect(press(" ", { code: "Space", target: input })).toEqual({ prevented: false, slide: "2" });
+    expect(press("Enter", { isComposing: true })).toEqual({ prevented: false, slide: "2" });
+    // Keyboard-focused button keeps Space/Enter.
+    const kbButton = { closest: (sel: string) => (sel.includes("button") ? { matches: (m: string) => m === ":focus-visible" } : null) };
+    expect(press(" ", { code: "Space", target: kbButton })).toEqual({ prevented: false, slide: "2" });
+    expect(press("Enter", { target: kbButton })).toEqual({ prevented: false, slide: "2" });
+    // Shift+Arrow and Ctrl/Meta/Alt combos are left alone.
+    expect(press("ArrowRight", { shiftKey: true })).toEqual({ prevented: false, slide: "2" });
+    expect(press(" ", { metaKey: true })).toEqual({ prevented: false, slide: "2" });
+    // N toggles speaker notes; repeat does not flicker.
+    expect(bodyClasses.has("notes")).toBe(false);
+    press("n");
+    expect(bodyClasses.has("notes")).toBe(true);
+    press("n", { repeat: true });
+    expect(bodyClasses.has("notes")).toBe(true);
+    press("N");
+    expect(bodyClasses.has("notes")).toBe(false);
+    expect(replaced.at(-1)).toBe("#2");
   });
 
   it("names the file after the canvas", () => {

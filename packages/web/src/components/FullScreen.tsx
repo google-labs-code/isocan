@@ -18,7 +18,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { FrameAnchor } from "../lib/frameanchor.ts";
 import type { Actor, Item } from "@isocan/core";
-import { deckJump, deckTransitionOf, sourceOf, canvasPath, deckStep, itemPath, workbenchItemPath, nodeCapabilitiesFor, isFramedItem, noteFor, visualFaceOf, isDesignSystem, isTextItem } from "@isocan/core";
+import { deckTransitionOf, sourceOf, canvasPath, deckStep, itemPath, workbenchItemPath, nodeCapabilitiesFor, isFramedItem, noteFor, visualFaceOf, isDesignSystem, isTextItem } from "@isocan/core";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { useFocusStore } from "../stores/focusStore.ts";
@@ -30,10 +30,10 @@ import { LazyMorphStage } from "./LazyMorphStage.tsx";
 import { FocusHeader } from "./FocusHeader.tsx";
 import { useCanEdit } from "../lib/capability.ts";
 import { findNextItem, type Direction } from "../lib/spatialnav.ts";
-import { DECK_TRANSITION_MS, FLIP_NEXT, FLIP_PREV, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
+import { DECK_TRANSITION_MS, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
 import { revealItem } from "../lib/zoomactions.ts";
 import { isTyping } from "../lib/keys.ts";
-import { nextInLoop, slideDigitFromKey, spaceTogglesChrome, watchPresentingKeyboard } from "../lib/presenting.ts";
+import { chromeToggleFromKey, deckTurnTarget, nextInLoop, slideKeyAction, watchPresentingKeyboard } from "../lib/presenting.ts";
 
 const DIRECTIONS = new Set<string>(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"]);
 
@@ -229,40 +229,20 @@ export function FullScreen({
         ui.setAutoAdvance(!ui.autoAdvance);
         return;
       }
-      const digit = slideDigitFromKey(e);
-      if (digit !== null) {
+      // Presentation navigation (#87): arrows, Page Up/Down, Space, Enter
+      // (Shift reverses Space/Enter), Backspace, Home/End, and 1–8 / 9 — one
+      // decoder shared with `Viewer` (`slideKeyAction` / `deckTurnTarget`).
+      // Linear where ⌘-arrows are spatial, so a presenter at the end of a row
+      // lands on the next row's first slide. Forward past the last slide wraps
+      // back to the first; back from the first stays put.
+      const action = slideKeyAction(e);
+      if (action) {
         e.preventDefault();
-        e.stopPropagation();
-        if (e.repeat) return;
+        e.stopPropagation(); // stop scrolling / canvas hand-tool / nudge underneath
+        if (e.repeat && !action.repeatable) return;
         const canvas = useCanvasStore.getState().canvas;
-        const jump = canvas ? deckJump(canvas, itemId, digit) : null;
-        if (jump) turnTo(jump.item, jump.forward);
-        return;
-      }
-      // Bare arrows flip the deck (#87): the items marked as slides, in
-      // reading order — or every item, with none marked, because a canvas of
-      // screens is already a deck and marking narrows it rather than turning
-      // it on. Linear where ⌘-arrows are spatial: a presenter at the end of a
-      // row pressing → must land on the next row's first slide, not on the
-      // edge. Which items and in what order is core's call (`deckStep`), so
-      // the CLI's `isocan slides` and this walk cannot disagree about the
-      // same deck.
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (FLIP_NEXT.has(e.key) || FLIP_PREV.has(e.key))) {
-        // Arrows in a text field move the caret — that field's business.
-        if (isTyping(e.target)) return;
-        e.preventDefault();
-        e.stopPropagation(); // the canvas underneath would nudge its selection
-        const canvas = useCanvasStore.getState().canvas;
-        if (!canvas) return;
-        const forward = FLIP_NEXT.has(e.key);
-        // Forward past the last slide comes round to the first — the same
-        // loop auto-advance makes. Back from the first stays put: a presenter
-        // stepping back to the title should not land on the closing slide.
-        const next = forward ? nextInLoop(canvas, itemId) : deckStep(canvas, itemId, -1);
-        if (!next) return;
-        // The deck's transition, not a cut — the motion belongs to the deck
-        // flip alone; ⌘-arrows above are a spatial walk and stay instant.
-        turnTo(next, forward);
+        const move = canvas ? deckTurnTarget(canvas, itemId, action) : null;
+        if (move) turnTo(move.item, move.forward);
       }
     }
     window.addEventListener("keydown", onKey, true);
@@ -357,10 +337,11 @@ export function FullScreen({
    * view on every slide, which is worse than leaving it up. Moving the mouse
    * is the honest signal that somebody wants a control.
    *
-   * **Space is the one key that does**, because it asks for exactly that:
-   * show me the bar, or put it away. Shown by Space it stays up (no fade)
-   * until Space again or the pointer takes over, so a presenter can reach for
-   * a control without racing a timer.
+   * **`⌘\` (`Ctrl+\`) is the one shortcut that toggles it**, matching
+   * `Hide or show the interface` on the canvas (`Navigation.tsx`). Shown by
+   * `⌘\` it stays up (no fade) until `⌘\` again or the pointer takes over, so
+   * a presenter can reach for a control without racing a timer. Space advances
+   * slides instead.
    *
    * Focus brings it back regardless of the pointer: somebody arriving at
    * "← Canvas" by keyboard must be able to see where they are, and a focus
@@ -409,12 +390,12 @@ export function FullScreen({
       if (isTyping(event.target)) wake();
     };
     const toggleChrome = (event: KeyboardEvent) => {
-      if (!spaceTogglesChrome(event)) return;
-      event.preventDefault(); // a slide that scrolls would scroll
-      event.stopPropagation(); // the canvas underneath borrows the Hand on Space
+      if (!chromeToggleFromKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
       if (event.repeat) return;
       if (restingNow) {
-        // Shown by Space, it stays: no fade until the pointer takes over.
+        // Shown by ⌘\, it stays: no fade until the pointer takes over.
         wake();
         clearTimeout(timer);
       } else rest();
