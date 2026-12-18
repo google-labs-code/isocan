@@ -52,6 +52,59 @@ import { createReadStream, existsSync, readFileSync, statSync, promises as fs } 
 import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, createBrotliCompress, createGzip, gzip } from "node:zlib";
+
+const brotliAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+const COMPRESS_MIN_BYTES = 1024;
+const COMPRESSIBLE_EXTS = new Set([".js", ".mjs", ".css", ".html", ".json", ".svg", ".md", ".txt", ".xml"]);
+const DAY_CACHE_EXTS = new Set([".woff2", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg", ".ico"]);
+const BROTLI_OPTS = { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } };
+
+function pickEncoding(header: string | string[] | undefined): "br" | "gzip" | null {
+  if (!header) return null;
+  const raw = (Array.isArray(header) ? header.join(",") : header).toLowerCase();
+  if (/\bbr\b(?!\s*;\s*q\s*=\s*0(?:\.0+)?\b)/.test(raw)) return "br";
+  if (/\bgzip\b(?!\s*;\s*q\s*=\s*0(?:\.0+)?\b)/.test(raw)) return "gzip";
+  return null;
+}
+
+function appendVary(reply: FastifyReply, token: string): void {
+  const existing = reply.getHeader("vary");
+  if (!existing) {
+    reply.header("Vary", token);
+    return;
+  }
+  const text = Array.isArray(existing) ? existing.join(", ") : String(existing);
+  if (text.toLowerCase().split(",").some((part) => part.trim() === token.toLowerCase())) return;
+  reply.header("Vary", `${text}, ${token}`);
+}
+
+function compressibleContentType(header: unknown): boolean {
+  if (typeof header !== "string") return false;
+  const ct = header.toLowerCase().split(";")[0]!.trim();
+  return ct.startsWith("text/") || ct === "application/json" || ct === "application/javascript" || ct === "application/xml" || ct === "image/svg+xml" || ct.endsWith("+json");
+}
+
+async function filterConcurrent<T>(
+  items: readonly T[],
+  predicate: (item: T) => Promise<boolean>,
+  limit = 16,
+): Promise<T[]> {
+  if (items.length === 0) return [];
+  const keep = new Array<boolean>(items.length).fill(false);
+  let cursor = 0;
+  const worker = async () => {
+    while (true) {
+      const idx = cursor++;
+      if (idx >= items.length) return;
+      keep[idx] = await predicate(items[idx]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return items.filter((_, i) => keep[i]);
+}
 import { packagePath } from "@isocan/core/packageroot";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type {
@@ -1237,7 +1290,26 @@ export function registerRoutes(
   // A scoped source decision must reach the authority on every read.
   app.addHook("onSend", async (req, reply, payload) => {
     if (sourceContexts.has(req)) reply.header("Cache-Control", "no-store");
-    return payload;
+    if (
+      req.method === "HEAD" ||
+      reply.statusCode < 200 ||
+      reply.statusCode >= 300 ||
+      reply.getHeader("content-encoding") ||
+      reply.getHeader("content-range") ||
+      !compressibleContentType(reply.getHeader("content-type"))
+    ) {
+      return payload;
+    }
+    if (typeof payload !== "string" && !Buffer.isBuffer(payload)) return payload;
+    const raw = typeof payload === "string" ? Buffer.from(payload, "utf8") : payload;
+    if (raw.byteLength < COMPRESS_MIN_BYTES) return payload;
+    const enc = pickEncoding(req.headers["accept-encoding"]);
+    if (!enc) return payload;
+    const compressed = enc === "br" ? await brotliAsync(raw, BROTLI_OPTS) : await gzipAsync(raw, { level: 6 });
+    reply.header("Content-Encoding", enc);
+    appendVary(reply, "Accept-Encoding");
+    reply.removeHeader("content-length");
+    return compressed;
   });
 
   app.addHook("onRequest", async (req, reply) => {
@@ -1502,7 +1574,12 @@ export function registerRoutes(
           const actor = context.policy.mode === "direct" ? await actorNamed(context.policy.actorId) : undefined;
           const response = await home.sourceRequest(req.method, req.url, req.body, headers, actor, context);
           reply.status(response.status);
-          for (const name of ["content-type", "content-length", "content-range", "accept-ranges", "content-security-policy", "x-content-type-options", "content-disposition"]) { const value = response.headers.get(name); if (value) reply.header(name, value); }
+          const decodedUpstream = Boolean(response.headers.get("content-encoding"));
+          for (const name of ["content-type", "content-length", "content-range", "accept-ranges", "content-security-policy", "x-content-type-options", "content-disposition"]) {
+            if (name === "content-length" && decodedUpstream) continue;
+            const value = response.headers.get(name);
+            if (value) reply.header(name, value);
+          }
           reply.header("Cache-Control", "no-store");
           if (await forwardedCallerGone(reply, response)) return reply;
           return reply.send(response.body ? Readable.fromWeb(response.body as import("node:stream/web").ReadableStream) : undefined);
@@ -2353,6 +2430,7 @@ export function registerRoutes(
   const canvasDiscovery = (req: FastifyRequest, { admittedOnly = false, shelf = false } = {}) => {
     const badge = req.badge!;
     const admitted = new Set(badge.admissions.map((a) => a.canvasId));
+    const claimed = new Set(badge.claims.map((c) => c.actorId));
     const local = onLocalShelf(req);
     /**
      * **The door's space reads, memoized for the wide list** (roles design,
@@ -2365,18 +2443,21 @@ export function registerRoutes(
      * than one `spaceOf` per canvas. Built lazily, because the narrow answer
      * runs no door test at all.
      */
-    let canvasSpace: Map<string, Space> | null = null;
+    let canvasSpace: Promise<Map<string, Space>> | null = null;
     const spaceRows = new Map<string, Promise<Grant[]>>();
     const groupReads = new Map<string, Promise<Group | null>>();
     const via = {
       spaceOf: async (canvasId: string): Promise<Space | null> => {
         if (!canvasSpace) {
-          canvasSpace = new Map();
-          for (const space of await desk.spacesFor(badge)) {
-            for (const id of space.canvasIds) canvasSpace.set(id, space);
-          }
+          canvasSpace = desk.spacesFor(badge).then((spaces) => {
+            const map = new Map<string, Space>();
+            for (const space of spaces) {
+              for (const id of space.canvasIds) map.set(id, space);
+            }
+            return map;
+          });
         }
-        return canvasSpace.get(canvasId) ?? null;
+        return (await canvasSpace).get(canvasId) ?? null;
       },
       grantsForSpace: (spaceId: string): Promise<Grant[]> => {
         let rows = spaceRows.get(spaceId);
@@ -2405,7 +2486,9 @@ export function registerRoutes(
         try { await checkSource(canvas.id, badge.badgeId, context, "read", undefined, "discovery"); }
         catch { return false; }
       }
-      if (admitted.has(canvas.id) || (!admittedOnly && shelf && local)) return true;
+      // A creator cannot be barred (`grants.ts`), so directly claiming
+      // `createdBy.id` satisfies discovery without querying per-canvas grants.
+      if (admitted.has(canvas.id) || (!admittedOnly && (claimed.has(canvas.createdBy.id) || (shelf && local)))) return true;
       if (admittedOnly) return false;
       return (await admittingGrant(desk, canvas.id, badge, canvas.createdBy.id, via, local ? "entry" : "discovery", await getOwnership())) !== null;
     };
@@ -2439,12 +2522,9 @@ export function registerRoutes(
     const query = (req.query ?? {}) as Record<string, string | undefined>;
     const reach = query[CANVASES_REACH_PARAM];
     const mayDiscover = canvasDiscovery(req, { admittedOnly: reach === "admitted", shelf: true });
-    const visible: Canvas[] = [];
-    for (const canvas of await engine.listCanvases()) {
-      if (reach === "here" && (homes?.homeOf(canvas.id) ?? null) !== null) continue;
-      if (await mayDiscover(canvas)) visible.push(canvas);
-    }
-    return visible;
+    const all = await engine.listCanvases();
+    const scoped = reach === "here" ? all.filter((c) => (homes?.homeOf(c.id) ?? null) === null) : all;
+    return filterConcurrent(scoped, mayDiscover);
   });
 
   /**
@@ -2479,44 +2559,60 @@ export function registerRoutes(
    * build changes, a build change restarts the process, and a cache would be
    * a staleness bug in a feature whose entire job is saying what is current.
    */
-  app.get(NEWS_ROUTE, async () => {
-    /**
-     * `WHATSNEW.md` at the package root — the one document written for the
-     * person using this, and the only one that ships.
-     *
-     * The first version read `docs/changelog/`, and it was wrong twice.
-     * `docs` is excluded from the production image on purpose, so the route
-     * answered `{"days":[]}` on prod while working on a checkout; and even if
-     * it had shipped, it would have put a document full of internal reasoning
-     * one careless read away from being served.
-     *
-     * Read per request rather than cached: the file changes when a build
-     * changes, a build change restarts the process, and a cache would be a
-     * staleness bug in a feature whose whole job is saying what is current.
-     */
-    const text = await fs
-      .readFile(path.join(buildRoot(), "WHATSNEW.md"), "utf8")
-      .catch(() => "");
-    // A build without the file has no news, which is a normal answer for a
-    // stripped install rather than an error to raise.
-    return { days: news(text) } satisfies NewsResponse;
+  let newsCache: { stamp: string; days: NewsResponse["days"]; summary: NewsResponse["days"] } | null = null;
+  app.get(NEWS_ROUTE, async (req, reply) => {
+    const filePath = path.join(buildRoot(), "WHATSNEW.md");
+    const st = await fs.stat(filePath).catch(() => null);
+    let days: NewsResponse["days"];
+    let summary: NewsResponse["days"];
+    let stamp = "missing";
+    if (!st) {
+      days = [];
+      summary = [];
+    } else {
+      stamp = `${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}`;
+      if (newsCache?.stamp !== stamp) {
+        const text = await fs.readFile(filePath, "utf8").catch(() => "");
+        const parsed = news(text);
+        newsCache = {
+          stamp,
+          days: parsed,
+          summary: parsed.map((d) => ({ day: d.day, title: d.title, items: [] })),
+        };
+      }
+      days = newsCache.days;
+      summary = newsCache.summary;
+    }
+    const query = (req.query ?? {}) as Record<string, string | undefined>;
+    const summaryOnly = query.summary === "1";
+    const etag = `W/"news-${summaryOnly ? "s-" : ""}${stamp}"`;
+    reply.header("Cache-Control", "public, max-age=60");
+    reply.header("ETag", etag);
+    if (req.headers["if-none-match"] === etag) return reply.status(304).send();
+    return { days: summaryOnly ? summary : days } satisfies NewsResponse;
   });
 
   app.get(PRESENCE_WHERE_ROUTE, async (req) => {
+    const active = [...presence.everywhere()];
+    if (active.length === 0) return { where: [] } satisfies PresenceWhereResponse;
     const mayDiscover = canvasDiscovery(req);
-    const canvases = new Map((await engine.listCanvases()).map((canvas) => [canvas.id, canvas]));
-    const seen = new Map<string, boolean>();
-    const maySee = async (canvasId: string): Promise<boolean> => {
-      const known = seen.get(canvasId);
-      if (known !== undefined) return known;
-      const canvas = canvases.get(canvasId);
-      const allowed = canvas !== undefined && await mayDiscover(canvas);
-      seen.set(canvasId, allowed);
-      return allowed;
+    const seen = new Map<string, Promise<boolean>>();
+    const maySee = (canvasId: string): Promise<boolean> => {
+      let pending = seen.get(canvasId);
+      if (!pending) {
+        pending = (async () => {
+          const canvas = await store.canvasRecord(canvasId);
+          return canvas !== null && await mayDiscover(canvas);
+        })();
+        seen.set(canvasId, pending);
+      }
+      return pending;
     };
+    const allowedIds = await Promise.all([...new Set(active.map((row) => row.canvasId))].map(async (id) => [id, await maySee(id)] as const));
+    const allowed = new Map(allowedIds);
     const where: PresenceWhere[] = [];
-    for (const { canvasId, session } of presence.everywhere()) {
-      if (!(await maySee(canvasId))) continue;
+    for (const { canvasId, session } of active) {
+      if (!allowed.get(canvasId)) continue;
       where.push({
         canvasId,
         actor: session.actor,
@@ -2548,11 +2644,23 @@ export function registerRoutes(
      * reported: it is a record about nothing, and the question this route
      * answers is "who answers for the canvases here".
      */
+    const query = (req.query ?? {}) as Record<string, string | undefined>;
+    const only = typeof query.canvasId === "string" && query.canvasId.length > 0 ? query.canvasId : null;
     const rows = homes?.assignments() ?? {};
     const canvases: Record<string, string | null> = {};
-    const mayDiscover = canvasDiscovery(req, { shelf: true });
-    for (const canvas of await store.listCanvases()) {
-      if (await mayDiscover(canvas)) canvases[canvas.id] = rows[canvas.id] ?? null;
+    if (only !== null) {
+      // Single-canvas lookup used by `useCanvasHome`: avoids scanning the whole
+      // home. On a single-home server (`!homes`), absent already means "here".
+      if (homes) {
+        const record = await store.canvasRecord(only);
+        if (record && await canvasDiscovery(req, { shelf: true })(record)) {
+          canvases[record.id] = rows[record.id] ?? null;
+        }
+      }
+    } else {
+      const mayDiscover = canvasDiscovery(req, { shelf: true });
+      const visible = await filterConcurrent(await store.listCanvases(), mayDiscover);
+      for (const canvas of visible) canvases[canvas.id] = rows[canvas.id] ?? null;
     }
     return {
       birth: workstation?.birthHome ?? null,
@@ -5616,12 +5724,15 @@ function registerPages(
    * onto the root element of `index.html` without compiling a separate bundle
    * per home.
    */
+  const homes = options.workstation?.homes ?? null, birthHome = options.workstation?.birthHome ?? null;
+  const singleHome = !homes && !birthHome;
   const noticeText = options.noticeBanner?.trim() ?? "";
   const stampedShell =
-    built && (options.proxyAuth || noticeText.length > 0)
+    built && (options.proxyAuth || noticeText.length > 0 || singleHome)
       ? stampHtmlShell(readFileSync(indexFile, "utf8"), {
           sso: Boolean(options.proxyAuth),
           noticeBanner: noticeText || null,
+          singleHome,
         })
       : null;
 
@@ -5636,7 +5747,6 @@ function registerPages(
    * somebody restarted, which is the shape of bug this codebase calls
    * cheerful.
    */
-  const homes = options.workstation?.homes ?? null, birthHome = options.workstation?.birthHome ?? null;
   const pureReplica = async (): Promise<boolean> => {
     // No birth default: this daemon is somebody's home by definition, and the
     // question is over before it costs anything. **This is also what keeps the
@@ -5689,7 +5799,7 @@ function registerPages(
     return (await pureReplica()) ? birthHome : null;
   };
 
-  const send = (reply: FastifyReply, file: string) => {
+  const send = (req: FastifyRequest, reply: FastifyReply, file: string) => {
     const types = STATIC_TYPES;
     /**
      * **An unknown extension falls through to `application/octet-stream`, and
@@ -5754,18 +5864,37 @@ function registerPages(
      * short enough that replacing it takes effect without anybody being told
      * to clear anything.
      */
-    const font = path.extname(file) === ".woff2";
+    const ext = path.extname(file);
+    const dayCached = DAY_CACHE_EXTS.has(ext);
     reply.header(
       "Cache-Control",
       reply.getHeader("Cache-Control") === "no-store"
         ? "no-store"
         : hashed
         ? "public, max-age=31536000, immutable"
-        : font
+        : dayCached
           ? "public, max-age=86400"
           : "no-cache",
     );
-    if (stampedShell !== null && file === indexFile) return reply.send(stampedShell);
+    const st = statSync(file);
+    const isStamped = stampedShell !== null && file === indexFile;
+    if (!hashed) {
+      const size = isStamped ? Buffer.byteLength(stampedShell, "utf8") : st.size;
+      const etag = `W/"${size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
+      reply.header("ETag", etag);
+      if (req.headers["if-none-match"] === etag) return reply.status(304).send();
+    }
+    if (isStamped) return reply.send(stampedShell);
+    if (COMPRESSIBLE_EXTS.has(ext) && st.size >= COMPRESS_MIN_BYTES && req.method !== "HEAD") {
+      const enc = pickEncoding(req.headers["accept-encoding"]);
+      if (enc) {
+        reply.header("Content-Encoding", enc);
+        appendVary(reply, "Accept-Encoding");
+        return reply.send(
+          createReadStream(file).pipe(enc === "br" ? createBrotliCompress(BROTLI_OPTS) : createGzip({ level: 6 })),
+        );
+      }
+    }
     return reply.send(createReadStream(file));
   };
 
@@ -5785,7 +5914,7 @@ function registerPages(
     // too, so its explicitly local /public page can load its own app code.
     const resolved = path.resolve(dist, url);
     const staticFile = built && resolved.startsWith(`${dist}${path.sep}`) && url && existsSync(resolved) && statSync(resolved).isFile();
-    if (staticFile && resolved !== path.join(dist, "index.html")) return send(reply, resolved);
+    if (staticFile && resolved !== path.join(dist, "index.html")) return send(req, reply, resolved);
     const home = pathname === "/public" || pathname === "/public/" ? null : await elsewhere(pathname);
     if (home !== null) return signpost(reply, req.headers.accept, home);
 
@@ -5796,7 +5925,7 @@ function registerPages(
       return reply.status(404).send({ error: `not found: ${req.method} ${pathname}` });
     }
 
-    if (staticFile) return send(reply, resolved);
+    if (staticFile) return send(req, reply, resolved);
     // The browser is badged on the PAGE LOAD, not on a round trip — the
     // desk's Scene 3 diagram is literal about it: `GET /p/7f3a… → web app +
     // Set-Cookie`. So the app is badged before its first fetch, and the
@@ -5844,7 +5973,7 @@ function registerPages(
         reply.header("Set-Cookie", badgeCookie(token, secure, framedRequest(req.headers)));
       }
     }
-    return send(reply, path.join(dist, "index.html")); // SPA fallback
+    return send(req, reply, path.join(dist, "index.html")); // SPA fallback
   });
 }
 
@@ -5925,10 +6054,11 @@ function signpost(
  * replacement backreferences. */
 export function stampHtmlShell(
   html: string,
-  opts: { sso: boolean; noticeBanner?: string | null },
+  opts: { sso: boolean; noticeBanner?: string | null; singleHome?: boolean },
 ): string {
   let attrs = "";
   if (opts.sso) attrs += ' data-sso="true"';
+  if (opts.singleHome) attrs += ' data-single-home="true"';
   const notice = opts.noticeBanner?.replace(/[\r\n]+/g, " ").trim() ?? "";
   if (notice.length > 0) attrs += ` data-notice="${escapeHtml(notice)}"`;
   if (attrs === "") return html;

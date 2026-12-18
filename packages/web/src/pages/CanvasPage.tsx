@@ -88,7 +88,7 @@ const SemanticZoom = lazy(() => import("../components/SemanticZoom.tsx"));
 const ModuleWorkspaceView = lazy(() =>
   import("../components/ModuleWorkspace.tsx").then((m) => ({ default: m.ModuleWorkspaceView })),
 );
-import { modules, moduleWorkspace } from "../modules.ts";
+import { loadExperiments, modules, moduleWorkspace } from "../modules.ts";
 /** Module chrome loads when a module supplies it or a person opens its dialog. */
 const ModuleDialogs = lazy(() => import("../components/ModuleDialogs.tsx").then((m) => ({ default: m.ModuleDialogs })));
 const PromptPill = lazy(() => import("../components/shell/PromptPill.tsx"));
@@ -153,6 +153,7 @@ import { canEditNow, useCanEdit } from "../lib/capability.ts";
 import { chromeTweakMenu } from "../lib/chromemenu.tsx";
 import { UI_TWEAKS_PROP, toggleUiDevtools, useUiTweaksSignal } from "../lib/uitweaks.ts";
 import { CanvasArrivalVeil } from "../components/CanvasFinding.tsx";
+import { scheduleArrivalWarmup } from "../lib/arrivalwarmup.ts";
 
 /* Below the imports, and it has to stay there: vite's dev transform rewrites
  * `import { lazy } from "react"` into a binding at the import's own position,
@@ -222,10 +223,10 @@ function moveOp(moves: Array<{ itemId: string; x: number; y: number }>) {
 function TabTitle({ actor }: { actor: Actor }) {
   // The same reading of the route as `CanvasSurface`'s, below — the match
   // first, so no short-circuit ever skips the hook.
-  const { itemId, wbItemId } = useParams<{ itemId?: string; wbItemId?: string }>();
+  const { canvasId, itemId, wbItemId } = useParams<{ canvasId?: string; itemId?: string; wbItemId?: string }>();
   const onWorkbench = useMatch(WORKBENCH_ROUTE) !== null || wbItemId !== undefined;
   const staged = itemId ?? wbItemId ?? null;
-  const canvasTitle = useCanvasStore((s) => s.record?.title ?? null);
+  const canvasTitle = useCanvasStore((s) => (s.record && s.record.id === canvasId ? s.record.title : null));
   const canvas = useCanvasStore((s) => s.past?.canvas ?? s.canvas);
   const joined = useCanvasStore((s) => s.actorJoins);
   const seen = useUnreadStore((s) => s.seen);
@@ -347,9 +348,8 @@ function CanvasSurface({
   const groupDialogOpen = useUiStore((s) => s.groupDialog !== null);
   const uiTweaks = useUiTweaksSignal();
   const hasCanvasTweaks = useCanvasStore((s) => Boolean(s.record?.properties?.[UI_TWEAKS_PROP]));
-  // The canvas's own title, for the tab. Subscribed separately from the
-  // contents so a rename repaints the tab and an item move does not.
-  const canvasTitle = useCanvasStore((s) => s.record?.title ?? null);
+  // Scoped to `canvasId` so a synchronous single-home switch never reads the prior canvas's record (RH-1).
+  const canvasTitle = useCanvasStore((s) => (s.record && s.record.id === canvasId ? s.record.title : null));
   /**
    * A canvas with a title is a canvas you were on: the switcher's "lately"
    * list is written here, once per arrival, with the title so the list can
@@ -388,6 +388,7 @@ function CanvasSurface({
      loads the chunk that decides. */
   const [morning, setMorning] = useState<string | null>(null);
   const arrived = canvasTitle !== null;
+  useEffect(() => (arrived && canvasId ? scheduleArrivalWarmup(pageSegment) : undefined), [arrived, canvasId, pageSegment]);
   const { search } = useLocation();
   const requestedThread = new URLSearchParams(search).get(THREAD_QUERY);
   useEffect(() => {
@@ -854,7 +855,8 @@ function CanvasSurface({
         const items = ui.selectedItemIds.map((id) => canvas.items[id]).filter((item) => !!item);
         const at = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
         const world = screenToWorld(ui.viewport, at.x, at.y);
-        void import("../lib/menuentries.tsx").then(({ itemMenu, canvasMenu }) => ui.setContextMenu({ at, entries: items.length ? itemMenu(items, { canvasId: canvasId!, actor, world, navigate }) : canvasMenu({ canvasId: canvasId!, actor, world, navigate }) }));
+        const loadMenu = ui.experiments.length > 0 ? Promise.all([import("../lib/menuentries.tsx"), loadExperiments({ full: true })]).then(([entries]) => entries) : import("../lib/menuentries.tsx");
+        void loadMenu.then(({ itemMenu, canvasMenu }) => ui.setContextMenu({ at, entries: items.length ? itemMenu(items, { canvasId: canvasId!, actor, world, navigate }) : canvasMenu({ canvasId: canvasId!, actor, world, navigate }) }));
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "g") {
         e.preventDefault();
         if (e.shiftKey) {
@@ -1352,7 +1354,7 @@ function CanvasSurface({
       <DesignComparisonHost canvasId={canvasId} actor={actor} />
       <DesignSystemsHost canvasId={canvasId} actor={actor} />
       {!phone && <MainThreadPanel canvasId={canvasId} actor={actor} />}
-      {!phone && <Suspense fallback={null}><ChatPlace canvasId={canvasId} actor={actor} /></Suspense>}
+      {!phone && (mainPanelOpen || chatAt === "bottom") && <Suspense fallback={null}><ChatPlace canvasId={canvasId} actor={actor} /></Suspense>}
       <FilesPanel canvasId={canvasId} actor={actor} />
       <AgentTray canvasId={canvasId} actor={actor} />
       <ContextPanel canvasId={canvasId} actor={actor} />

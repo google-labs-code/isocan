@@ -248,8 +248,8 @@ export function TopNav({
   );
 
   const refreshRemote = useCallback(
-    async (signal?: AbortSignal) => {
-      const needCanvases = propCanvases === undefined;
+    async (signal?: AbortSignal, includeCanvases = true) => {
+      const needCanvases = includeCanvases && propCanvases === undefined;
       const needSpaces = propSpaces === undefined;
       if (!needCanvases && !needSpaces) return;
       try {
@@ -272,12 +272,13 @@ export function TopNav({
     [propCanvases, propSpaces, actor.id],
   );
 
-  // Load workspace membership on canvas mount so the trigger names the right workspace.
+  // Load workspace membership on canvas mount so the trigger names the right workspace;
+  // defer the full canvas list until the switcher dropdown is actually opened.
   useEffect(() => {
     if (propSpaces !== undefined && !open) return;
     if (!activeCanvasId && !open) return;
     const ac = new AbortController();
-    void refreshRemote(ac.signal);
+    void refreshRemote(ac.signal, open);
     return () => ac.abort();
   }, [activeCanvasId, open, propSpaces, refreshRemote]);
 

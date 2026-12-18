@@ -83,7 +83,7 @@ import { faceMarkClass, faceMarkStyle } from "../lib/face.ts";
 import { useDismissOnOutside } from "../lib/dismiss.ts";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
 import { useActorMarks } from "../lib/marks.ts";
-import { isSsoHome } from "../lib/faces.ts";
+import { isSingleHome, isSsoHome } from "../lib/faces.ts";
 import type { WorkspaceSelection } from "../components/shell/TopNav.tsx";
 
 const ShareDialog = lazy(() =>
@@ -393,6 +393,7 @@ export function CanvasListPage({
   }, [refresh]);
 
   useEffect(() => {
+    if (isSingleHome()) return;
     let live = true;
     void fetchHomes().then(
       (homes) => {

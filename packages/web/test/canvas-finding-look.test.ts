@@ -44,12 +44,9 @@ describe("the arrival screen's look (19 Oct 2026)", () => {
     }
   });
 
-  it("leaves the presence feed to the board's own ground", () => {
-    // The veil's living ground answers this viewer's pointer only; the
-    // `groundCursors.feed` singleton is the canvas's ground's.
+  it("keeps the arrival screen WebGL-free so it never races the snapshot", () => {
     const source = readFileSync(fileURLToPath(new URL("../src/components/CanvasFinding.tsx", import.meta.url)), "utf8");
-    const mounts = source.split("\n").filter((line) => line.includes("<Living "));
-    expect(mounts.length).toBeGreaterThan(0);
-    for (const line of mounts) expect(line).toContain("cursors={false}");
+    expect(source).not.toContain("LivingGround");
+    expect(source).not.toContain("<Living ");
   });
 });

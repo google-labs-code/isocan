@@ -154,7 +154,7 @@ describe("a failure while a socket opens costs that socket", () => {
 describe("a roster that cannot be read is skipped, and said once (TS-2)", () => {
   it("does not escape the timer that builds it", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
-    daemon.engine.actorColors = async () => {
+    daemon.engine.actorRosterSummary = async () => {
       throw unavailable();
     };
     // Three changes, three rosters attempted (40 ms apart, past the coalescing).

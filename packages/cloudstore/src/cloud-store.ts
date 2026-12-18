@@ -338,7 +338,7 @@ export class CloudStore implements Store {
     this.writtenCanvas.delete(id);
     const ref = this.db.doc(canvasDoc(id));
     if ((await this.purgedAt(id)) === null) {
-      await ref.set({ purgedAt: new Date().toISOString() }, { merge: true });
+      await ref.set({ purgedAt: new Date().toISOString(), snapshotSeq: FieldValue.delete() }, { merge: true });
     }
     return this.eraseCanvasBytesAndSubcollections(id);
   }
@@ -620,13 +620,18 @@ export class CloudStore implements Store {
    */
   async tipSeq(id: string): Promise<number | null> {
     const canvas = await this.db.doc(canvasDoc(id)).get();
-    if (!canvas.exists || canvas.data()?.["deleted"] === true) return null;
+    const data = canvas.data();
+    if (!canvas.exists || data?.["deleted"] === true) return null;
     const newest = await this.db
       .collection(opsCollection(id))
       .orderBy("seq", "desc")
       .limit(1)
       .get();
     const fromLog = newest.empty ? 0 : ((newest.docs[0]!.data()["seq"] as number | undefined) ?? 0);
+    if (typeof data?.["purgedAt"] === "string") return fromLog;
+    const recorded = data?.["snapshotSeq"];
+    if (typeof recorded === "number") return Math.max(fromLog, recorded);
+    // Legacy canvas document written before `snapshotSeq` was stamped on flush.
     const snapshot = await this.readSnapshot(id);
     return Math.max(fromLog, snapshot?.lastSeq ?? 0);
   }
@@ -1125,6 +1130,7 @@ export class CloudStore implements Store {
     await this.objects.put(snapshotKey(id), Buffer.from(JSON.stringify(snapshot), "utf8"), {
       contentType: "application/json",
     });
+    await this.db.doc(canvasDoc(id)).set({ snapshotSeq: lastSeq }, { merge: true });
   }
 
   /** Write whatever is pending for this canvas, now. */

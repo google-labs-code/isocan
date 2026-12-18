@@ -33,6 +33,7 @@ import {
   type ModuleDrop,
   type ModulePage,
   type OverlayFacts,
+  type OverlayRegion,
   type PageFacts,
   type RendererFacts,
   type UnderlayFacts,
@@ -182,20 +183,38 @@ const EXPERIMENT_HALVES: Record<string, () => Promise<{ default: ShellModule }>>
  * and its descriptor (the launcher row, the CLI equivalent, `projectEntry`)
  * is what stays eager.
  */
+export interface DeferredActivation {
+  core: ShellModule["core"];
+  actions?: ShellModule["actions"];
+  dialogs?: Omit<ModuleDialog<ComponentType<DialogFacts>>, "component">[];
+  renderers?: { mimes: string[]; property?: string }[];
+  underlays?: { needed: (canvas: UnderlayFacts["canvas"]) => boolean }[];
+  overlays?: { region: OverlayRegion; label: string; needed: (canvas: OverlayFacts["canvas"]) => boolean }[];
+  workspaces?: Omit<ModuleWorkspace<ComponentType<WorkspaceFacts<ReactNode>>>, "component">[];
+  focus?: (Omit<ModuleFocus<ComponentType<FocusFacts>, ComponentType<FocusFacts>>, "view" | "edit"> & {
+    hasView?: boolean;
+    hasEdit?: boolean;
+  })[];
+}
+
+const overlayPredicates = new WeakMap<
+  ComponentType<OverlayFacts>,
+  (canvas: OverlayFacts["canvas"]) => boolean
+>();
+
+/** Whether a deferred module overlay should mount its floating frame for this canvas. */
+export function isOverlayNeeded(
+  component: ComponentType<OverlayFacts>,
+  canvas: OverlayFacts["canvas"],
+): boolean {
+  const predicate = overlayPredicates.get(component);
+  return predicate ? predicate(canvas) : true;
+}
+
 function deferredModule(
-  activation: {
-    core: ShellModule["core"];
-    actions?: ShellModule["actions"];
-    dialogs?: Omit<ModuleDialog<ComponentType<DialogFacts>>, "component">[];
-    renderers?: { mimes: string[] }[];
-    underlays?: { needed: (canvas: UnderlayFacts["canvas"]) => boolean }[];
-    workspaces?: Omit<ModuleWorkspace<ComponentType<WorkspaceFacts<ReactNode>>>, "component">[];
-    focus?: (Omit<ModuleFocus<ComponentType<FocusFacts>, ComponentType<FocusFacts>>, "view" | "edit"> & {
-      hasView?: boolean;
-      hasEdit?: boolean;
-    })[];
-  },
+  activation: DeferredActivation,
   load: () => Promise<{ default: ShellModule }>,
+  onLoaded?: (full: ShellModule) => void,
 ): ShellModule {
   let pending: Promise<ShellModule> | undefined;
   const ensure = () => pending ??= load().then(({ default: full }) => {
@@ -203,6 +222,7 @@ function deferredModule(
     if (index >= 0) LIST[index] = full;
     else LIST.push(full);
     registerModule(full.core);
+    onLoaded?.(full);
     useUiStore.getState().bumpModules();
     return full;
   }).catch((error) => { pending = undefined; throw error; });
@@ -221,6 +241,18 @@ function deferredModule(
       return createElement(Suspense, { fallback: null }, createElement(Real, facts));
     };
   };
+  const deferredOverlay = (label: string, needed: (canvas: OverlayFacts["canvas"]) => boolean) => {
+    const Real = lazy(async () => {
+      const full = await ensure();
+      return { default: full.overlays!.find((entry) => entry.label === label)!.component };
+    });
+    function DeferredOverlay(facts: OverlayFacts) {
+      if (!needed(facts.canvas)) return null;
+      return createElement(Suspense, { fallback: null }, createElement(Real, facts));
+    }
+    overlayPredicates.set(DeferredOverlay, needed);
+    return DeferredOverlay;
+  };
   return {
     core: activation.core, ...(activation.actions ? { actions: activation.actions } : {}),
     ...(activation.dialogs ? { dialogs: activation.dialogs.map((dialog) => ({ ...dialog, component: lazy(async () => {
@@ -229,9 +261,10 @@ function deferredModule(
     }) })) } : {}),
     ...(activation.renderers ? { renderers: activation.renderers.map((renderer) => ({ ...renderer, component: lazy(async () => {
       const full = await ensure();
-      return { default: full.renderers!.find((entry) => entry.mimes.some((mime) => renderer.mimes.includes(mime)))!.component };
+      return { default: full.renderers!.find((entry) => entry.property === renderer.property && entry.mimes.some((mime) => renderer.mimes.includes(mime)))!.component };
     }) })) } : {}),
     ...(activation.underlays ? { underlays: activation.underlays.map((one, index) => deferredUnderlay(index, one.needed)) } : {}),
+    ...(activation.overlays ? { overlays: activation.overlays.map((one) => ({ region: one.region, label: one.label, component: deferredOverlay(one.label, one.needed) })) } : {}),
     ...(activation.workspaces ? { workspaces: activation.workspaces.map((workspace) => ({ ...workspace, component: lazy(async () => {
       const full = await ensure();
       return { default: full.workspaces!.find((entry) => entry.segment === workspace.segment)!.component };
@@ -260,30 +293,65 @@ LIST.push(deferredModule(wireframeActivation, () => import("@isocan/wireframe/we
 // Lottie: player and View/Edit focus studio arrive only when a canvas holds a Lottie animation.
 LIST.push(deferredModule(lottieActivation, () => import("@isocan/lottie/web") as Promise<{ default: ShellModule }>));
 
-const fetched = new Set<string>();
+const EXPERIMENT_ACTIVATION_CORES: Record<string, () => Promise<Record<string, unknown>>> = {
+  "modules.anatomy": () => import("@isocan/anatomy/activation") as Promise<Record<string, unknown>>,
+  "modules.talk": () => import("@isocan/talk/core") as Promise<Record<string, unknown>>,
+  motion: () => import("@isocan/motion/core") as Promise<Record<string, unknown>>,
+  moodboard: () => import("@isocan/mood/core") as Promise<Record<string, unknown>>,
+  critique: () => import("@isocan/critique/core") as Promise<Record<string, unknown>>,
+  exact: () => import("@isocan/exact/core") as Promise<Record<string, unknown>>,
+};
+const fetchedFull = new Set<string>();
+const fetchedStub = new Set<string>();
 const inFlight = new Map<string, Promise<ShellModule | null>>();
 
-/** Import the web half of every experiment that is on and has not arrived. */
-export async function loadExperiments(): Promise<void> {
-  const ordered: Array<[string, Promise<ShellModule | null>]> = [];
+/**
+ * Import enabled experiment modules. By default, the six heavy modules register
+ * via lightweight deferred activation descriptors so their UI chunks only
+ * download when a canvas item matches or the user triggers them; pass
+ * `{ full: true }` (or a list of experiment ids) to eagerly load full halves.
+ */
+export async function loadExperiments(opts?: { full?: boolean | readonly string[] }): Promise<void> {
+  const fullAll = opts?.full === true;
+  const fullSet = Array.isArray(opts?.full) ? new Set(opts.full) : null;
+  const ordered: Array<[string, boolean, Promise<ShellModule | null>]> = [];
   for (const [id, load] of Object.entries(EXPERIMENT_HALVES)) {
-    if (fetched.has(id) || !experimentOn(id)) continue;
-    let task = inFlight.get(id);
+    if (!experimentOn(id)) continue;
+    const coreLoader = EXPERIMENT_ACTIVATION_CORES[id];
+    const wantFull = fullAll || (fullSet?.has(id) ?? false) || !coreLoader;
+    if (fetchedFull.has(id)) continue;
+    if (!wantFull && fetchedStub.has(id)) continue;
+    const key = wantFull ? `${id}:full` : `${id}:stub`;
+    let task = inFlight.get(key);
     if (!task) {
-      task = load()
-        .then((mod) => mod.default)
-        .catch(() => null);
-      inFlight.set(id, task);
+      task = wantFull
+        ? load().then((mod) => mod.default).catch(() => null)
+        : Promise.all([import("./experiment-activations.ts"), coreLoader!()])
+            .then(([builder, coreMod]) => builder.buildExperimentActivation(id, coreMod))
+            .then((activation) =>
+              activation
+                ? deferredModule(activation, load, () => {
+                    fetchedFull.add(id);
+                  })
+                : load().then((mod) => mod.default),
+            )
+            .catch(() => null);
+      inFlight.set(key, task);
     }
-    ordered.push([id, task]);
+    ordered.push([id, wantFull, task]);
   }
-  const resolved = await Promise.all(ordered.map(async ([id, task]) => [id, await task] as const));
-  // Register in deterministic EXPERIMENT_HALVES declaration order so menus/inspectors never reorder.
-  for (const [id, mod] of resolved) {
-    inFlight.delete(id);
-    if (mod && !fetched.has(id)) {
-      addModule(mod);
-      fetched.add(id);
+  const resolved = await Promise.all(ordered.map(async ([id, wantFull, task]) => [id, wantFull, await task] as const));
+  // Register in deterministic EXPERIMENT_HALVES declaration order with a single
+  // `bumpModules()` at the end instead of one store update per module.
+  for (const [id, wantFull, mod] of resolved) {
+    inFlight.delete(wantFull ? `${id}:full` : `${id}:stub`);
+    if (!mod) continue;
+    if (wantFull && !fetchedFull.has(id)) {
+      installModule(mod, true);
+      fetchedFull.add(id);
+    } else if (!wantFull && !fetchedFull.has(id) && !fetchedStub.has(id)) {
+      installModule(mod, false);
+      fetchedStub.add(id);
     }
   }
   for (const m of LIST) {
@@ -325,6 +393,17 @@ export function modules(): readonly ShellModule[] {
 }
 
 for (const m of LIST) registerModule(m.core);
+
+function installModule(record: ShellModule, replace: boolean): void {
+  const existing = LIST.findIndex((m) => m.core.name === record.core.name);
+  if (existing >= 0) {
+    if (!replace) return;
+    LIST[existing] = record;
+  } else {
+    LIST.push(record);
+  }
+  registerModule(record.core);
+}
 
 /** A runtime module, once its web half has been imported. Idempotent by
  *  name; a build-time module of the same name wins, because it is the one
@@ -391,7 +470,7 @@ export function moduleDropFor(types: readonly string[]): { mimeType: string; run
 export async function moduleFileProperties(
   facts: FileDropFacts,
 ): Promise<Record<string, string> | undefined> {
-  await loadExperiments();
+  await loadExperiments({ full: true });
   let merged: Record<string, string> | undefined;
   for (const m of live()) {
     if (!m.fileProperties) continue;

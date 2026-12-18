@@ -15,7 +15,7 @@
  */
 
 import type { Actor, CanvasContents, OverlayRegion, WebHost } from "@isocan/core";
-import { modules } from "../modules.ts";
+import { isOverlayNeeded, modules } from "../modules.ts";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { FloatingHandles, useFloatingBox } from "../lib/floatingbox.tsx";
@@ -98,7 +98,7 @@ export function ModuleOverlays({ canvasId, actor }: { canvasId: string; actor: A
       {regions.map((region) => {
         const here = modules().flatMap((m) =>
           (m.overlays ?? [])
-            .filter((o) => o.region === region)
+            .filter((o) => o.region === region && isOverlayNeeded(o.component, canvas))
             .map((o) => ({ module: m.core.name, overlay: o })),
         );
         if (here.length === 0) return null;

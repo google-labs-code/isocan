@@ -17,6 +17,7 @@
 import { useEffect, useState } from "react";
 import type { HomesResponse } from "@isocan/core";
 import { fetchHomes } from "./api.ts";
+import { isSingleHome } from "./faces.ts";
 
 /**
  * **Does the canvas in front of this tab live at the origin that served it?**
@@ -66,6 +67,7 @@ type CanvasHome =
   | { state: "elsewhere"; home: string };
 
 const ASKING: CanvasHome = { state: "asking" };
+const HERE: CanvasHome = { state: "here" };
 
 /**
  * Ask once per canvas, and hold the first render until the answer lands.
@@ -91,30 +93,23 @@ const ASKING: CanvasHome = { state: "asking" };
  * comes back, and refused by the home's door beyond it.
  */
 export function useCanvasHome(canvasId: string | null): CanvasHome {
-  // Keyed by the id it answers (cleanup RH-1, 27 Sep 2026). One unkeyed
-  // answer, reset inside the effect, meant the render that first carried a
-  // new id still returned the OLD canvas's settled answer — effects run after
-  // render, so a reset there is always one render late. `CanvasPage` let the
-  // surface through on it, and the surface ran its arrival effects with B's id
-  // over A's store: B's seen-mark written at A's head, B's recents row given
-  // A's title, then an unmount and a second mount when the reset landed.
-  // Compared at render instead, no render can pair one canvas with another's
-  // answer.
+  const single = isSingleHome();
   const [answer, setAnswer] = useState<{ canvasId: string; home: CanvasHome } | null>(null);
   useEffect(() => {
-    if (!canvasId) return;
+    if (!canvasId || single) return;
     let live = true;
-    void fetchHomes().then(
+    void fetchHomes(canvasId).then(
       (homes) => {
         if (!live) return;
         const home = homeOfCanvas(homes, canvasId);
-        setAnswer({ canvasId, home: home === null ? { state: "here" } : { state: "elsewhere", home } });
+        setAnswer({ canvasId, home: home === null ? HERE : { state: "elsewhere", home } });
       },
-      () => live && setAnswer({ canvasId, home: { state: "here" } }),
+      () => live && setAnswer({ canvasId, home: HERE }),
     );
     return () => {
       live = false;
     };
-  }, [canvasId]);
+  }, [canvasId, single]);
+  if (single) return HERE;
   return answer !== null && answer.canvasId === canvasId ? answer.home : ASKING;
 }

@@ -173,6 +173,12 @@ function assetsIn(html) {
   return assets;
 }
 
+function sameAssets(a, b) {
+  if (a.size !== b.size) return false;
+  for (const item of a) if (!b.has(item)) return false;
+  return true;
+}
+
 /**
  * **Drop every `/assets/` entry this build does not name.**
  *
@@ -317,7 +323,18 @@ async function shellFirst(request) {
     if (isAuthOrCrossOriginRedirect(response)) return response;
     if (isCacheable(response)) {
       const cache = await caches.open(CACHE);
+      const prevShell = await cache.match(SHELL);
+      const prevHtml = prevShell ? await prevShell.text().catch(() => null) : null;
+      const nextClone = response.clone();
       await cache.put(SHELL, response.clone());
+      // `sw.js` itself is unhashed, so `activate` only fires when this file
+      // changes. Sweep stale `/assets/*` entries whenever a navigation lands a
+      // newer `index.html` asset manifest so `isocan-shell-v2` stays bounded.
+      void nextClone.text().then((nextHtml) => {
+        if (prevHtml === null) return;
+        const nextAssets = assetsIn(nextHtml);
+        if (nextAssets.size > 0 && !sameAssets(assetsIn(prevHtml), nextAssets)) return sweep();
+      }).catch(() => {});
     }
     return response;
   } catch (err) {

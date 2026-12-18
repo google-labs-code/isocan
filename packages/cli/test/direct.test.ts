@@ -633,7 +633,12 @@ describe("an agent that holds no secret (first-minute phase 5)", () => {
       });
       res.statusCode = upstream.status;
       upstream.headers.forEach((value, key) => {
-        if (key.toLowerCase() !== "transfer-encoding") res.setHeader(key, value);
+        const lower = key.toLowerCase();
+        // `fetch()` automatically decodes the body in `arrayBuffer()`, so forwarding
+        // upstream encoding or compressed length headers would corrupt the response.
+        if (lower !== "transfer-encoding" && lower !== "content-encoding" && lower !== "content-length") {
+          res.setHeader(key, value);
+        }
       });
       res.end(Buffer.from(await upstream.arrayBuffer()));
     });

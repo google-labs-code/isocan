@@ -21,6 +21,19 @@ import { fetchCommands } from "./api.ts";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 
+let commandsInFlight: Promise<CommandMetadata[]> | null = null;
+
+function loadCommandsOnce(): Promise<CommandMetadata[]> {
+  if (!commandsInFlight) {
+    commandsInFlight = fetchCommands()
+      .catch(() => mergeCommands(DEFAULT_COMMAND_CATALOGUE, []))
+      .finally(() => {
+        commandsInFlight = null;
+      });
+  }
+  return commandsInFlight;
+}
+
 /**
  * The slash commands the composer offers.
  *
@@ -38,14 +51,11 @@ export function useCommands(): CommandMetadata[] {
   useEffect(() => {
     if (loaded !== null) return;
     let alive = true;
-    void fetchCommands()
-      .then((commands) => {
-        if (alive) useCanvasStore.setState({ commands });
-      })
-      .catch(() => {
-        // No daemon, or an old one: the built-ins are a real menu, not a stub.
-        if (alive) useCanvasStore.setState({ commands: mergeCommands(DEFAULT_COMMAND_CATALOGUE, []) });
-      });
+    void loadCommandsOnce().then((commands) => {
+      if (alive && useCanvasStore.getState().commands === null) {
+        useCanvasStore.setState({ commands });
+      }
+    });
     return () => {
       alive = false;
     };
