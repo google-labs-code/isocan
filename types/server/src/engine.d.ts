@@ -456,6 +456,8 @@ export declare class Engine {
      * the place to raise: the socket is fine, and a heartbeat that threw would
      * take down the one mechanism that is supposed to be steady.
      */
+    /** Drop a cached runtime that fell behind the backing store and notify rooms. */
+    private dropIfBehind;
     tipSeq(canvasId: string): Promise<number | null>;
     /**
      * **Send a canvas to another home** — the move half, and a dry run of it.

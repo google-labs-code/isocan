@@ -6480,6 +6480,17 @@ var Engine = class {
    * the place to raise: the socket is fine, and a heartbeat that threw would
    * take down the one mechanism that is supposed to be steady.
    */
+  /** Drop a cached runtime that fell behind the backing store and notify rooms. */
+  dropIfBehind(canvasId, tip) {
+    const cached3 = this.canvases.get(canvasId);
+    if (!cached3 || cached3.lastSeq >= tip) return false;
+    console.error(
+      `[isocan] BEHIND on ${canvasId}: the store is at seq ${tip}, this instance's cache at ${cached3.lastSeq}. Dropping the runtime and hanging up on the room so clients redial.`
+    );
+    this.canvases.delete(canvasId);
+    for (const listener of this.behindListeners) listener(canvasId, cached3.lastSeq, tip);
+    return true;
+  }
   async tipSeq(canvasId) {
     let tip;
     try {
@@ -6487,14 +6498,7 @@ var Engine = class {
     } catch {
       return null;
     }
-    const cached3 = this.canvases.get(canvasId);
-    if (tip !== null && cached3 && cached3.lastSeq < tip) {
-      console.error(
-        `[isocan] BEHIND on ${canvasId}: the store is at seq ${tip}, this instance's cache at ${cached3.lastSeq}. Dropping the runtime and hanging up on the room so clients redial.`
-      );
-      this.canvases.delete(canvasId);
-      for (const listener of this.behindListeners) listener(canvasId, cached3.lastSeq, tip);
-    }
+    if (tip !== null) this.dropIfBehind(canvasId, tip);
     return tip;
   }
   /**
@@ -7342,10 +7346,33 @@ ${canvasId}`;
         if (!badgeId) throw new Error("source policy requires a badge");
         await this.sourceGuard?.(canvasId, badgeId, sourceContext, "edit");
       }
+      const dryRun = options.dryRun ?? false;
+      const startTip = await this.store.tipSeq(canvasId);
+      if (startTip === null) {
+        this.canvases.delete(canvasId);
+        throw new CanvasNotFoundError(canvasId);
+      }
+      this.dropIfBehind(canvasId, startTip);
       const runtime = await this.runtime(canvasId);
+      const gcSeq = runtime.lastSeq;
+      if (gcSeq < startTip) {
+        this.dropIfBehind(canvasId, startTip);
+        console.warn(
+          `[isocan] GC skipped on ${canvasId}: loaded seq ${gcSeq} is behind store tip ${startTip}.`
+        );
+        return {
+          dryRun,
+          retainedEntries: runtime.entries.length,
+          droppedEntries: 0,
+          reachableBlobs: 0,
+          reachableBytes: 0,
+          sweptBlobs: 0,
+          sweptBytes: 0,
+          skippedRecentBlobs: 0
+        };
+      }
       const keepOps = options.keepOps ?? DEFAULT_KEEP_OPS;
       const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
-      const dryRun = options.dryRun ?? false;
       const retained = chooseRetained(runtime.entries, keepOps);
       const retainedSeqs = new Set(retained.map((entry) => entry.seq));
       const dropped = runtime.entries.filter((entry) => !retainedSeqs.has(entry.seq));
@@ -7377,12 +7404,35 @@ ${canvasId}`;
         report.sweptBytes += meta.size;
       }
       if (dryRun) return report;
+      const stillCurrent = async () => {
+        const currentTip = await this.store.tipSeq(canvasId);
+        if (currentTip === null) {
+          this.canvases.delete(canvasId);
+          throw new CanvasNotFoundError(canvasId);
+        }
+        if (currentTip !== gcSeq) {
+          this.dropIfBehind(canvasId, currentTip);
+          console.warn(
+            `[isocan] GC skipped on ${canvasId}: store advanced from seq ${gcSeq} to ${currentTip} during sweep.`
+          );
+          return false;
+        }
+        return true;
+      };
       if (dropped.length > 0) {
+        if (!await stillCurrent()) {
+          return { ...report, droppedEntries: 0, sweptBlobs: 0, sweptBytes: 0 };
+        }
         await this.store.compactOplog(canvasId, retained, dropped);
         runtime.entries = retained;
         runtime.undo = UndoStacks.rebuild(retained);
       }
-      if (sweep.length > 0) await this.store.deleteBlobs(canvasId, sweep);
+      if (sweep.length > 0) {
+        if (!await stillCurrent()) {
+          return { ...report, sweptBlobs: 0, sweptBytes: 0 };
+        }
+        await this.store.deleteBlobs(canvasId, sweep);
+      }
       return report;
     });
   }

@@ -1,6 +1,12 @@
 import { createRequire as __isocanCreateRequire } from "node:module";
 const require = __isocanCreateRequire(import.meta.url);
 import {
+  checkDesignCraft,
+  craftBytes,
+  craftHash,
+  parseDesignCraftPacket
+} from "./chunk-OB6N66EM.mjs";
+import {
   CanvasGroups,
   DaemonClient,
   assertGroupDestination,
@@ -22,7 +28,7 @@ import {
   resolveOwnerActor,
   retireStrandedIdentities,
   transferCopyFaces
-} from "./chunk-AXQZEDUV.mjs";
+} from "./chunk-P336QYHW.mjs";
 import {
   bindableRoot,
   configuredHomeAuthUrl,
@@ -35,20 +41,14 @@ import {
   resolveHomeUrl,
   stalenessOf,
   writeMarker
-} from "./chunk-EZTQGGX2.mjs";
+} from "./chunk-WDYI4QNY.mjs";
 import {
   publishDesignComparison,
   readDesignComparisonReference,
   readDesignComparisons,
   respondDesignComparison,
   submitDesignDecision
-} from "./chunk-736AZM3U.mjs";
-import {
-  checkDesignCraft,
-  craftBytes,
-  craftHash,
-  parseDesignCraftPacket
-} from "./chunk-KO5IOXLP.mjs";
+} from "./chunk-SNNQQT2B.mjs";
 import {
   changeDesignRequest,
   publishDesignReceipt,
@@ -56,15 +56,17 @@ import {
   readDesignRequests,
   readDesignWorkflow,
   startDesignRequest
-} from "./chunk-MYVXTHPA.mjs";
+} from "./chunk-T3W3NKX5.mjs";
 import {
   answerDesignQuestions,
   askDesignQuestions,
-  classifyAutomaticSource,
   questionnaireFailureStatus,
   readDesignQuestions,
   readDesignReference
-} from "./chunk-7IDITJWO.mjs";
+} from "./chunk-EWU444EM.mjs";
+import {
+  classifyAutomaticSource
+} from "./chunk-C6RILTPI.mjs";
 import {
   ApiError,
   CANVAS_PROP,
@@ -109,6 +111,13 @@ import {
   memoryLinks,
   memoryOf,
   namesFor,
+  newCanvasId,
+  newCommentId,
+  newGroupId,
+  newItemId,
+  newOpId,
+  newThreadId,
+  newVersionId,
   normalizeHomeUrl,
   opsTouching,
   parseCanvasAddress,
@@ -123,16 +132,7 @@ import {
   sourcePinPieces,
   sourcePolicyHeader,
   visualFaceOf
-} from "./chunk-YJHHKG3D.mjs";
-import {
-  newCanvasId,
-  newCommentId,
-  newGroupId,
-  newItemId,
-  newOpId,
-  newThreadId,
-  newVersionId
-} from "./chunk-5NDVMWWX.mjs";
+} from "./chunk-AZXKKRZM.mjs";
 
 // packages/api/src/ctx.ts
 import { promises as fs } from "node:fs";
@@ -825,39 +825,39 @@ var CanvasHandle = class {
   }
   /** Shared run history recovers consumed reservations across native entrances and refreshes. */
   async designReview(requestId, runId) {
-    const { readDesignReviews } = await import("./design-review-reader-M2D2TCLW.mjs");
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { readDesignReviews } = await import("./design-review-reader-ZBMYOVEO.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     return readDesignReviews(designReviewPort(this.ctx), { canvasId: this.id, ...requestId ? { requestId } : {}, ...runId ? { runId } : {} });
   }
   /** Prepare initial review reservation; callers persist the returned immutable envelope before sending it. */
   async designReviewStart(options) {
-    const { prepareDesignReviewStart } = await import("./design-review-write-NTRRCQ6E.mjs");
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { prepareDesignReviewStart } = await import("./design-review-write-BGPIATDU.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     return prepareDesignReviewStart(designReviewPort(this.ctx), { ...options, canvasId: this.id });
   }
   /** Prepare one conditional record, repair reservation or finish append against the captured run version. */
   async designReviewStep(options) {
-    const { prepareDesignReviewStep } = await import("./design-review-write-NTRRCQ6E.mjs");
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { prepareDesignReviewStep } = await import("./design-review-write-BGPIATDU.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     return prepareDesignReviewStep(designReviewPort(this.ctx), { ...options, canvasId: this.id });
   }
   /** Submit a previously persisted ordinary review envelope without replacing its actor or identity. */
   async designReviewSubmit(prepared, retry = false) {
-    const { submitDesignReviewWrite } = await import("./design-review-write-NTRRCQ6E.mjs");
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { submitDesignReviewWrite } = await import("./design-review-write-BGPIATDU.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     if (prepared.canvasId !== this.id) throw new Error("The saved review belongs to a different canvas.");
     return submitDesignReviewWrite(designReviewPort(this.ctx), prepared, { retry });
   }
   /** Capture target metadata before editing an explicit standalone repair. */
   async designRepairBasis(itemId) {
-    const { captureDesignRepair } = await import("./design-repair-reader-WDOAPI4H.mjs");
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { captureDesignRepair } = await import("./design-repair-reader-NTBFGRMK.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     return captureDesignRepair(designReviewPort(this.ctx), { canvasId: this.id, itemId });
   }
   /** Submit a stable prepared repair with full canonical acceptance and independent consistency. */
   async designRepairSubmit(prepared, retry = false) {
-    const { submitDesignRepair } = await import("./design-repair-reader-WDOAPI4H.mjs");
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { submitDesignRepair } = await import("./design-repair-reader-NTBFGRMK.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     if (prepared.canvasId !== this.id) throw new Error("The saved repair belongs to a different canvas.");
     return submitDesignRepair(designReviewPort(this.ctx), prepared, { retry });
   }
@@ -903,12 +903,12 @@ var CanvasHandle = class {
   }
   /** One on-demand procedure and current next-step plan, using this canvas's shared rollout policy. */
   async designWorkflow(filter = {}) {
-    const { designReviewPort } = await import("./design-review-node-Q3A6KTD2.mjs");
+    const { designReviewPort } = await import("./design-review-node-NQIUKQFK.mjs");
     return this.reach(() => readDesignWorkflow(designReviewPort(this.ctx), { canvasId: this.id, filter }));
   }
   /** Read optional adapted craft guidance around this canvas's exact admitted request. */
   async designCraft(requestId, stage) {
-    const { readDesignCraft } = await import("./design-craft-reader-UIHQBJAC.mjs");
+    const { readDesignCraft } = await import("./design-craft-reader-VIBLTQDT.mjs");
     return this.reach(() => readDesignCraft(designRequestPort(this.ctx), { canvasId: this.id, requestId, stage }));
   }
   /** Read admitted briefs and evidence by request, source conversation or output identity. */
@@ -2030,7 +2030,7 @@ function designRecipes() {
 async function readDesignRecipe(id) {
   const summary = catalogue.find((recipe) => recipe.id === id);
   if (!summary) throw new Error(`Unknown design reference: ${id}`);
-  const content = id === "receiving" ? await import("./receiving-7UXONESI.mjs") : id === "field-guide" ? await import("./field-guide-JYSY5SOM.mjs") : await import("./campaign-Z7GY7F4Y.mjs");
+  const content = id === "receiving" ? await import("./receiving-JBBQ65YY.mjs") : id === "field-guide" ? await import("./field-guide-CYNUX6MP.mjs") : await import("./campaign-5FYJBS24.mjs");
   return { ...summary, html: content.html, design: content.design, htmlFilename: `${id}.html`, designFilename: "DESIGN.md" };
 }
 

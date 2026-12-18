@@ -2,11 +2,11 @@ import { createRequire as __isocanCreateRequire } from "node:module";
 const require = __isocanCreateRequire(import.meta.url);
 import {
   CanvasHandle
-} from "./chunk-JKVS75A6.mjs";
+} from "./chunk-OT4TIIZX.mjs";
 import {
   readDesignAudit
-} from "./chunk-AXQZEDUV.mjs";
-import "./chunk-EZTQGGX2.mjs";
+} from "./chunk-MYYDCOFB.mjs";
+import "./chunk-42EZWSTY.mjs";
 import "./chunk-736AZM3U.mjs";
 import "./chunk-3QBFYGS5.mjs";
 import "./chunk-6PRJR4A6.mjs";

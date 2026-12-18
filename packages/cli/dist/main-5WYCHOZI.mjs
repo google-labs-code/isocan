@@ -116,7 +116,7 @@ import {
   readConfig,
   truncate,
   writeConfig
-} from "./chunk-4VUNVC6T.mjs";
+} from "./chunk-4KRNL7QS.mjs";
 import {
   KEEP_EMOJI,
   wireframeModule
@@ -149,7 +149,7 @@ import {
   resolveCanvas,
   resolveDeclared,
   waitForFeedback
-} from "./chunk-JKVS75A6.mjs";
+} from "./chunk-OT4TIIZX.mjs";
 import {
   CanvasGroups,
   DaemonClient,
@@ -177,7 +177,7 @@ import {
   retireStrandedIdentities,
   shaOfRoot,
   writeIdentity
-} from "./chunk-AXQZEDUV.mjs";
+} from "./chunk-MYYDCOFB.mjs";
 import {
   bindableRoot,
   buildStamp,
@@ -207,7 +207,7 @@ import {
   updateConfigFile,
   writeGoogleToken,
   writeMarker
-} from "./chunk-EZTQGGX2.mjs";
+} from "./chunk-42EZWSTY.mjs";
 import {
   prepareDesignDecision
 } from "./chunk-736AZM3U.mjs";
@@ -5195,7 +5195,7 @@ line, which your shell keeps in its history.
   );
   keys.command("ls", { isDefault: true }).description("Each provider: set or not, its last four characters, when it was added, what uses it, and whether the environment overrides it").option("--mine", "list your per-user BYOK keys sealed on the active home (/api/me/keys)").action(async (opts, cmd) => {
     if (opts.mine) {
-      const { listMineKeys } = await import("./user-keys-C4LAOHGJ.mjs");
+      const { listMineKeys } = await import("./user-keys-2SXQPUKC.mjs");
       await listMineKeys(cmd);
       return;
     }
@@ -5245,7 +5245,7 @@ ${file}`);
     const key = typed.trim();
     if (!key) throw new Error(`no key given for ${provider} \u2014 nothing was stored`);
     if (opts.mine) {
-      const { setMineKey } = await import("./user-keys-C4LAOHGJ.mjs");
+      const { setMineKey } = await import("./user-keys-2SXQPUKC.mjs");
       await setMineKey(cmd, provider, key);
       return;
     }
@@ -5262,7 +5262,7 @@ ${file}`);
     const k = await load();
     const provider = providerOf(k, raw);
     if (opts.mine) {
-      const { removeMineKey } = await import("./user-keys-C4LAOHGJ.mjs");
+      const { removeMineKey } = await import("./user-keys-2SXQPUKC.mjs");
       await removeMineKey(cmd, provider);
       return;
     }
@@ -26286,7 +26286,7 @@ program2.command("mcp").description(
   "Speak MCP on stdio, so an agent in another tool can collaborate on this canvas (spawned by an agent manager, not typed)"
 ).action(
   run(async () => {
-    const { serveStdio } = await import("./src-T5Q4UCA3.mjs");
+    const { serveStdio } = await import("./src-VVO2XD52.mjs");
     const modules = [
       ...CLI_MODULES.map((m) => ({ name: m.core.name, tools: m.tools ?? [] })),
       ...runtimeModules.map((m) => ({ name: m.name, tools: m.tools ?? [] }))
@@ -26305,14 +26305,14 @@ program2.command("serve").alias("start").description("Run the state daemon (auto
       throw refuseDaemonVerb("serve", declared.at ?? "its home");
     }
     if (opts.foreground) {
-      const { runDaemon } = await import("./daemon-PCL6M3OE.mjs");
+      const { runDaemon } = await import("./daemon-VFOZ3ATU.mjs");
       await runDaemon({ port, home: home4, ...opts.force ? { takeover: true } : {} });
       return new Promise(() => {
       });
     }
     const client = new DaemonClient(`http://127.0.0.1:${port}`, home4);
     if (opts.force) {
-      const { stopDaemons } = await import("./daemon-PCL6M3OE.mjs");
+      const { stopDaemons } = await import("./daemon-VFOZ3ATU.mjs");
       const stopped = await stopDaemons(port, home4);
       if (stopped.length > 0) console.log(`stopped daemon ${stopped.join(", ")}`);
     } else if (await client.health()) {
@@ -26501,7 +26501,7 @@ async function rosterCaveat(ctx, canvasId) {
   return why === null ? null : `this is only who this machine can see \u2014 ${why}`;
 }
 async function restartDaemon(home4, port) {
-  const { stopDaemons } = await import("./daemon-PCL6M3OE.mjs");
+  const { stopDaemons } = await import("./daemon-VFOZ3ATU.mjs");
   const stopped = await stopDaemons(port, home4);
   const client = new DaemonClient(`http://127.0.0.1:${port}`, home4);
   await client.ensureDaemon();
@@ -26978,7 +26978,7 @@ function say(adoption) {
 }
 program2.command("stop").description("Stop the daemon \u2014 asks the port who it is, so a stale one can't hide").action(
   run(async (_opts, cmd) => {
-    const { stopDaemons } = await import("./daemon-PCL6M3OE.mjs");
+    const { stopDaemons } = await import("./daemon-VFOZ3ATU.mjs");
     const declared = await resolveDeclared(paths_exports.isocanHome());
     if (declared?.mode === "direct") {
       throw refuseDaemonVerb("stop", declared.at ?? "its home");
@@ -27058,7 +27058,7 @@ program2.command("share").description('Who may enter this canvas: the address to
     let desk;
     const sharing = opts.check || opts.revoke === void 0 && opts.bar === void 0 && opts.unbar === void 0 && opts.public === void 0 && opts.link?.toLowerCase() !== "off";
     if (sharing) {
-      const { deskCheck, printDeskCheck } = await import("./desk-check-IANLUPZT.mjs");
+      const { deskCheck, printDeskCheck } = await import("./desk-check-GD6KQFTQ.mjs");
       const read = await ctx.client.snapshot(canvas2.id).catch((err) => err instanceof Error ? err.message : String(err));
       desk = typeof read === "string" ? { failed: read } : await deskCheck(ctx, deskCheckDeps(), canvas2, read);
       if (opts.check) {
@@ -27980,7 +27980,7 @@ program2.command("setup [target]").description(
               }
             }
           } else if (before && stalenessOf(before).stale) {
-            const { stopDaemons } = await import("./daemon-PCL6M3OE.mjs");
+            const { stopDaemons } = await import("./daemon-VFOZ3ATU.mjs");
             await stopDaemons(port, home4);
             await fs21.rm(path23.join(home4, ".stale-warned"), { force: true });
             report3.restarted = `${stalenessOf(before).why} \u2014 restarted on this build`;
@@ -28209,7 +28209,7 @@ canvas.command("shot <ref>").description("Screenshot a canvas as the app renders
     let ownerInput;
     if (access.kind !== "ordinary") {
       if (access.kind !== "personal" || opts.into) throw new Error(access.refused);
-      const { personalCaptureOwner } = await import("./personal-capture-IZW6O6ED.mjs");
+      const { personalCaptureOwner } = await import("./personal-capture-52NYVCZJ.mjs");
       await personalCaptureOwner(ctx.home, origin, target2.id, ctx.actor);
       ownerInput = JSON.stringify({ actor: ctx.actor });
     }
@@ -29246,7 +29246,7 @@ program2.command("present <item>").description("Present a view to the room: a ma
     const ctx = await ctxOf(cmd);
     const { canvas: p, snapshot } = await canvasAndSnapshot(ctx);
     const item = resolveItem(snapshot, ref);
-    const { deskCheck, printDeskCheck } = await import("./desk-check-IANLUPZT.mjs");
+    const { deskCheck, printDeskCheck } = await import("./desk-check-GD6KQFTQ.mjs");
     const desk = await deskCheck(ctx, deskCheckDeps(), p, snapshot, [item.id]);
     if (!ctx.json) printDeskCheck(desk);
     const origin = await ctx.homeOf(p.id) ?? ctx.client.base;
@@ -32267,7 +32267,7 @@ registerDesignSystems(style, ctxOf);
 style.command("card [request]").description("The brief as a card: Making, For, Should feel, Never, Constraints, Right now \u2014 said lines solid, inferred ones pencil; Right / Wrong / a new value, and the re-read after an edit").option("--right <line>", "an inferred line is right: it becomes the person's word").option("--wrong <line>", "an inferred line is wrong: it goes, and --value is the right one").option("--set <line>", "the person's own words for a line, with --value").option("--value <text>", "with --set or --wrong: what the line should say").option("--reread", "the lead's answer to a re-read: --matters <screen>\u2026 and ONE --question").option("--matters <screen>", "with --reread: a screen that matters more now (repeatable)", collectList).option("--question <text>", "with --reread: the one clarifying question for the person").option("--canvas <canvas>").action(
   run(async (request, opts, cmd) => {
     const ctx = await ctxOf(cmd);
-    const { designCard } = await import("./brief-card-66FPZNZS.mjs");
+    const { designCard } = await import("./brief-card-PS4AKUJP.mjs");
     await designCard(ctx, goodnightDeps(), request, opts);
   })
 );

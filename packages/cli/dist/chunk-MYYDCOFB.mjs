@@ -13,7 +13,7 @@ import {
   upgradeVerdict,
   writeIdentityActor,
   writeIdentityName
-} from "./chunk-EZTQGGX2.mjs";
+} from "./chunk-42EZWSTY.mjs";
 import {
   readCanvasDesignAudit,
   repairDesignScreen
@@ -1261,7 +1261,7 @@ async function readDesignAudit(ctx, canvasId, options = {}, captured) {
   });
 }
 async function repairDesignItem(ctx, request) {
-  const { designReviewPort: designReviewPort2 } = await import("./design-review-node-Q3A6KTD2.mjs");
+  const { designReviewPort: designReviewPort2 } = await import("./design-review-node-HIFICZ77.mjs");
   return repairDesignScreen(designReviewPort2(ctx), request);
 }
 
