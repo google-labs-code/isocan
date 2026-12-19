@@ -446,6 +446,18 @@ async function openChat(rig) {
   await until(rig.b, `!!document.querySelector(".main-panel")`, "⌘J to open the Chat");
 }
 
+/**
+ * **The canvas's Undo, from the keyboard.** The rail's ↶ ↷ buttons are hidden
+ * by default since the simplification pass (#669, 7 Dec 2026) — restored
+ * only from a right-click — so ⌘Z (Ctrl+Z off a Mac), the Undo every person
+ * has, is the press. Pressed on the canvas, not inside an editor.
+ */
+async function canvasUndo(rig) {
+  const mod = process.platform === "darwin" ? 4 : 2;
+  await rig.b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: mod, key: "z", code: "KeyZ", windowsVirtualKeyCode: 90 });
+  await rig.b.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: mod, key: "z", code: "KeyZ", windowsVirtualKeyCode: 90 });
+}
+
 /** The item menu's rows that live under Ask agent › (`oneItemParts`, menuentries.tsx). */
 const ASK_AGENT = new Set(["Explain", "Walk it as someone else…", "Vary the copy…", "Compare the copy…", "Choose a voice…"]);
 const itemMenuPath = (label) => (ASK_AGENT.has(label) ? ["Ask agent", label] : [label]);
@@ -664,8 +676,8 @@ export const JOURNEYS = [
       same(relaxedAudit.governing.versionId, changed.currentVersionId, "CLI changed governing version");
       if (!await b.ev(`document.querySelector('.design-lint-source').textContent.includes(${JSON.stringify(changed.currentVersionId)})`)) throw new Error("browser did not report changed governing version");
       await rig.go(`/p/${id}`);
-      await until(b, `!!document.querySelector('.zoom-controls')`, "canvas Undo controls");
-      await rig.click('button[title^="Undo ("]', "governing document Undo");
+      await until(b, `!!document.querySelector('.world')`, "the canvas, for its Undo");
+      await canvasUndo(rig); // governing document Undo
       await until(b, `fetch('/api/projects/${id}/canvas', {headers:{'x-isocan-features':'canvas-groups-v4'}}).then(r => r.json()).then(r => r.canvas.items[${JSON.stringify(initial.governing.itemId)}].currentVersionId === ${JSON.stringify(initial.governing.versionId)})`, "policy Undo restored version");
       const restoredPolicy = (await snapshot()).items[initial.governing.itemId];
       same(await readItem(restoredPolicy), design, "Undo restored policy bytes");
@@ -772,8 +784,8 @@ export const JOURNEYS = [
       };
       same(await readItem(item), good, "accepted repaired bytes");
       await rig.go(`/p/${id}`);
-      await until(b, `!!document.querySelector('.zoom-controls')`, "canvas undo controls");
-      await rig.click('button[title^="Undo ("]', "canvas version Undo");
+      await until(b, `!!document.querySelector('.world')`, "the canvas, for its Undo");
+      await canvasUndo(rig); // canvas version Undo
       await until(b, `fetch('/api/projects/${id}/canvas', {headers:{'x-isocan-features':'canvas-groups-v4'}}).then(r => r.json()).then(r => r.canvas.items['${webItem.id}'].currentVersionId === '${original}')`, "repair undo");
       same(await readItem((await snapshot()).items[webItem.id]), bad, "undo restored original bytes");
       await rig.go(`/p/${id}/w/${webItem.id}`);
@@ -1074,6 +1086,21 @@ export const JOURNEYS = [
         await rig.clickText(".context-menu .context-sub > button", "Background", "the Background row");
         await until(b, `!!document.querySelector(".context-submenu")`, "the Background submenu to open", 3000);
       };
+      /**
+       * Full, Calm and Still left the Background submenu with #669 (7 Dec
+       * 2026): "Living ground motion" is in Settings › Appearance now, one
+       * setting for every canvas, opened with ⌘, as a person would.
+       */
+      const chooseMotion = async (label) => {
+        await b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: 4, key: ",", code: "Comma", windowsVirtualKeyCode: 188 });
+        await b.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: 4, key: ",", code: "Comma", windowsVirtualKeyCode: 188 });
+        await until(b, `!!document.querySelector(".shell-settings-nav")`, "⌘, to open Settings", 4000);
+        await rig.clickText(".shell-settings-nav-btn", "Appearance", "Settings' Appearance");
+        await rig.clickText('[aria-label="Living ground motion"] .shell-settings-pill', label, `Living ground motion ▸ ${label}`);
+        await until(b, `[...document.querySelectorAll('[aria-label="Living ground motion"] .shell-settings-pill')].some((e) => e.textContent.trim() === ${JSON.stringify(label)} && e.getAttribute("aria-pressed") === "true")`, `${label} to read as chosen`, 2000);
+        await rig.click(".shell-settings-close", "Close settings");
+        await until(b, `!document.querySelector(".shell-settings-nav")`, "Settings to close", 3000);
+      };
       const choose = async (label) => {
         await openBackground();
         // The submenu scrolls on a short window, as a person would scroll it.
@@ -1115,8 +1142,8 @@ export const JOURNEYS = [
           if (!(full.frames > 2)) throw new Error(`under Full the meadow drew ${full.frames} frames as it mounted — the count cannot tell Calm from Full`);
           proof.full = full;
 
-          // 2. Calm, from the menu: untouched, at most the one paint, never awake.
-          await choose("Calm");
+          // 2. Calm, from Settings: untouched, at most the one paint, never awake.
+          await chooseMotion("Calm");
           if ((await stored()) !== "calm") throw new Error(`Calm was chosen and the setting holds ${await stored()}`);
           const calm = await untouched(3000);
           if (calm.frames > 1 || calm.states.some((s) => s !== "asleep")) {
@@ -1163,9 +1190,9 @@ export const JOURNEYS = [
           }
         }
 
-        // 4. Still, from the menu: the painted still, no WebGL canvas — and after
+        // 4. Still, from Settings: the painted still, no WebGL canvas — and after
         // a reload, the meadow's chunk is never fetched.
-        await choose("Still");
+        await chooseMotion("Still");
         await until(b, `!!document.querySelector(".canvas-theme-painted.canvas-theme-meadow") && !document.querySelector("canvas.ground-canvas")`, "the still meadow once Still is chosen", 6000);
         await rig.go(`/p/${id}`);
         await until(b, `!!document.querySelector(".canvas-theme-painted.canvas-theme-meadow")`, "the still meadow after a reload", 10_000);
