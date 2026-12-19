@@ -43,10 +43,10 @@ and nothing else. The old `/conduct` command remains a thin forwarding
 skill at `.claude/skills/conduct/SKILL.md`; its `status.sh` path also forwards
 to the local spin script. Both names keep the same behavior and permissions.
 
-<!-- practice:begin 5.0.0 -->
-## How we work (practice 5.0.0)
+<!-- practice:begin 5.0.1 -->
+## How we work (practice 5.0.1)
 
-This project runs [practice 5.0.0 core](https://github.com/dalmaer/practice/blob/v5.0.0/core/PRACTICE.md), with the tool modules listed in `.practice.json`.
+This project runs [practice 5.0.1 core](https://github.com/dalmaer/practice/blob/v5.0.1/core/PRACTICE.md), with the tool modules listed in `.practice.json`.
 
 - **Plan before building.** Every item needs a checkable done-when and check accepted by the owner; propose missing ones and wait, so we do not build the wrong result.
 - **Work ready leaves.** Keep parents with the owner, resolve dependencies first, and take assignments only from the owner or on their recorded approval, so agents cannot expand each other's remit.
@@ -61,9 +61,9 @@ This project runs [practice 5.0.0 core](https://github.com/dalmaer/practice/blob
 <!-- practice:end -->
 
 <!-- practice:unison:begin -->
-## Working in Unison (practice 5.0.0)
+## Working in Unison (practice 5.0.1)
 
-Follow the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/unison/PRACTICE.md); the project's guide names its workspace and owner.
+Follow the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.1/modules/unison/PRACTICE.md); the project's guide names its workspace and owner.
 
 - **Use that workspace for plans, claims and decisions**, with evidence linked from PRs and CI, so duplicate plans cannot drift. Read `unison --agent-help` for the current protocol. Join only with an owner-issued pass, or one renewed after an idle logout, never `--account`; keep `.unison.json` ignored and stop for renewed access if revoked, so agent work never impersonates the owner or exposes a credential.
 - **Renew an idle pass; report any other exit 4.** When a `unison` command exits 4 for inactivity, run `unison pass --agent` for this project's own workspace, rejoin under the same name and carry on, so idle logouts do not stall work or cost the owner a round trip. The owner's sign-in may mint that one pass and nothing else: never `--account`, never another workspace, never print the pass; if the rejoin returns a different participant, stop and tell the owner. Any other exit 4, a revoked pass included, or a failed renewal: record the lapse in the fleet marker named by the project's guide or private fleet locator, stop using Unison and tell the human outside Unison; never retry those, because the owner decides whether to restore access. If the marker cannot be written, tell the human and still stop.
@@ -77,9 +77,9 @@ Follow the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.0/modul
 <!-- practice:unison:end -->
 
 <!-- practice:renovate:begin -->
-## Working with Renovate (practice 5.0.0)
+## Working with Renovate (practice 5.0.1)
 
-Follow the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/renovate/PRACTICE.md); `renovate.json` extends the shared preset `github>dalmaer/renovate-config`.
+Follow the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.1/modules/renovate/PRACTICE.md); `renovate.json` extends the shared preset `github>dalmaer/renovate-config`.
 
 - **Keep `renovate.json` to the shared preset**, so update policy stays in one place. A lane override needs its reason recorded in the file and the project guide, or it is drift.
 - **Automerge is the owner's standing approval for the preset's automerge lanes only, and only while the default branch requires the project's checks**, so nothing merges red. Where a merge deploys or is another one-way step, automerge stays off through a recorded override unless the owner has recorded a yes.
@@ -89,9 +89,9 @@ Follow the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.0/mod
 
 ## This project's practice
 
-isocan pins [practice 5.0.0](https://github.com/dalmaer/practice/blob/v5.0.0/core/PRACTICE.md)
-in `.practice.json`, with the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/unison/PRACTICE.md)
-and the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.0/modules/renovate/PRACTICE.md).
+isocan pins [practice 5.0.1](https://github.com/dalmaer/practice/blob/v5.0.1/core/PRACTICE.md)
+in `.practice.json`, with the [Unison module](https://github.com/dalmaer/practice/blob/v5.0.1/modules/unison/PRACTICE.md)
+and the [Renovate module](https://github.com/dalmaer/practice/blob/v5.0.1/modules/renovate/PRACTICE.md).
 The marked blocks above are copied unchanged from that release; what is isocan's own is here.
 
 **Workspace:** https://unison.cloud.run/w/ws_7ea6df51 (#1 is the highest priority).
@@ -209,7 +209,7 @@ person, the run closes its own PR and says so. Both halves are
 
 **Dependencies are Renovate's, in four lanes** (22 Sep 2026). The lanes are
 the shared preset `github>dalmaer/renovate-config`, which `renovate.json`
-extends (practice 5.0.0's Renovate module); one branch per lane, updated in
+extends (practice 5.0.1's Renovate module); one branch per lane, updated in
 place, so the rule above holds without anybody draining anything:
 
 - `renovate/patch-minor`, **daily** — every patch and minor bump, npm and
