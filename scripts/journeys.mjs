@@ -2888,7 +2888,9 @@ export const JOURNEYS = [
 
       // 6. Spread: every member where it was.
       await mouse("mouseMoved", 5, 5);
-      await rig.click(`.item[data-item-id="${group}"] .stack-band .group-stack-toggle`, "the stack's Spread button");
+      // By its word: since 9527ab0b1 (24 Nov) the band also carries ‹ and ›
+      // (the same .group-stack-toggle), and the first of them is Previous.
+      await rig.clickText(`.item[data-item-id="${group}"] .stack-band .group-stack-toggle`, "Spread", "the stack's Spread button");
       await home(stacked, (on) => on === false, "the home to hold the group as spread");
       for (const itemId of cards) await until(b, `!!document.querySelector(${sel(itemId)})`, `${itemId} to be drawn again after Spread`);
       const after = saved();
