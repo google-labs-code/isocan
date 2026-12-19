@@ -1,5 +1,5 @@
 {
-  "practice": "5.0.1",
+  "practice": "5.1.0",
   "note": "Intended configuration, not live state. Unison runs due schedules at 00:00 server time; UTC is assumed, not verified, and remoteId is null for all five because the workspace could not be read on 28 Nov 2026 (the agent pass had expired). Reconcile against unison schedule list before creating any: reuse an existing schedule for the same purpose, with its id and weekday.",
   "schedules": [
     {
