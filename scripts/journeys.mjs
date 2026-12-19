@@ -355,27 +355,47 @@ async function rig() {
   };
 }
 
-/** Make a canvas through the app's own Create form, and land on it. */
+/**
+ * Make a canvas through the app's own Home, name it, and land on it.
+ *
+ * Home's titled Create form went with the OS1 Home (#672, 7 Dec 2026): a
+ * section's "+ New canvas" now makes an "Untitled" canvas and opens it at
+ * once. Every journey that called this then waited for `.canvas-card.create`
+ * and failed before it began — 50 of 57 a night from 8 Dec. So the walk is
+ * the person's: New canvas, back Home, the card's ··· › Rename, Save.
+ */
 async function makeCanvas(rig, title) {
   await rig.go("/");
-  await until(rig.b, `!!document.querySelector(".canvas-card.create input")`, "the Create form");
+  await until(rig.b, `!!document.querySelector(".canvas-space-head .home-pill-btn")`, "Home's New canvas button");
+  const before = await rig.b.ev(`location.pathname`);
+  await rig.b.ev(`(() => { scrollTo(0, 0); document.querySelector(".canvas-space-head .home-pill-btn").scrollIntoView({ block: "center" }); return true; })()`);
+  await sleep(150);
+  await rig.clickText(".canvas-space-head .home-pill-btn", "+ New canvas", "Home's New canvas button");
+  await untilOrSay(rig.b, `/^\\/p\\/[^/]+$/.test(location.pathname) && location.pathname !== ${JSON.stringify(before)}`, "New canvas to open the canvas it made");
+  const id = await rig.b.ev(`location.pathname.split("/").pop()`);
+  await rig.go("/");
+  const card = `.canvas-space .canvas-card:has(a.card-open[href$="/${id}"])`;
+  await untilOrSay(rig.b, `!!document.querySelector(${JSON.stringify(card)})`, "the new canvas's card on Home");
+  // Scrolled to, as a person would: with the grid of previews the newest
+  // card need not be inside the first screenful.
+  await rig.b.ev(`(() => { document.querySelector(${JSON.stringify(card)}).scrollIntoView({ block: "center" }); return true; })()`);
+  await sleep(150);
+  await rig.click(`${card} .home-card-menu-btn`, "the new canvas's ··· menu");
+  await rig.clickText(`${card} .home-card-menu-row`, "Rename", "Rename in the card's menu");
+  await until(rig.b, `!!document.querySelector(".home-card-edit input[aria-label='Canvas title']")`, "the card's title field");
   await rig.b.ev(`(() => {
-    const i = document.querySelector(".canvas-card.create input");
+    const i = document.querySelector(".home-card-edit input[aria-label='Canvas title']");
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     set.call(i, ${JSON.stringify(title)});
     i.dispatchEvent(new Event("input", { bubbles: true }));
     return true;
   })()`);
-  await rig.click(".canvas-card.create button[type=submit]", "the Create button");
+  await rig.click(".home-card-edit button[type=submit]", "the title's Save button");
   await untilOrSay(
     rig.b,
-    `[...document.querySelectorAll(".canvas-card h3")].some(h => h.textContent === ${JSON.stringify(title)})`,
+    `[...document.querySelectorAll(".canvas-card .home-card-title")].some(h => h.textContent === ${JSON.stringify(title)})`,
     `the canvas "${title}" to appear in the list`,
   );
-  const id = await rig.b.ev(`(() => {
-    const h = [...document.querySelectorAll(".canvas-card h3")].find(h => h.textContent === ${JSON.stringify(title)});
-    return h.closest("a").getAttribute("href").split("/").pop();
-  })()`);
   await rig.go(`/p/${id}`);
   await untilOrSay(rig.b, `!!document.querySelector(".world")`, "the canvas to open");
   return id;
@@ -2004,17 +2024,19 @@ export const JOURNEYS = [
   {
     name: "make-a-canvas",
     /** The bug: `Create` looked like a button that did nothing, because the
-     *  list sorted oldest-first and the new card landed off the bottom. */
-    what: "a new canvas appears, is marked, and the field clears",
+     *  list sorted oldest-first and the new card landed off the bottom. Since
+     *  the OS1 Home (#672) "+ New canvas" opens what it made, so the proof is
+     *  that it opened, and that Home lists it under the name it was given. */
+    what: "New canvas opens the canvas it made, and Home lists it by its name",
     async run(rig) {
-      await makeCanvas(rig, "A journey canvas");
+      const id = await makeCanvas(rig, "A journey canvas");
       await rig.go("/");
-      const seen = await rig.b.ev(`(() => ({
-        titled: [...document.querySelectorAll(".canvas-card h3")].map(h => h.textContent),
-        field: document.querySelector(".canvas-card.create input").value,
-      }))()`);
-      if (!seen.titled.includes("A journey canvas")) throw new Error("the canvas is not listed");
-      if (seen.field !== "") throw new Error("the Create field kept its text");
+      // Once in its section; the Recent strip above may show it a second time.
+      const seen = await rig.b.ev(`[...document.querySelectorAll(".canvas-space .canvas-card")]
+        .filter(c => c.querySelector('a.card-open[href$="/${id}"]'))
+        .map(c => c.querySelector(".home-card-title")?.textContent)`);
+      if (seen.length !== 1) throw new Error(`Home lists the new canvas ${seen.length} times`);
+      if (seen[0] !== "A journey canvas") throw new Error(`the new canvas is listed as ${JSON.stringify(seen[0])}`);
     },
   },
   {
@@ -2027,8 +2049,9 @@ export const JOURNEYS = [
       await addText(rig, "hello from a journey");
       await rig.go("/");
       const meta = await rig.b.ev(`(() => {
-        const h = [...document.querySelectorAll(".canvas-card h3")].find(h => h.textContent === "Says what happened");
-        return h.closest(".canvas-card").querySelector(".meta")?.innerText ?? "";
+        const h = [...document.querySelectorAll(".canvas-card .home-card-title")].find(h => h.textContent === "Says what happened");
+        const meta = h.closest(".canvas-card").querySelector(".meta");
+        return meta?.querySelector("[title]")?.title || meta?.innerText || "";
       })()`);
       if (/did something/.test(meta)) throw new Error(`the card cannot name the act: ${meta}`);
       if (!/added something|edited something/.test(meta)) {
@@ -6775,8 +6798,11 @@ export default async function act({ prompt, cli, cwd }) {
           const out = execFileSync(process.execPath, [cli, "--json", ...args], { cwd: home, encoding: "utf8", env });
           return /^[\[{]/.test(out.trim()) ? JSON.parse(out) : out;
         };
-        runCli("identity", "--session", "--name", "Acme Notes CLI");
+        // A person makes the canvas, an agent fills it: since 1f377c7be
+        // (4 Dec 2026) `canvas create` as a session's agent is refused.
+        runCli("identity", "--home", "--name", "Acme Notes");
         const id = runCli("canvas", "create", "Acme semantic zoom").canvasId;
+        runCli("identity", "--session", "--name", "Acme Notes CLI");
         const words = (extra = "") => `# Notes\n\n${"The Acme launch slips two weeks while Ravi rewrites the pricing page and the team settles the open question on data residency. ".repeat(3)}${extra}`;
         const file = path.join(home, "notes.md");
         writeFileSync(file, words());
@@ -6917,8 +6943,11 @@ export default async function act({ prompt, cli, cwd }) {
           const out = execFileSync(process.execPath, [cli, "--json", ...args], { cwd: home, encoding: "utf8", env });
           return /^[\[{]/.test(out.trim()) ? JSON.parse(out) : out;
         };
-        runCli("identity", "--session", "--name", "Acme Board CLI");
+        // A person makes the canvas, an agent fills it: since 1f377c7be
+        // (4 Dec 2026) `canvas create` as a session's agent is refused.
+        runCli("identity", "--home", "--name", "Acme Board");
         const id = runCli("canvas", "create", "Acme sprint board").canvasId;
+        runCli("identity", "--session", "--name", "Acme Board CLI");
         const frames = {};
         for (const [n, title] of ["To do", "Doing", "Done", "Onboarding"].entries()) {
           frames[title] = runCli("--canvas", id, "canvas", "group", "new", title, "--at", `${n * 800},0`, "--size", "700x900").itemId;
@@ -7079,8 +7108,11 @@ export default async function act({ prompt, cli, cwd }) {
         const out = execFileSync(process.execPath, [cli, "--json", ...args], { cwd: home, encoding: "utf8", env });
         return /^[\[{]/.test(out.trim()) ? JSON.parse(out) : out;
       };
+      // The canvas is the person's, made in the browser: since 1f377c7be
+      // (4 Dec 2026) an agent cannot own one, so `canvas create` as this
+      // session's agent is refused. The agent only fills it.
+      const id = await makeCanvas(rig, "Acme pan zoom");
       runCli("identity", "--session", "--name", "Acme Pan CLI");
-      const id = runCli("canvas", "create", "Acme pan zoom").canvasId;
       const htmlIds = [];
       for (let i = 0; i < 6; i++) {
         const file = path.join(home, `screen-${i}.html`);
