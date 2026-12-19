@@ -338,7 +338,7 @@ export class CloudStore implements Store {
     this.writtenCanvas.delete(id);
     const ref = this.db.doc(canvasDoc(id));
     if ((await this.purgedAt(id)) === null) {
-      await ref.set({ purgedAt: new Date().toISOString(), snapshotSeq: FieldValue.delete() }, { merge: true });
+      await ref.set({ purgedAt: new Date().toISOString() }, { merge: true });
     }
     return this.eraseCanvasBytesAndSubcollections(id);
   }
@@ -628,12 +628,13 @@ export class CloudStore implements Store {
       .limit(1)
       .get();
     const fromLog = newest.empty ? 0 : ((newest.docs[0]!.data()["seq"] as number | undefined) ?? 0);
-    if (typeof data?.["purgedAt"] === "string") return fromLog;
-    const recorded = data?.["snapshotSeq"];
-    if (typeof recorded === "number") return Math.max(fromLog, recorded);
-    // Legacy canvas document written before `snapshotSeq` was stamped on flush.
+    // Compacted marks keep their seq in `opsCollection`, so any non-empty log
+    // already reflects the tip without downloading and parsing the GCS snapshot
+    // (or writing to `canvases/{id}` on snapshot flushes).
+    if (fromLog > 0) return fromLog;
+    if (typeof data?.["purgedAt"] === "string") return 0;
     const snapshot = await this.readSnapshot(id);
-    return Math.max(fromLog, snapshot?.lastSeq ?? 0);
+    return snapshot?.lastSeq ?? 0;
   }
 
   async appendLog(id: string, entry: LogEntry): Promise<void> {
@@ -1130,7 +1131,6 @@ export class CloudStore implements Store {
     await this.objects.put(snapshotKey(id), Buffer.from(JSON.stringify(snapshot), "utf8"), {
       contentType: "application/json",
     });
-    await this.db.doc(canvasDoc(id)).set({ snapshotSeq: lastSeq }, { merge: true });
   }
 
   /** Write whatever is pending for this canvas, now. */

@@ -48,7 +48,7 @@ import { supportsQuestionnaires } from "@isocan/core";
 import { supportsDesignRequests } from "@isocan/core";
 import { DesignRequestClientError, designRequestOperation } from "./design-request-capability.ts";
 import { registerCanvasGroupContext } from "./canvas-group-context.ts";
-import { createReadStream, existsSync, readFileSync, statSync, promises as fs } from "node:fs";
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, promises as fs } from "node:fs";
 import os from "node:os";
 import { createHash } from "node:crypto";
 import path from "node:path";
@@ -2559,37 +2559,22 @@ export function registerRoutes(
    * build changes, a build change restarts the process, and a cache would be
    * a staleness bug in a feature whose entire job is saying what is current.
    */
-  let newsCache: { stamp: string; days: NewsResponse["days"]; summary: NewsResponse["days"] } | null = null;
+  // `WHATSNEW.md` ships with the build and only changes when the process
+  // restarts; parse it once at registration time (like `stampedShell`) so the
+  // route performs zero filesystem I/O per request.
+  const whatsNewPath = path.join(buildRoot(), "WHATSNEW.md");
+  const whatsNewRaw = existsSync(whatsNewPath) ? readFileSync(whatsNewPath, "utf8") : "";
+  const newsDays = news(whatsNewRaw);
+  const newsSummary = newsDays.map((d) => ({ day: d.day, title: d.title, items: [] }));
+  const newsStamp = whatsNewRaw.length > 0 ? createHash("sha256").update(whatsNewRaw).digest("hex").slice(0, 12) : "missing";
   app.get(NEWS_ROUTE, async (req, reply) => {
-    const filePath = path.join(buildRoot(), "WHATSNEW.md");
-    const st = await fs.stat(filePath).catch(() => null);
-    let days: NewsResponse["days"];
-    let summary: NewsResponse["days"];
-    let stamp = "missing";
-    if (!st) {
-      days = [];
-      summary = [];
-    } else {
-      stamp = `${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}`;
-      if (newsCache?.stamp !== stamp) {
-        const text = await fs.readFile(filePath, "utf8").catch(() => "");
-        const parsed = news(text);
-        newsCache = {
-          stamp,
-          days: parsed,
-          summary: parsed.map((d) => ({ day: d.day, title: d.title, items: [] })),
-        };
-      }
-      days = newsCache.days;
-      summary = newsCache.summary;
-    }
     const query = (req.query ?? {}) as Record<string, string | undefined>;
     const summaryOnly = query.summary === "1";
-    const etag = `W/"news-${summaryOnly ? "s-" : ""}${stamp}"`;
+    const etag = `W/"news-${summaryOnly ? "s-" : ""}${newsStamp}"`;
     reply.header("Cache-Control", "public, max-age=60");
     reply.header("ETag", etag);
     if (req.headers["if-none-match"] === etag) return reply.status(304).send();
-    return { days: summaryOnly ? summary : days } satisfies NewsResponse;
+    return { days: summaryOnly ? newsSummary : newsDays } satisfies NewsResponse;
   });
 
   app.get(PRESENCE_WHERE_ROUTE, async (req) => {
@@ -2650,11 +2635,13 @@ export function registerRoutes(
     const canvases: Record<string, string | null> = {};
     if (only !== null) {
       // Single-canvas lookup used by `useCanvasHome`: avoids scanning the whole
-      // home. On a single-home server (`!homes`), absent already means "here".
-      if (homes) {
-        const record = await store.canvasRecord(only);
+      // home. Match against the server's own assignment keys so untrusted query
+      // strings never reach `store.canvasRecord`; absent keys already mean "here".
+      const knownId = homes ? Object.keys(rows).find((id) => id === only) : undefined;
+      if (knownId) {
+        const record = await store.canvasRecord(knownId);
         if (record && await canvasDiscovery(req, { shelf: true })(record)) {
-          canvases[record.id] = rows[record.id] ?? null;
+          canvases[record.id] = rows[knownId] ?? null;
         }
       }
     } else {
@@ -5736,6 +5723,34 @@ function registerPages(
         })
       : null;
 
+  // Index the built `dist` tree once at startup so request handling never
+  // builds a filesystem path from `req.params["*"]` or runs `statSync` per hit.
+  type StaticEntry = { file: string; size: number; etag: string };
+  const staticIndex = new Map<string, StaticEntry>();
+  if (built) {
+    const walk = (dir: string, prefix: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        const key = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walk(full, key);
+        else if (entry.isFile()) {
+          const st = statSync(full);
+          staticIndex.set(key, {
+            file: full,
+            size: st.size,
+            etag: `W/"${st.size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`,
+          });
+        }
+      }
+    };
+    walk(dist, "");
+  }
+  const indexEntry = staticIndex.get("index.html") ?? null;
+  const stampedEtag =
+    stampedShell !== null && indexEntry
+      ? `W/"${Buffer.byteLength(stampedShell, "utf8").toString(16)}-${indexEntry.etag.split("-")[1]!}`
+      : "";
+
   /**
    * Is this daemon a PURE replica — a birth default set, and not one canvas of
    * its own?
@@ -5799,7 +5814,8 @@ function registerPages(
     return (await pureReplica()) ? birthHome : null;
   };
 
-  const send = (req: FastifyRequest, reply: FastifyReply, file: string) => {
+  const send = (req: FastifyRequest, reply: FastifyReply, entry: StaticEntry) => {
+    const { file, size } = entry;
     const types = STATIC_TYPES;
     /**
      * **An unknown extension falls through to `application/octet-stream`, and
@@ -5876,26 +5892,23 @@ function registerPages(
           ? "public, max-age=86400"
           : "no-cache",
     );
-    const st = statSync(file);
     const isStamped = stampedShell !== null && file === indexFile;
     if (!hashed) {
-      const size = isStamped ? Buffer.byteLength(stampedShell, "utf8") : st.size;
-      const etag = `W/"${size.toString(16)}-${Math.trunc(st.mtimeMs).toString(16)}"`;
+      const etag = isStamped ? stampedEtag : entry.etag;
       reply.header("ETag", etag);
       if (req.headers["if-none-match"] === etag) return reply.status(304).send();
     }
     if (isStamped) return reply.send(stampedShell);
-    if (COMPRESSIBLE_EXTS.has(ext) && st.size >= COMPRESS_MIN_BYTES && req.method !== "HEAD") {
+    const stream = createReadStream(file);
+    if (COMPRESSIBLE_EXTS.has(ext) && size >= COMPRESS_MIN_BYTES && req.method !== "HEAD") {
       const enc = pickEncoding(req.headers["accept-encoding"]);
       if (enc) {
         reply.header("Content-Encoding", enc);
         appendVary(reply, "Accept-Encoding");
-        return reply.send(
-          createReadStream(file).pipe(enc === "br" ? createBrotliCompress(BROTLI_OPTS) : createGzip({ level: 6 })),
-        );
+        return reply.send(stream.pipe(enc === "br" ? createBrotliCompress(BROTLI_OPTS) : createGzip({ level: 6 })));
       }
     }
-    return reply.send(createReadStream(file));
+    return reply.send(stream);
   };
 
   app.get("/*", async (req, reply) => {
@@ -5912,20 +5925,19 @@ function registerPages(
 
     // Built app files contain no canvas data. Serve them on a pure replica
     // too, so its explicitly local /public page can load its own app code.
-    const resolved = path.resolve(dist, url);
-    const staticFile = built && resolved.startsWith(`${dist}${path.sep}`) && url && existsSync(resolved) && statSync(resolved).isFile();
-    if (staticFile && resolved !== path.join(dist, "index.html")) return send(req, reply, resolved);
+    const staticEntry = built && url ? staticIndex.get(url) ?? null : null;
+    if (staticEntry && staticEntry.file !== indexFile) return send(req, reply, staticEntry);
     const home = pathname === "/public" || pathname === "/public/" ? null : await elsewhere(pathname);
     if (home !== null) return signpost(reply, req.headers.accept, home);
 
     // Nothing built to serve. A daemon with no `packages/web/dist` has always
     // answered the plain 404 its not-found handler answers; keep saying the
     // same sentence rather than inventing a second one.
-    if (!built) {
+    if (!built || !indexEntry) {
       return reply.status(404).send({ error: `not found: ${req.method} ${pathname}` });
     }
 
-    if (staticFile) return send(req, reply, resolved);
+    if (staticEntry) return send(req, reply, staticEntry);
     // The browser is badged on the PAGE LOAD, not on a round trip — the
     // desk's Scene 3 diagram is literal about it: `GET /p/7f3a… → web app +
     // Set-Cookie`. So the app is badged before its first fetch, and the
@@ -5973,7 +5985,7 @@ function registerPages(
         reply.header("Set-Cookie", badgeCookie(token, secure, framedRequest(req.headers)));
       }
     }
-    return send(req, reply, path.join(dist, "index.html")); // SPA fallback
+    return send(req, reply, indexEntry); // SPA fallback
   });
 }
 
