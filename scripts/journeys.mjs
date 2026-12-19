@@ -402,6 +402,35 @@ async function makeCanvas(rig, title) {
 }
 
 /**
+ * **Press a row of the open context menu by its words, through the submenus
+ * that hold it** — a real hover and a real press at each step.
+ *
+ * Since the simplification pass (#669, 7 Dec 2026) an item's menu keeps the
+ * agent's acts (Explain, Walk it as someone else…, Vary the copy…, Compare
+ * the copy…, Choose a voice…) under **Ask agent ›** and module rows (Crit with
+ * the room…) under **More ›**. The journeys looked for them at the top level
+ * and failed with "the item menu, offering …" from 8 Dec. `path` is the rows
+ * a person presses, in order: `["Ask agent", "Vary the copy…"]`.
+ */
+/** The item menu's rows that live under Ask agent › (`oneItemParts`, menuentries.tsx). */
+const ASK_AGENT = new Set(["Explain", "Walk it as someone else…", "Vary the copy…", "Compare the copy…", "Choose a voice…"]);
+const itemMenuPath = (label) => (ASK_AGENT.has(label) ? ["Ask agent", label] : [label]);
+
+async function pressMenuPath(b, path, what = path.join(" › "), ms = 4000) {
+  for (let i = 0; i < path.length; i++) {
+    const last = i === path.length - 1;
+    const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(path[i])}))`;
+    await until(b, `!!${row} && !${row}.disabled`, last ? what : `${what} (the ${path[i]} row)`, ms);
+    const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
+    await sleep(60);
+    await b.send("Input.dispatchMouseEvent", { type: "mousePressed", x: r.x, y: r.y, button: "left", buttons: 1, clickCount: 1 });
+    await b.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: r.x, y: r.y, button: "left", buttons: 0, clickCount: 1 });
+    if (!last) await sleep(200);
+  }
+}
+
+/**
  * `until`, and when it times out, where the page is and what it shows.
  *
  * "never became true: the canvas … to appear in the list" was the whole of
@@ -2975,11 +3004,8 @@ export const JOURNEYS = [
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-        await until(b, `!!${row}`, `the item menu, offering "${label}"`, 4000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        // Under Ask agent › since #669; a real hover and press at each step.
+        await pressMenuPath(b, itemMenuPath(label), `the item menu, offering "${label}"`, 4000);
       };
       const children = () => {
         const all = runCli("--canvas", id, "ls");
@@ -3068,11 +3094,8 @@ export const JOURNEYS = [
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-        await until(b, `!!${row} && !${row}.disabled`, `the item menu, offering "${label}"`, 4000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        // Under Ask agent › since #669; a real hover and press at each step.
+        await pressMenuPath(b, itemMenuPath(label), `the item menu, offering "${label}"`, 4000);
       };
       const voices = () => {
         const all = runCli("--canvas", id, "ls");
@@ -3199,11 +3222,7 @@ export const JOURNEYS = [
       await mouse("mouseMoved", at.x, at.y, "none");
       await mouse("mousePressed", at.x, at.y, "right");
       await mouse("mouseReleased", at.x, at.y, "right");
-      const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith("Compare the copy…"))`;
-      await until(b, `!!${row} && !${row}.disabled`, `the item menu, offering "Compare the copy…"`, 4000);
-      const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-      await mouse("mousePressed", r.x, r.y);
-      await mouse("mouseReleased", r.x, r.y);
+      await pressMenuPath(b, itemMenuPath("Compare the copy…"), `the item menu, offering "Compare the copy…"`, 4000);
       await until(b, `document.querySelectorAll("[data-copy-compare] .cc-col iframe").length === 3`, "the screen and its two voices drawn side by side", 15000);
 
       // The long heading is marked in its row, in the long voice's cell — and nowhere else.
@@ -3295,11 +3314,8 @@ export const JOURNEYS = [
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-        await until(b, `!!${row} && !${row}.disabled`, `the item menu, offering "${label}"`, 6000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        // Under Ask agent › since #669; a real hover and press at each step.
+        await pressMenuPath(b, itemMenuPath(label), `the item menu, offering "${label}"`, 6000);
       };
 
       await fromMenu(screens[0], "Choose a voice…");
@@ -5362,11 +5378,7 @@ export default async function act({ prompt, cli, cwd }) {
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim() === "Explain")`;
-        await until(b, `!!${row}`, `the item menu, offering "Explain"`, 4000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        await pressMenuPath(b, itemMenuPath("Explain"), `the item menu, offering "Explain"`, 4000);
         await until(b, `!!${panel}?.querySelector('[data-explain-section="how"] li')`, "the Explain panel, with how it got here", 10_000);
 
         // Beside the canvas, not over it: the canvas still drawn, the panel on the right.
@@ -5420,6 +5432,9 @@ export default async function act({ prompt, cli, cwd }) {
         await rig.click("[data-explain-rationale]", "Copy as rationale");
         await until(b, `fetch('/api/projects/${id}/canvas', {headers:{'x-isocan-features':'canvas-groups-v4'}}).then(r => r.json()).then(r => Object.values(r.canvas.items).some(i => i.title === "Why “Checkout” looks like this"))`, "the rationale note on the canvas", 10_000);
         if (Object.keys(JSON.parse(await served(id))[0]).length !== items + 1) throw new Error("Copy as rationale wrote more than one item");
+        // Kit's comment toasts sit over the panel's corner (toasts are above
+        // panels on purpose; proactive-walk proves it); dismiss them, as a person would.
+        while (await b.ev(`!!document.querySelector('.toast-close')`)) await rig.click(".toast-close", "a toast's close button");
         await rig.click(".explain-close", "the panel's close");
 
         // 6. Kit dismissed: Critique is off, and the panel says why; the history stands.
@@ -5966,7 +5981,8 @@ export default async function act({ prompt, cli, cwd }) {
         await mouse("mouseReleased", "right");
         await sleep(500);
         const menuText = await b.ev(`[...document.querySelectorAll('.context-menu [role=menuitem]')].map(e => e.textContent.trim()).join(' | ')`);
-        await rig.clickText(".context-menu [role=menuitem]", "Crit with the room", `Crit with the room… in Home's menu (it offers: ${menuText})`);
+        // A module's row: under More › since #669.
+        await pressMenuPath(b, ["More", "Crit with the room"], `Crit with the room… in Home's menu (it offers: ${menuText})`);
         await until(b, `!!document.querySelector('[data-critics-room] [data-critic-add="reductionist"]')`, "Critics in the room with the starter lenses", 15_000);
         await rig.click('[data-critic-add="reductionist"]', "The Reductionist");
         await until(b, `!!document.querySelector('[data-critic="the-reductionist"]')`, "The Reductionist on the canvas", 15_000);
@@ -6156,7 +6172,7 @@ export default async function act({ prompt, cli, cwd }) {
           await mouse("mouseReleased", "right");
           await sleep(500);
           const menuText = await b.ev(`[...document.querySelectorAll('.context-menu [role=menuitem]')].map(e => e.textContent.trim()).join(' | ')`);
-          await rig.clickText(".context-menu [role=menuitem]", "Walk it as someone else", `Walk it as someone else… in the group's menu (it offers: ${menuText})`);
+          await pressMenuPath(b, ["Ask agent", "Walk it as someone else"], `Walk it as someone else… in the group's menu (it offers: ${menuText})`);
           await until(b, `!!${panel}`, "the walk panel", 15_000);
         };
         await openMenu();
@@ -6236,8 +6252,16 @@ export default async function act({ prompt, cli, cwd }) {
         // by pressing them for real, and only where one actually lies over the
         // open panel — otherwise the presses prove nothing about the layers.
         await until(b, `!!document.querySelector('.toast-close')`, "the walkers' pins to arrive as toasts", 15_000);
-        const overPanel = JSON.parse(await b.ev(`JSON.stringify((() => { const p = ${panel}.getBoundingClientRect(); return [...document.querySelectorAll('.toast-close')].map((c) => { const r = c.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; return x > p.left && x < p.right && y > p.top && y < p.bottom; }); })())`));
-        if (!overPanel.some(Boolean)) throw new Error(`no toast's close button lies over the open walk panel, so pressing them no longer proves the toasts sit above it: ${JSON.stringify(overPanel)}`);
+        // Since 76d15ea24 (10 Nov) the walk panel stands 60px in from the
+        // right edge, so the toasts' close buttons sit in that strip and no
+        // longer over the panel, though the toasts themselves still do. So the
+        // layer is proved by the same hit test a press makes, at a point of
+        // each toast that lies over the panel: the browser must say the toast
+        // is on top there. Then the closes are pressed for real, as before.
+        const overPanel = JSON.parse(await b.ev(`JSON.stringify((() => { const p = ${panel}.getBoundingClientRect(); return [...document.querySelectorAll('.toast')].map((t) => { const r = t.getBoundingClientRect(); const l = Math.max(r.left, p.left), rt = Math.min(r.right, p.right), tp = Math.max(r.top, p.top), bt = Math.min(r.bottom, p.bottom); if (rt - l < 4 || bt - tp < 4) return null; const top = document.elementFromPoint((l + rt) / 2, (tp + bt) / 2); return t.contains(top) ? "toast" : (top ? (top.className?.toString?.() || top.tagName) : "nothing"); }); })())`));
+        if (!overPanel.some((o) => o !== null)) throw new Error(`no toast lies over the open walk panel, so nothing here proves the toasts sit above it: ${JSON.stringify(overPanel)}`);
+        const covered = overPanel.filter((o) => o !== null && o !== "toast");
+        if (covered.length) throw new Error(`a toast over the open walk panel is covered by ${covered.join(", ")} — the panel sits above the toasts`);
         // What traps the toasts, named, when one is covered: every ancestor that makes a stacking context.
         const traps = await b.ev(`(() => { const out = []; for (let el = document.querySelector('.toasts')?.parentElement; el && el !== document.documentElement; el = el.parentElement) { const s = getComputedStyle(el); const why = [s.position === 'fixed' || s.position === 'sticky' ? 'position: ' + s.position : '', s.zIndex !== 'auto' && s.position !== 'static' ? 'z-index: ' + s.zIndex : '', s.isolation === 'isolate' ? 'isolation' : '', s.transform !== 'none' ? 'transform' : '', s.filter !== 'none' ? 'filter' : '', /paint|layout|strict|content/.test(s.contain) ? 'contain: ' + s.contain : '', s.opacity !== '1' ? 'opacity' : ''].filter(Boolean); if (why.length) out.push((el.className || el.tagName) + ' (' + why.join(', ') + ')'); } return out.join('; ') || 'none'; })()`);
         while (await b.ev(`!!document.querySelector('.toast-close')`)) {
@@ -6528,17 +6552,21 @@ export default async function act({ prompt, cli, cwd }) {
       await rig.go("/");
       await until(rig.b, `!!document.querySelector(".who-btn")`, "your face on the canvas list");
       await rig.click(".who-btn", "your face");
-      await until(
-        rig.b,
-        `[...document.querySelectorAll(".identity-action")].some(e => e.textContent.trim().startsWith("Model keys"))`,
-        "the identity menu to offer Model keys… under This machine",
-      );
       // The menu scrolls inside its popover (it is taller than a laptop's
       // window); a person scrolls to the row, so the journey does too.
       const reach = (selector, text) =>
         rig.b.ev(`([...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim().startsWith(${JSON.stringify(text)}))?.scrollIntoView({ block: "center" }), true)`);
-      await reach(".identity-action", "Model keys");
-      await rig.clickText(".identity-action", "Model keys", "Model keys…");
+      // Since #669 (7 Dec 2026) the keys live in Settings: the identity
+      // menu's Settings… › API keys › Manage keys… opens the same panel.
+      await until(
+        rig.b,
+        `[...document.querySelectorAll(".identity-action")].some(e => e.textContent.trim().startsWith("Settings"))`,
+        "the identity menu to offer Settings…",
+      );
+      await reach(".identity-action", "Settings");
+      await rig.clickText(".identity-action", "Settings", "Settings…");
+      await rig.clickText(".shell-settings-nav-btn", "API keys", "Settings' API keys");
+      await rig.clickText(".shell-settings-main button", "Manage keys", "Manage keys…");
       const row = '.keys-row[data-provider="anthropic"]';
       await until(rig.b, `!!document.querySelector(${JSON.stringify(row)})`, "the Anthropic row in the keys panel");
       const before = await rig.b.ev(`document.querySelector(${JSON.stringify(row + " .keys-state")})?.textContent ?? ""`);
