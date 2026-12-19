@@ -375,6 +375,8 @@ export class Engine {
   private actorsRuntime: Promise<ActorsRuntime> | null = null;
   /** When `actorsRuntime` was last checked against `store.tipActorsSeq()`. */
   private actorsCheckedAt = 0;
+  /** In-flight `tipActorsSeq()` check so concurrent callers share one read. */
+  private actorsTipCheck: Promise<number> | null = null;
   private writers = new WriterChains();
   private listeners = new Set<EventListener>();
   private colorListeners = new Set<(colors: ActorColors, actorId: string) => void>();
@@ -580,15 +582,32 @@ export class Engine {
     return this.store.listCanvases();
   }
 
-  async getSnapshot(canvasId: string): Promise<CanvasSnapshotResponse> {
-    const runtime = await this.runtime(canvasId);
+  async getSnapshot(canvasId: string, opts?: { freshActors?: boolean }): Promise<CanvasSnapshotResponse> {
+    const [runtime, { registry }] = await Promise.all([
+      this.runtime(canvasId),
+      this.actors(opts?.freshActors ?? true),
+    ]);
     return {
       project: runtime.state.project,
       canvas: runtime.state.canvas,
       lastSeq: runtime.lastSeq,
-      colors: await this.actorColors(),
-      names: await this.actorNames(),
-      joined: await this.actorJoins(),
+      colors: actorColors(registry),
+      names: actorNames(registry),
+      joined: actorJoins(registry),
+    };
+  }
+
+  /**
+   * Combined actor display maps for hot presence-roster broadcasts, reusing the
+   * 1-second `actors()` freshness window instead of issuing three separate
+   * `tipActorsSeq()` reads per cursor tick.
+   */
+  async actorRosterSummary(): Promise<{ colors: ActorColors; names: ActorNames; joined: ActorJoins }> {
+    const { registry } = await this.actors(false);
+    return {
+      colors: actorColors(registry),
+      names: actorNames(registry),
+      joined: actorJoins(registry),
     };
   }
 
@@ -673,8 +692,8 @@ export class Engine {
   /** Actor id → "agent" for everyone whose last claim came from a harness
    *  that is not a person's — recorded at claim time, so it outlives the
    *  session (`core/claims.ts` `actorKinds`). */
-  async actorKinds(): Promise<ActorKinds> {
-    const { registry } = await this.actors(true);
+  async actorKinds(fresh = true): Promise<ActorKinds> {
+    const { registry } = await this.actors(fresh);
     return actorKinds(registry);
   }
 
@@ -3009,7 +3028,13 @@ export class Engine {
     this.actorsCheckedAt = now;
     let tip: number;
     try {
-      tip = await this.store.tipActorsSeq();
+      if (!this.actorsTipCheck) {
+        const check = this.store.tipActorsSeq().finally(() => {
+          if (this.actorsTipCheck === check) this.actorsTipCheck = null;
+        });
+        this.actorsTipCheck = check;
+      }
+      tip = await this.actorsTipCheck;
     } catch {
       return runtime;
     }

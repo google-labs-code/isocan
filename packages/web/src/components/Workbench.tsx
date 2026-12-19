@@ -37,7 +37,7 @@ import { MainThreadBody } from "./MainThreadPanel.tsx";
 import { WbFiles } from "./WbFiles.tsx";
 import { AgentRowView } from "./AgentRow.tsx";
 import { SectionResizer, useSectionHeight } from "./SectionResizer.tsx";
-import { moduleInspectorsFor } from "../modules.ts";
+import { loadExperiments, moduleInspectorsFor } from "../modules.ts";
 import { useWebHost } from "../lib/modulehost.ts";
 import { readBlobText } from "../lib/api.ts";
 import { isTyping } from "../lib/keys.ts";
@@ -119,6 +119,11 @@ export function Workbench({
   // The generation is read so a runtime module's inspector arrives.
   const openItem = useCanvasStore((s) => (itemId ? (s.canvas?.items[itemId] ?? null) : null));
   useUiStore((s) => s.modulesGeneration);
+  useEffect(() => {
+    if (useUiStore.getState().experiments.length > 0) {
+      void loadExperiments({ full: true });
+    }
+  }, []);
   const inspectors = openItem ? moduleInspectorsFor(itemKind(openItem), openItem) : [];
   /* An inspector can change what it inspects now (#156) — the point of the
      slot, and the thing it could not do until there was a host. */

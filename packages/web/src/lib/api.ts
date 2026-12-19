@@ -607,8 +607,9 @@ export function putSeen(canvasId: string, seq: number, actorId: string): Promise
  * answer, and why an unreachable daemon is not an obstacle to opening a canvas
  * this tab already holds offline.
  */
-export function fetchHomes(): Promise<HomesResponse> {
-  return request("GET", HOMES_ROUTE);
+export function fetchHomes(canvasId?: string): Promise<HomesResponse> {
+  const url = canvasId ? `${HOMES_ROUTE}?canvasId=${encodeURIComponent(canvasId)}` : HOMES_ROUTE;
+  return request("GET", url);
 }
 
 /**
@@ -625,8 +626,8 @@ export function fetchPresenceWhere(signal?: AbortSignal): Promise<PresenceWhereR
 
 /** What changed, for the person using this — see `NEWS_ROUTE`. Open, because
  *  it is release notes. */
-export function fetchNews(): Promise<NewsResponse> {
-  return request("GET", NEWS_ROUTE);
+export function fetchNews(summary = false): Promise<NewsResponse> {
+  return request("GET", summary ? `${NEWS_ROUTE}?summary=1` : NEWS_ROUTE);
 }
 
 /**

@@ -408,7 +408,7 @@ export function PromptPill({
     setEnablingVoice(true);
     autoStartVoiceRef.current = true;
     useUiStore.getState().setExperiment("modules.talk", true);
-    void loadExperiments().finally(() => {
+    void loadExperiments({ full: ["modules.talk"] }).finally(() => {
       setEnablingVoice(false);
     });
   }, [clearTimers, composerOffered.length, updateFolded]);

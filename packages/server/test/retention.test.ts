@@ -281,4 +281,11 @@ describe("stampHtmlShell", () => {
       '<!doctype html><html lang="en" data-sso="true" data-notice="Confidential &amp; &lt;internal&gt; &quot;$&amp;&quot; only No external data."><head></head><body></body></html>',
     );
   });
+
+  it("stamps data-single-home when singleHome is true", () => {
+    expect(stampHtmlShell(base, { sso: false, singleHome: true })).toBe(
+      '<!doctype html><html lang="en" data-single-home="true"><head></head><body></body></html>',
+    );
+    expect(stampHtmlShell(base, { sso: false, singleHome: false })).toBe(base);
+  });
 });

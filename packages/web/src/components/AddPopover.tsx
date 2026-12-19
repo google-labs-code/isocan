@@ -30,6 +30,7 @@ import {
   addableKind,
   addableWords,
   ago,
+  canvasUrl,
   docFilenameFrom,
   googleDocId,
   normalizeSiteUrl,
@@ -173,7 +174,6 @@ export function AddPopover({ canvasId, actor, onFiles }: { canvasId: string; act
   async function placeCanvas(target: { id: string; title: string; origin?: string | null }) {
     if (inherit) {
       const { automaticSource } = await import("../lib/personal.ts");
-      const { canvasUrl } = await import("@isocan/core");
       const access = await automaticSource(target.id, canvasUrl(target.origin ?? window.location.origin, target.id), canvasId);
       if (access.kind !== "ordinary") throw new Error(access.refused);
     }
