@@ -412,6 +412,40 @@ async function makeCanvas(rig, title) {
  * and failed with "the item menu, offering …" from 8 Dec. `path` is the rows
  * a person presses, in order: `["Ask agent", "Vary the copy…"]`.
  */
+/**
+ * **The whole canvas on screen, from the zoom rail.** The `.zoom-pct` menu
+ * ("Zoom to Fit", "Zoom to 100%", "Zoom to Selection") went with the OS1
+ * vertical zoom rail (#672, 7 Dec 2026): + / − / Fit view, and the rest is
+ * in ⌘K under View, where `launcher` proves it.
+ */
+async function fitView(rig) {
+  await rig.click('.zoom-btn[aria-label="Fit view"]', "the zoom rail's Fit view");
+  await sleep(800);
+}
+
+/** Run one ⌘K action by its exact name, as a person would: open, type, Enter. */
+async function launch(rig, name) {
+  await rig.press("k", { meta: true });
+  await until(rig.b, `!!document.querySelector(".palette")`, "the launcher to open");
+  await rig.type(name.toLowerCase());
+  await until(rig.b, `document.querySelector(".palette-row")?.textContent.trim().startsWith(${JSON.stringify(name)})`, `${name} at the top of the launcher`);
+  await rig.press("Enter");
+  await until(rig.b, `!document.querySelector(".palette")`, "the launcher to close");
+}
+
+/**
+ * **The Chat, opened as a person opens it: ⌘J.** Since the OS1 shell (#672,
+ * 7 Dec 2026) a canvas whose Chat was never chosen opens collapsed, wide,
+ * with the floating PromptPill — and opens the docked Chat by itself only
+ * once a main thread has messages. The journeys that type into the Chat
+ * waited for `.main-panel` that a fresh canvas no longer draws.
+ */
+async function openChat(rig) {
+  if (await rig.b.ev(`!!document.querySelector(".main-panel")`)) return;
+  await rig.press("j", { meta: true });
+  await until(rig.b, `!!document.querySelector(".main-panel")`, "⌘J to open the Chat");
+}
+
 /** The item menu's rows that live under Ask agent › (`oneItemParts`, menuentries.tsx). */
 const ASK_AGENT = new Set(["Explain", "Walk it as someone else…", "Vary the copy…", "Compare the copy…", "Choose a voice…"]);
 const itemMenuPath = (label) => (ASK_AGENT.has(label) ? ["Ask agent", label] : [label]);
@@ -3795,9 +3829,7 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 2. Right-click the screen → Critique with… → both. Adding a card
         // glided the camera to it, so first the whole canvas, as a person would.
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         const centre = await b.ev(`(() => { const r = document.querySelector('.item[data-item-id="${screen}"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.6) }; })()`);
         const mouse = (type, button) => b.send("Input.dispatchMouseEvent", { type, x: centre.x, y: centre.y, button, buttons: type === "mousePressed" ? (button === "right" ? 2 : 1) : 0, clickCount: 1 });
         await mouse("mousePressed", "left");
@@ -3806,7 +3838,8 @@ export default async function act({ prompt, cli, cwd }) {
         await mouse("mouseReleased", "right");
         await sleep(500);
         const menuText = await b.ev(`[...document.querySelectorAll('.context-menu [role=menuitem]')].map(e => e.textContent.trim()).join(' | ')`);
-        await rig.clickText(".context-menu [role=menuitem]", "Critique with", `Critique with… in the screen's menu (it offers: ${menuText})`);
+        // A module's row: under More › since #669.
+        await pressMenuPath(b, ["More", "Critique with"], `Critique with… in the screen's menu (it offers: ${menuText})`);
         await until(b, `document.querySelectorAll('.crit-pick input[type=checkbox]').length === 2`, "both critics offered", 10_000);
         await b.ev(`(() => { document.querySelectorAll('.crit-pick label.crit-row').forEach((l, i) => l.setAttribute('data-crit', String(i))); return true; })()`);
         await rig.click('label[data-crit="0"] input', "the first critic's box");
@@ -4041,8 +4074,10 @@ export default async function act({ prompt, cli, cwd }) {
         return at;
       };
       /** A row of the item menu, pressed for real — after a real right-click on `at`. */
-      const menuRow = async (at, label) => {
+      const menuRow = async (at, label, via = null) => {
         await press(at, { button: "right" });
+        // A module's row on one item is under More › since #669.
+        if (via) return pressMenuPath(b, [via, label], `the item menu, offering "${label}" under ${via} ›`, 5000);
         const row = `[...document.querySelectorAll(".context-menu [role=menuitem], .context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
         try {
           await until(b, `!!${row}`, `the item menu, offering "${label}"`, 5000);
@@ -4091,18 +4126,14 @@ export default async function act({ prompt, cli, cwd }) {
         await b.send("Page.navigate", { url: address });
         await sleep(2500);
         for (const itemId of [circle, wheat, wordmark]) await until(b, `!!document.querySelector('.item[data-item-id="${itemId}"]')`, "the logo's three SVGs on Maya's canvas", 20_000);
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
 
         // 1. Three SVGs, selected by real presses: the wheat, then ⇧ the circle on its rim and the wordmark.
         const selectLogo = async () => {
           const seen = [];
           const selected = () => b.ev(`[...document.querySelectorAll(".item.selected")].map((e) => e.dataset.itemId).join(",")`);
           // The whole canvas first: adding a motion glides the camera to it.
-          await rig.click(".zoom-pct", "the zoom menu");
-          await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-          await sleep(800);
+          await fitView(rig);
           if (await selected()) {
             const bare = await openSpot(rig);
             await press(bare);
@@ -4185,6 +4216,7 @@ export default async function act({ prompt, cli, cwd }) {
         await until(b, `!!document.querySelector('.item[data-item-id="${spoken.id}"]')`, "Kit's motion on Maya's canvas", 20_000);
 
         // 2. "Slower wheat, and less sway", in the Chat: Kit edits its spec into a version.
+        await openChat(rig);
         await until(b, `!!document.querySelector(".main-panel .mention-input")`, "the Chat's composer", 20_000);
         await sleep(1500);
         await rig.click(".main-panel .mention-input", "the Chat's composer");
@@ -4198,9 +4230,7 @@ export default async function act({ prompt, cli, cwd }) {
         if (stalk.channels.rotate.wave.amp !== 1.5 || stalk.channels.scale.keys[1].t <= 1.5) throw new Error(`the new version is not slower with less sway: ${JSON.stringify(stalk)}`);
 
         // 2b. Scrub to about 1.2 s, by a real press on the scrubber inside the motion's frame.
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         await press(await pointOn(spoken.id, 0.5, 0.05));
         await until(b, `!!document.querySelector('.item[data-item-id="${spoken.id}"].selected')`, "Kit's motion selected", 4000);
         await rig.click(`.item[data-item-id="${spoken.id}"] button[aria-label="Enter item"]`, "Enter, on the motion");
@@ -4271,7 +4301,7 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 3. Render movie… → MP4, 1080 × 1080, 60 fps, 6 s.
         await press(await pointOn(spoken.id, 0.5, 0.05));
-        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…");
+        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…", "More");
         await until(b, `!!document.querySelector("[data-motion-render-go]")`, "the Render movie dialog", 10_000);
         await b.ev(`(() => { const i = [...document.querySelectorAll("[data-motion-render] input[type=number]")][1]; i.setAttribute("data-journey-seconds", ""); return true; })()`);
         await rig.click("[data-journey-seconds]", "the Seconds field");
@@ -4314,11 +4344,9 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 3b. Render movie… → WebM (motion phase 3): the format picked by a
         // real press, the rest as the dialog offers it — the motion's own length.
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         await press(await pointOn(spoken.id, 0.5, 0.05));
-        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…");
+        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…", "More");
         await until(b, `!!document.querySelector("[data-motion-format=webm]")`, "the Render movie dialog, with its formats", 10_000);
         await rig.click("[data-motion-format=webm]", "the WebM format");
         await until(b, `document.querySelector("[data-motion-format=webm]").checked && /^Render WebM$/.test(document.querySelector("[data-motion-render-go]").textContent)`, "WebM picked, and the button saying so", 3000);
@@ -4474,7 +4502,9 @@ export default async function act({ prompt, cli, cwd }) {
       try {
         await b.ev(`(() => { localStorage.removeItem("isocan.chatAt"); return true; })()`);
         const id = await makeCanvas(rig, "Chat bar journey");
-        // Today's dock, exactly: a never-chosen canvas opens with the Chat on the left.
+        // A never-chosen canvas opens with the Chat collapsed since #672;
+        // ⌘J opens it, and where it opens is the left dock.
+        await openChat(rig);
         await until(b, `[...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar")) && !document.querySelector(".chat-bar")`, "the Chat docked on the left");
         await shot("left");
         const leftTx = await tx();
@@ -4877,6 +4907,7 @@ export default async function act({ prompt, cli, cwd }) {
         const chatText = () => b.ev(`document.querySelector(".main-panel .main-msgs")?.textContent ?? ""`);
 
         // 1. /goodnight, in the Chat: Kit opens with what it read.
+        await openChat(rig);
         await rig.click(".main-panel form textarea", "the Chat's input");
         await rig.type("/goodnight long day, the basket bugs me");
         await rig.press("Enter");
@@ -4885,6 +4916,7 @@ export default async function act({ prompt, cli, cwd }) {
         if (!/Left open:.*Should the empty basket suggest a loaf\?/.test(opener)) throw new Error(`the opener does not say what is left open: ${opener.slice(-600)}`);
 
         // 2. She steers, naming Checkout; Kit restates the plan.
+        await openChat(rig);
         await rig.click(".main-panel form textarea", "the Chat's input");
         await rig.type("rework the checkout screen too, pickup first");
         await rig.press("Enter");
@@ -4907,9 +4939,7 @@ export default async function act({ prompt, cli, cwd }) {
           return f.top >= s.bottom && Math.abs(f.left - s.left) < 2;
         })()`);
         if (!under) throw new Error("the promised frame does not hang beneath the Basket");
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         const noteShot = await shot("note-and-frame");
 
         // 3b. No note covers anything (the 33% screenshot, 14 Oct 2026): each
@@ -4933,9 +4963,9 @@ export default async function act({ prompt, cli, cwd }) {
           if (hits.out.length) throw new Error(`a note covers something at ${at}: ${hits.out.join("; ")}`);
         };
         const zoomTo = async (label, outs) => {
-          await rig.click(".zoom-pct", "the zoom menu");
-          await rig.clickText(".zoom-menu-row", label, label);
-          for (let i = 0; i < outs; i++) await rig.click('.zoom-step[title="Zoom out"]', "zoom out");
+          if (label === "Zoom to Fit") await fitView(rig);
+          else await launch(rig, { "Zoom to Selection": "Zoom to selection", "Zoom to 100%": "Actual size" }[label]);
+          for (let i = 0; i < outs; i++) await rig.click('.zoom-btn[aria-label="Zoom out"]', "zoom out");
           await sleep(600);
         };
         const themed = async (name) => {
@@ -4994,6 +5024,7 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 6. Kit dismissed: a second goodnight promises nothing, and says why.
         runCli("--canvas", id, "rc", "remove", "Kit");
+        await openChat(rig);
         await rig.click(".main-panel form textarea", "the Chat's input");
         await rig.type("/goodnight again");
         await rig.press("Enter");
@@ -6357,6 +6388,8 @@ export default async function act({ prompt, cli, cwd }) {
         await b.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
         await b.ev(`(() => { localStorage.clear(); return true; })()`);
         await b.send("Page.navigate", { url: address });
+        await until(b, `!!document.querySelector(".world")`, "Maya's canvas", 20_000);
+        await openChat(rig);
         await until(b, `!!document.querySelector(".main-panel .mention-input")`, "the Chat's composer for Maya", 20_000);
         await until(b, `fetch('/api/projects/${id}/sessions', ${FEATURES}).then(r => r.ok ? r.json() : []).then(s => s.some(x => x.actor.id === "usr_pw_kit" && (x.status ?? "").includes("waiting")))`, "Kit's park to show as waiting", 20_000).catch(async (err) => {
           throw new Error(`${err.message}: ${await b.ev(`fetch('/api/projects/${id}/sessions', ${FEATURES}).then(r => r.text())`)} / wait said: ${woke.slice(0, 300)}`);
@@ -6441,6 +6474,12 @@ export default async function act({ prompt, cli, cwd }) {
     what: "Cmd-K opens, filters, and actually does the thing",
     async run(rig) {
       await makeCanvas(rig, "Launcher journey");
+      // The zoom percentage is no longer printed on the canvas (the OS1 zoom
+      // rail, #672): it is the world's own --scale. Zoomed in first, so
+      // Actual size has something to undo.
+      const scale = () => rig.b.ev(`parseFloat(getComputedStyle(document.querySelector(".world")).getPropertyValue("--scale"))`);
+      await rig.click('.zoom-btn[aria-label="Zoom in"]', "the zoom rail's Zoom in");
+      await until(rig.b, `Math.abs(parseFloat(getComputedStyle(document.querySelector(".world")).getPropertyValue("--scale")) - 1) > 0.05`, "Zoom in to leave 100%");
       await rig.press("k", { meta: true });
       await until(rig.b, `!!document.querySelector(".palette")`, "the launcher to open");
       const groups = await rig.b.ev(
@@ -6459,12 +6498,11 @@ export default async function act({ prompt, cli, cwd }) {
         "the list to narrow to one row",
       );
       await rig.press("Enter");
-      const done = await rig.b.ev(`(() => ({
-        closed: !document.querySelector(".palette"),
-        zoom: (document.body.innerText.match(/(\\d+)%/) || [])[1] ?? null,
-      }))()`);
-      if (!done.closed) throw new Error("the launcher stayed open after running something");
-      if (done.zoom !== "100") throw new Error(`Actual size did not zoom to 100% (got ${done.zoom})`);
+      const closed = await rig.b.ev(`!document.querySelector(".palette")`);
+      if (!closed) throw new Error("the launcher stayed open after running something");
+      await sleep(600); // the camera glides
+      const zoom = Math.round((await scale()) * 100);
+      if (zoom !== 100) throw new Error(`Actual size did not zoom to 100% (got ${zoom}%)`);
     },
   },
   {
