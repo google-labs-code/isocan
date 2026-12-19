@@ -21,7 +21,7 @@ import { useUiStore } from "../stores/uiStore.ts";
 import { dismissNotice, useUnreadStore, type CommentNotice } from "../stores/unreadStore.ts";
 import { centerOn, threadWorldPos } from "../lib/viewport.ts";
 import { actorColorIn, useActorColors } from "../lib/colors.ts";
-import { openMainPanel } from "./MainThreadPanel.tsx";
+import { openMainPanel } from "./mainthread-helpers.tsx";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
 import { useActorMarks } from "../lib/marks.ts";
 

@@ -1,0 +1,58 @@
+/* Minimap SVG panel styles — moved beside `MinimapPanel.tsx` so a folded
+   minimap (the default) does not ship these rules in the entry stylesheet. */
+.minimap-item { fill: var(--chip-line); transition: fill 0.1s ease; }
+.minimap.lit .minimap-item { fill: var(--kind-other); }
+.minimap.lit .minimap-item[data-family="made"] { fill: var(--kind-made); }
+.minimap.lit .minimap-item[data-family="brought"] { fill: var(--kind-brought); }
+.minimap-item.peeked, .minimap.lit .minimap-item.peeked { fill: var(--accent); }
+.minimap.lit .minimap-item.spot { fill: var(--accent); stroke: var(--ink); stroke-width: 1.5px; }
+.minimap.lit:has(.spot) .minimap-item:not(.spot):not(.peeked) { opacity: 0.35; }
+@media (prefers-reduced-motion: reduce) { .minimap-item { transition: none; } }
+
+.minimap-panel {
+  pointer-events: auto;
+  transform-origin: 0 100%;
+  transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.3, 1), opacity 0.18s ease;
+}
+.minimap-dock.folded .minimap-panel {
+  transform: translateY(12px) scale(0.82);
+  opacity: 0;
+  pointer-events: none;
+}
+.minimap {
+  display: block;
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-filter);
+  backdrop-filter: var(--glass-filter);
+  border: 1px solid var(--glass-border); border-radius: 6px;
+  box-shadow: var(--shadow-glass);
+  cursor: pointer;
+}
+.minimap-fold {
+  position: absolute; right: 6px; top: 6px; z-index: 1;
+  width: 20px; height: 20px; padding: 0; line-height: 1;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--glass); border: 1px solid var(--glass-border); border-radius: 7px;
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  backdrop-filter: blur(12px) saturate(1.3);
+  color: var(--ink-muted); font-size: 12px;
+  opacity: 0; transition: opacity 0.14s ease;
+}
+.minimap-dock:hover .minimap-fold { opacity: 1; }
+.minimap-fold:hover { color: var(--ink); border-color: var(--accent); }
+.canvas-page.camera-moving .minimap {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .minimap-panel { transition-duration: 0.01ms; }
+}
+.minimap-dot { stroke: var(--card); }
+.minimap-dot.followed { stroke: var(--accent); }
+.minimap-viewport { stroke: var(--accent); }
+.minimap-dot.working { animation: dot-pulse 1.6s ease-in-out infinite; }
+.minimap-dot.quiet { opacity: 0.55; }
+@keyframes dot-pulse {
+  0%, 100% { r: 3; }
+  50% { r: 4.5; }
+}

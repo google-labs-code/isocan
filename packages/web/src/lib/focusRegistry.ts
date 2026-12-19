@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-import type { ComponentType } from "react";
+import { Suspense, createElement, lazy, type ComponentType } from "react";
 import {
   DESIGN_SYSTEM_ROLE,
   isDesignSystem,
+  isDrawingItem,
   nodeCapabilitiesFor,
   visualFaceOf,
   type FocusFacts,
@@ -26,17 +27,55 @@ import {
   type ModuleFocus,
 } from "@isocan/core";
 import { moduleFocusFor } from "../modules.ts";
-import { imageFocusFacet } from "../components/ImageFocus.tsx";
-import { designSystemFocusFacet } from "../components/DesignSystemFocus.tsx";
-import { screenFocusFacet } from "../components/ScreenFocus.tsx";
 
 /** A React-concrete `ModuleFocus` facet registered by a built-in studio or loaded module. */
 export type FocusFacetRecord = ModuleFocus<ComponentType<FocusFacts>, ComponentType<FocusFacts>>;
 
+function lazyFocus(load: () => Promise<{ default: ComponentType<FocusFacts> }>): ComponentType<FocusFacts> {
+  const Inner = lazy(load);
+  return function LazyFocusView(facts: FocusFacts) {
+    return createElement(Suspense, { fallback: null }, createElement(Inner, facts));
+  };
+}
+
 const BUILTIN_FACETS: FocusFacetRecord[] = [
-  imageFocusFacet,
-  designSystemFocusFacet,
-  screenFocusFacet,
+  {
+    id: "builtin.image",
+    priority: 0,
+    matches: (item, version) => !isDrawingItem(item) && visualFaceOf(version).mimeType.startsWith("image/"),
+    view: lazyFocus(() => import("../components/ImageFocus.tsx").then((m) => ({ default: m.imageFocusFacet.view! }))),
+    edit: lazyFocus(() => import("../components/ImageFocus.tsx").then((m) => ({ default: m.imageFocusFacet.edit! }))),
+    agentPrompts: [
+      { label: "Remove background", prompt: "Create a new version of this image with a clean transparent background." },
+      { label: "Generate variant", prompt: "Generate a fresh visual variation of this image keeping the same composition." },
+      { label: "Describe alt text", prompt: "Write concise, accurate accessibility alt text and metadata for this image." },
+    ],
+  },
+  {
+    id: "builtin.design-system",
+    priority: 5,
+    matches: (item) => isDesignSystem(item) || item.properties?.role === DESIGN_SYSTEM_ROLE,
+    view: lazyFocus(() => import("../components/DesignSystemFocus.tsx").then((m) => ({ default: m.designSystemFocusFacet.view! }))),
+    edit: lazyFocus(() => import("../components/DesignSystemFocus.tsx").then((m) => ({ default: m.designSystemFocusFacet.edit! }))),
+    agentPrompts: [
+      { label: "Audit AA contrast", prompt: "Audit all color token pairs for WCAG AA contrast and fix any failures." },
+      { label: "Tighten type scale", prompt: "Refine the typography scale and hierarchy for stronger visual rhythm." },
+      { label: "Add dark palette", prompt: "Propose a cohesive dark-surface token set that preserves brand voice." },
+    ],
+  },
+  {
+    id: "builtin.screen",
+    priority: 0,
+    matches: (item, version) =>
+      !isDesignSystem(item) && item.properties?.role !== DESIGN_SYSTEM_ROLE && visualFaceOf(version).mimeType === "text/html",
+    // No `view`: HTML screens render full bleed in View; viewport/state tools live in Edit.
+    edit: lazyFocus(() => import("../components/ScreenFocus.tsx").then((m) => ({ default: m.screenFocusFacet.edit! }))),
+    agentPrompts: [
+      { label: "Polish layout", prompt: "Polish spacing, alignment, and visual hierarchy on this screen." },
+      { label: "Check DESIGN.md", prompt: "Align this screen's colors, fonts, and radii with the governing DESIGN.md." },
+      { label: "Mobile pass", prompt: "Ensure this screen adapts cleanly down to a 390px mobile viewport." },
+    ],
+  },
 ];
 
 /**

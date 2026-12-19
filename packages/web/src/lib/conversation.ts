@@ -17,7 +17,7 @@
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { centerOn, threadWorldPos } from "./viewport.ts";
-import { openMainPanel } from "../components/MainThreadPanel.tsx";
+import { openMainPanel } from "../components/mainthread-helpers.tsx";
 
 /** A notification and an inbox address arrive at the same conversation. */
 export function openConversation(canvasId: string, threadId: string): void {

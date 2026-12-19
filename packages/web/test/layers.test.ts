@@ -36,6 +36,7 @@ import { appSheets, rules, selectorsOf, sheets, withoutComments } from "./cssrul
  * with a panel.
  */
 
+const minimapCss = readFileSync(fileURLToPath(new URL("../src/components/minimap-panel.css", import.meta.url)), "utf8");
 const css = readFileSync(fileURLToPath(new URL("../src/styles.css", import.meta.url)), "utf8");
 
 /** Below this, a z-index is a local ordering — plies, a badge, a pin. */
@@ -225,13 +226,13 @@ describe("floating chrome does not eat clicks it cannot see", () => {
   it("gives the map itself back, so it is still clickable", () => {
     // Yielding is only safe when what is DRAWN claims back. The map is a
     // control — clicking it recenters — and the handle is the way back.
-    expect(bodyOf(".minimap-panel")).toMatch(/pointer-events:\s*auto/);
+    expect(minimapCss).toMatch(/\.minimap-panel\s*\{[^}]*pointer-events:\s*auto/);
     expect(css).toMatch(/\.minimap-dock\.folded \.minimap-handle[^}]*pointer-events:\s*auto/);
   });
 
   it("still takes the map's clicks away while it is folded", () => {
-    // The folded panel is transparent and scaled down but still laid out.
-    expect(css).toMatch(/\.minimap-dock\.folded \.minimap-panel[^}]*pointer-events:\s*none/);
+    // The folded panel is transparent and scaled down; its rules live in minimap-panel.css.
+    expect(minimapCss).toMatch(/\.minimap-dock\.folded \.minimap-panel[^}]*pointer-events:\s*none/);
   });
 });
 

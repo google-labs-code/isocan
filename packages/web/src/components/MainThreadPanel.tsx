@@ -49,7 +49,7 @@ const DesignComment = lazy(() => import("./DesignComment.tsx").then((module) => 
 const DesignComparisonComment = lazy(() => import("./DesignComparisonComment.tsx").then((module) => ({ default: module.DesignComparisonComment })));
 const HouseCommentMetaView = lazy(() => import("./shell/PlanView.tsx").then((module) => ({ default: module.HouseCommentMetaView })));
 import type { Actor, CanvasContents, Comment, CommentThread, Item } from "@isocan/core";
-import { benchJoinAsk, isGroupItem, isSystemActor, laneFor, mainThread, parseSlashCommand, workedFor, shortcut } from "@isocan/core";
+import { benchJoinAsk, isGroupItem, isSystemActor, laneFor, mainThread, workedFor, shortcut } from "@isocan/core";
 import { postToMain } from "../lib/mainthread.ts";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
@@ -216,43 +216,8 @@ export function Attached({ canvasId }: { canvasId: string }) {
   );
 }
 
-/**
- * A message that asked for a known piece of work wears the command as a chip:
- * the words after it are the instruction, and the chip is the part an agent
- * will look up. Rendering it as a chip and dropping it from the markdown keeps
- * it said once — the body below is what they typed on top of the request.
- */
-export function CommandChip({ body }: { body: string }) {
-  const parsed = parseSlashCommand(body);
-  if (!parsed) return null;
-  return (
-    <span className="command-chip" title={`Asks an agent to run /${parsed.name}`}>
-      /{parsed.name}
-    </span>
-  );
-}
-
-/** The message without its command word — what they typed on top of it. */
-export function withoutCommand(body: string): string {
-  if (/^\/ask(?:\s|$)/.test(body)) return body; // Invalid legacy data remains readable text.
-  const parsed = parseSlashCommand(body);
-  return parsed ? body.slice(parsed.end).trimStart() : body;
-}
-
-/**
- * Is the last word in this thread yours, and unanswered? That is the only
- * moment "sent — somebody is listening" is worth saying: before you have asked
- * it is noise, and after somebody has answered it is wrong. A `record` asked
- * nothing (a `/wire` act's account of what it made summons nobody), so it
- * waits on nobody either.
- */
-export function awaitingReply(
-  thread: { comments: { author: { id: string }; record?: Comment["record"] }[] },
-  actorId: string,
-): boolean {
-  const last = thread.comments[thread.comments.length - 1];
-  return last !== undefined && last.author.id === actorId && !last.record;
-}
+import { CommandChip, awaitingReply, openMainPanel, withoutCommand } from "./mainthread-helpers.tsx";
+export { CommandChip, awaitingReply, openMainPanel, withoutCommand };
 
 /** catapultToItem, but centered in the canvas area the panel leaves visible. */
 function catapultBesidePanel(itemId: string): void {
@@ -263,12 +228,6 @@ function catapultBesidePanel(itemId: string): void {
   const at = centerOn(ui.viewport, item.x + item.width / 2, item.y + item.height / 2, stage.width, stage.height);
   ui.setViewport({ ...at, tx: at.tx + stage.x, ty: at.ty + stage.y });
   ui.select(item.id);
-}
-
-/** Open/close the panel and remember the choice per canvas. The left dock
- * holds one panel at a time; opening this one puts the files away. */
-export function openMainPanel(canvasId: string, open: boolean): void {
-  openPanel(canvasId, open ? "main" : null);
 }
 
 export function MainThreadPanel({ canvasId, actor }: { canvasId: string; actor: Actor }) {

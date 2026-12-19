@@ -46,7 +46,8 @@ import {
   trimLottie,
   type LottieDocument,
 } from "../src/core.ts";
-import { layerSubtargetFor, lottieFocusFacet, lottieWeb } from "../src/web.tsx";
+import { layerSubtargetFor } from "../src/focus.tsx";
+import { lottieFocusFacet, lottieWeb } from "../src/web.tsx";
 
 const SYNTHETIC_LOTTIE: LottieDocument = {
   v: "5.7.4",

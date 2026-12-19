@@ -113,6 +113,8 @@ export interface ReplicaStore {
   get(key: string): Promise<StoredReplica | null>;
   put(key: string, value: StoredReplica): Promise<void>;
   delete(key: string): Promise<void>;
+  /** Optional LRU prune retaining at most `max` clean entries (never evicting `keepId` or non-empty queues). */
+  prune?(keepId: string, max: number): Promise<void>;
 }
 
 const DB_NAME = "isocan";
@@ -134,6 +136,7 @@ let opened = false;
 export function setReplicaStore(next: ReplicaStore | null): void {
   store = next;
   opened = true;
+  seenSaved.clear();
 }
 
 function backing(): ReplicaStore | null {
@@ -198,6 +201,17 @@ function indexedDbStore(): ReplicaStore {
     get: (key) => run<StoredReplica>("readonly", (objects) => objects.get(key)),
     put: (key, value) => run("readwrite", (objects) => objects.put(value, key)).then(() => {}),
     delete: (key) => run("readwrite", (objects) => objects.delete(key)).then(() => {}),
+    prune: async (keepId, max) => {
+      const all = await run<StoredReplica[]>("readonly", (objects) => objects.getAll());
+      if (!all || all.length <= max) return;
+      const evictable = all
+        .filter((entry) => entry.canvasId !== keepId && entry.queue.length === 0)
+        .sort((a, b) => a.savedAt.localeCompare(b.savedAt));
+      const dropCount = all.length - max;
+      for (const entry of evictable.slice(0, dropCount)) {
+        await run("readwrite", (objects) => objects.delete(entry.canvasId));
+      }
+    },
   };
 }
 
@@ -214,8 +228,19 @@ export async function loadReplica(canvasId: string): Promise<StoredReplica | nul
   }
 }
 
+const MAX_REPLICAS = 30;
 const pending = new Map<string, ReturnType<typeof setTimeout>>();
 const latest = new Map<string, StoredReplica>();
+const seenSaved = new Set<string>();
+
+function persist(backer: ReplicaStore, value: StoredReplica): void {
+  const firstThisSession = !seenSaved.has(value.canvasId);
+  seenSaved.add(value.canvasId);
+  void backer
+    .put(value.canvasId, value)
+    .then(() => (firstThisSession && backer.prune ? backer.prune(value.canvasId, MAX_REPLICAS) : undefined))
+    .catch(() => {});
+}
 
 /**
  * Write it down. Debounced per canvas, and the last write of a burst wins.
@@ -231,7 +256,8 @@ export function saveReplica(record: StoredReplica, immediate = false): void {
   const flush = () => {
     pending.delete(record.canvasId);
     const value = latest.get(record.canvasId);
-    if (value) void backer.put(value.canvasId, value).catch(() => {});
+    latest.delete(record.canvasId);
+    if (value) persist(backer, value);
   };
   const timer = pending.get(record.canvasId);
   if (immediate) {
@@ -252,6 +278,7 @@ export async function forgetReplica(canvasId: string): Promise<void> {
   if (timer) clearTimeout(timer);
   pending.delete(canvasId);
   latest.delete(canvasId);
+  seenSaved.delete(canvasId);
   if (backer) await backer.delete(canvasId).catch(() => {});
 }
 
@@ -264,7 +291,8 @@ export function flushReplicaWrites(): void {
     if (timer) clearTimeout(timer);
     pending.delete(canvasId);
     const value = latest.get(canvasId);
+    latest.delete(canvasId);
     const backer = backing();
-    if (value && backer) void backer.put(value.canvasId, value).catch(() => {});
+    if (value && backer) persist(backer, value);
   }
 }

@@ -49,7 +49,6 @@ import {
   useCanvasStore,
 } from "../stores/canvasStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
-import { captureClipboard, pasteInto } from "../lib/clipboard.ts";
 import { redo, undo } from "../lib/api.ts";
 import { deleteItems, downloadItem } from "../lib/itemactions.ts";
 import { applyLocalEcho, flashNotice, sendEchoed, unsynced } from "../stores/canvasStore.ts";
@@ -153,7 +152,7 @@ import { canEditNow, useCanEdit } from "../lib/capability.ts";
 import { chromeTweakMenu } from "../lib/chromemenu.tsx";
 import { UI_TWEAKS_PROP, toggleUiDevtools, useUiTweaksSignal } from "../lib/uitweaks.ts";
 import { CanvasArrivalVeil } from "../components/CanvasFinding.tsx";
-import { scheduleArrivalWarmup } from "../lib/arrivalwarmup.ts";
+import { actorCommentedRecently, scheduleArrivalWarmup } from "../lib/arrivalwarmup.ts";
 
 /* Below the imports, and it has to stay there: vite's dev transform rewrites
  * `import { lazy } from "react"` into a binding at the import's own position,
@@ -323,14 +322,7 @@ function CanvasSurface({
   const groundMid = useCanvasStore(useShallow((s) => groundMidStyle(s.record ?? null, groundSample)));
   /* Stuck (proactive-agent phase 7): the card loads only while this person has said something in the last
      fifteen minutes (core's STUCK_WINDOW_MS, restated so the entry chunk does not carry the module). */
-  const recentlyAsked = useCanvasStore((s) => {
-    if (!s.canvas) return false;
-    const since = new Date(Date.now() - 15 * 60_000).toISOString();
-    return Object.values(s.canvas.threads).some((t) => {
-      for (let i = t.comments.length - 1; i >= 0 && t.comments[i]!.createdAt >= since; i--) if (t.comments[i]!.author.id === actor.id) return true;
-      return false;
-    });
-  });
+  const recentlyAsked = useCanvasStore((s) => actorCommentedRecently(s.canvas?.threads, actor.id));
   const navigate = useNavigate();
   const panelResizing = useUiStore((s) => s.panelResizing);
   const historyOpen = useUiStore((s) => s.historyOpen);
@@ -771,9 +763,12 @@ function CanvasSurface({
           .filter((item): item is NonNullable<typeof item> => Boolean(item));
         if (picked.length === 0) return; // nothing selected: leave ⌘C alone
         e.preventDefault();
-        const copied = captureClipboard(canvasId!, picked.map((item) => item.id));
-        ui.setClipboard(copied);
-        flashNotice(`Copied ${copied.items.length} item${copied.items.length === 1 ? "" : "s"}`);
+        const ids = picked.map((item) => item.id);
+        void import("../lib/clipboard.ts").then(({ captureClipboard }) => {
+          const copied = captureClipboard(canvasId!, ids);
+          ui.setClipboard(copied);
+          flashNotice(`Copied ${copied.items.length} item${copied.items.length === 1 ? "" : "s"}`);
+        });
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v" && !isTyping(e.target)) {
@@ -781,7 +776,7 @@ function CanvasSurface({
         const held = useUiStore.getState().clipboard;
         if (!held || held.items.length === 0) return;
         e.preventDefault();
-        void pasteInto(held, canvasId!, actor).then((made) => {
+        void import("../lib/clipboard.ts").then(({ pasteInto }) => pasteInto(held, canvasId!, actor)).then((made) => {
           // Select what just arrived: a paste you cannot see the result of is
           // a paste you have to go looking for.
           if (made.length > 0) selectCreatedItems(canvasId!, made);

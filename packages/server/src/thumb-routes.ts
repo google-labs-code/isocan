@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import {
   automaticCanvasTarget,
   groupAncestors,
@@ -202,27 +202,48 @@ export function registerThumbRoutes(app: FastifyInstance, engine: Engine, store:
     }
   };
 
+  const replyCached = (req: FastifyRequest, reply: FastifyReply, id: string, entry: CanvasThumbResponse) => {
+    remember(id, entry);
+    const etag = `W/"thumb-${entry.lastSeq}"`;
+    reply.header("Cache-Control", "private, no-cache");
+    reply.header("ETag", etag);
+    if (req.headers["if-none-match"] === etag) return reply.status(304).send();
+    return entry;
+  };
+
   app.get("/api/projects/:id/thumb", async (req, reply) => {
     const { id } = req.params as { id: string };
     if (!SAFE_CANVAS_ID.test(id) || id.includes("..")) {
       throw new CanvasNotFoundError(id);
     }
-    const source = engine.peekCanvas(id) ?? (await store.readCanvasSnapshot(id));
+    const cached = cache.get(id);
+    const warm = engine.peekCanvas(id);
+    if (cached && warm && cached.lastSeq === warm.lastSeq) {
+      return replyCached(req, reply, id, cached);
+    }
+    if (cached && !warm) {
+      // Check the cheap tip seq before downloading and parsing a cold snapshot.
+      const tip = await store.tipSeq(id);
+      if (tip === null) {
+        cache.delete(id);
+        throw new CanvasNotFoundError(id);
+      }
+      if (tip === cached.lastSeq) {
+        return replyCached(req, reply, id, cached);
+      }
+    }
+    const source = warm ?? (await store.readCanvasSnapshot(id));
     if (!source) {
       cache.delete(id);
       throw new CanvasNotFoundError(id);
     }
-    reply.header("Cache-Control", "private, no-cache");
-    const cached = cache.get(id);
     if (cached && cached.lastSeq === source.lastSeq) {
-      remember(id, cached);
-      return cached;
+      return replyCached(req, reply, id, cached);
     }
     const response: CanvasThumbResponse = {
       lastSeq: source.lastSeq,
       blocks: buildThumbBlocks(source.canvas),
     };
-    remember(id, response);
-    return response;
+    return replyCached(req, reply, id, response);
   });
 }
