@@ -472,6 +472,30 @@ export function resolvePrototypeAdherenceMode(
   return "standard";
 }
 
+const PROCEDURAL_3D_MESH_RE =
+  /\b(?:generate|create|make|build|export)\b[^.\n]{0,60}\b(?:3d\s+(?:model|mesh|object|asset|sculpture|figurine|relief|diorama)|glb|gltf)\b/i;
+const INTERACTIVE_WEB_3D_RE =
+  /\b(?:three\.?js|webgl|webgpu|html|website|landing\s+page|interactive\s+app|web\s+app|prototype|dashboard|viewer)\b/i;
+
+/**
+ * Guard prototype builds against standalone procedural 3D GLB/mesh requests
+ * (`error: "use_create_model3d"`), while continuing to allow interactive 3D
+ * HTML / Three.js / WebGL web prototypes (OS1 ADR 0320 Amendment `61f00537`).
+ */
+export function checkPrototypeNotProcedural3dMesh(
+  prompt: string,
+): { readonly ok: true } | { readonly ok: false; readonly error: "use_create_model3d"; readonly message: string } {
+  const trimmed = prompt.trim();
+  if (PROCEDURAL_3D_MESH_RE.test(trimmed) && !INTERACTIVE_WEB_3D_RE.test(trimmed)) {
+    return {
+      ok: false,
+      error: "use_create_model3d",
+      message: "Use `create_model3d` (mode: relief | diorama | full) for standalone 3D GLB/mesh assets instead of prototype build.",
+    };
+  }
+  return { ok: true };
+}
+
 export const prototypeModule: CoreModule = {
   name: "@isocan/prototype",
   propertyKeys: [

@@ -876,8 +876,21 @@ export const SEARCH_SUGGESTIONS_CSP =
 
 const SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
 const SEARCH_SUGGESTIONS_BLOCKED_TAGS: ReadonlySet<string> = new Set([
-  "script", "iframe", "object", "embed", "form", "svg", "math", "meta", "base", "link",
+  "script", "iframe", "object", "embed", "form", "math", "meta", "base", "link", "template", "noscript",
+  "foreignobject", "use", "image", "animate", "animatetransform", "animatemotion", "set",
 ]);
+const SEARCH_SUGGESTIONS_VOID_BLOCKED: ReadonlySet<string> = new Set(["meta", "base", "link", "embed"]);
+/** Static geometry-only SVG subset allowed in Search grounding chips for Google's inline G logo (OS1 `e37a6af0` P2-2). */
+const SEARCH_SUGGESTIONS_SVG_TAGS: ReadonlySet<string> = new Set([
+  "svg", "g", "path", "circle", "ellipse", "rect", "line", "polygon", "polyline",
+]);
+const SEARCH_SUGGESTIONS_SVG_ATTRS: ReadonlySet<string> = new Set([
+  "viewbox", "width", "height", "xmlns", "fill", "stroke", "stroke-width",
+  "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "rx", "ry",
+  "x", "y", "x1", "y1", "x2", "y2", "points", "transform", "opacity",
+  "fill-rule", "clip-rule", "class", "role", "aria-hidden", "aria-label",
+]);
+const RASTER_DATA_IMG_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i;
 
 function isAsciiWs(code: number): boolean {
   return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
@@ -898,15 +911,55 @@ function escapeAttrVal(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
+/**
+ * Find the end index (exclusive) of an HTML5 comment starting at `lt` (`<!--`),
+ * handling abrupt closing (`<!-->`, `<!--->`) and `--!>` per WHATWG HTML5 (OS1 `e37a6af0` P1-1).
+ */
+function findHtmlCommentEnd(raw: string, lt: number): number {
+  const len = raw.length;
+  if (lt + 4 < len && raw.charCodeAt(lt + 4) === 0x3e) return lt + 5; // <!-->
+  if (lt + 5 < len && raw.charCodeAt(lt + 4) === 0x2d && raw.charCodeAt(lt + 5) === 0x3e) return lt + 6; // <!--->
+  let cursor = lt + 4;
+  while (cursor < len) {
+    const dash = raw.indexOf("--", cursor);
+    if (dash === -1) return len;
+    if (dash + 2 < len && raw.charCodeAt(dash + 2) === 0x3e) return dash + 3; // -->
+    if (dash + 3 < len && raw.charCodeAt(dash + 2) === 0x21 && raw.charCodeAt(dash + 3) === 0x3e) return dash + 4; // --!>
+    cursor = dash + 1;
+  }
+  return len;
+}
+
+function stripCssCommentsLinear(s: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const start = s.indexOf("/*", i);
+    if (start === -1) {
+      out.push(s.slice(i));
+      break;
+    }
+    out.push(s.slice(i, start));
+    const end = s.indexOf("*/", start + 2);
+    if (end === -1) break;
+    i = end + 2;
+  }
+  return out.join("");
+}
+
 function sanitizeInlineCssLinear(css: string): string {
-  const lower = css.toLowerCase();
+  // Strip backslashes and comments first so CSS escapes (`u\rl(`, `\75rl(`, `ur/*x*/l(`) cannot bypass checks.
+  const normalized = stripCssCommentsLinear(css.replace(/\\/g, "")).toLowerCase();
   if (
-    lower.includes("expression(") ||
-    lower.includes("javascript:") ||
-    lower.includes("@import") ||
-    lower.includes("url(") ||
-    lower.includes("-moz-binding") ||
-    lower.includes("behavior:")
+    normalized.includes("//") ||
+    normalized.includes("@import") ||
+    normalized.includes("@font-face") ||
+    normalized.includes("javascript:") ||
+    normalized.includes("-moz-binding") ||
+    /expression\s*\(/.test(normalized) ||
+    /behavior\s*:/.test(normalized) ||
+    /url\s*\(/.test(normalized) ||
+    /image-set\s*\(/.test(normalized)
   ) {
     return "";
   }
@@ -914,20 +967,61 @@ function sanitizeInlineCssLinear(css: string): string {
 }
 
 /**
+ * Validate `src` on `<img>` elements inside Google Search suggestion chips:
+ * restricted strictly to `gstatic.com` over HTTPS or raster base64 data URLs (OS1 `24301758`).
+ */
+export function isAllowedSearchSuggestionImgSrc(raw: string | null | undefined): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (RASTER_DATA_IMG_RE.test(trimmed)) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  return host === "gstatic.com" || host.endsWith(".gstatic.com");
+}
+
+function isSafeStaticSvgAttrVal(attrName: string, val: string): boolean {
+  const lower = val.replace(/\\/g, "").toLowerCase();
+  if (
+    lower.includes("url(") ||
+    lower.includes("javascript:") ||
+    lower.includes("expression(") ||
+    lower.includes("@import")
+  ) {
+    return false;
+  }
+  if (attrName === "xmlns") {
+    return val.trim() === "http://www.w3.org/2000/svg";
+  }
+  return true;
+}
+
+/**
  * Single-pass, zero-backtracking HTML tag/attribute sanitizer:
  * strips blocked element subtrees, drops all `on*` event attributes,
- * enforces a strict URL predicate on `href`/`src`/`action`/`formaction`,
- * and scrubs `style` attributes in O(n) time.
+ * enforces strict URL predicates on `href`/`src`/`action`/`formaction`,
+ * allows a static geometry-only `<svg>` subset for Google's G logo,
+ * and scrubs `style` attributes/blocks in O(n) time.
  */
 function sanitizeHtmlLinear(
   raw: string,
   blockedTags: ReadonlySet<string>,
-  isSafeUrl: (val: string) => boolean,
+  isSafeHref: (val: string) => boolean,
+  isSafeImgSrc: (val: string) => boolean,
   scrubStyleBlocks: boolean,
 ): string {
   const out: string[] = [];
+  const lower = raw.toLowerCase();
   const len = raw.length;
   let i = 0;
+  let svgDepth = 0;
 
   while (i < len) {
     const lt = raw.indexOf("<", i);
@@ -937,10 +1031,9 @@ function sanitizeHtmlLinear(
     }
     if (lt > i) out.push(raw.slice(i, lt));
 
-    // Skip HTML comments (`<!-- ... -->`) outright so split-tag comments cannot survive.
+    // Skip HTML comments (`<!-- ... -->`, `<!-->`, `<!--->`, `--!>`).
     if (raw.startsWith("<!--", lt)) {
-      const endComment = raw.indexOf("-->", lt + 4);
-      i = endComment === -1 ? len : endComment + 3;
+      i = findHtmlCommentEnd(raw, lt);
       continue;
     }
 
@@ -954,23 +1047,24 @@ function sanitizeHtmlLinear(
 
     const nameStart = pos;
     while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
-    const tagName = raw.slice(nameStart, pos).toLowerCase();
+    const tagName = lower.slice(nameStart, pos);
     if (!tagName) {
       i = gt + 1;
       continue;
     }
 
-    if (blockedTags.has(tagName)) {
-      if (isClose) {
+    const inSvg = svgDepth > 0 || tagName === "svg";
+    const blockedInSvg = inSvg && !SEARCH_SUGGESTIONS_SVG_TAGS.has(tagName);
+    if (blockedTags.has(tagName) || blockedInSvg) {
+      if (isClose || SEARCH_SUGGESTIONS_VOID_BLOCKED.has(tagName)) {
         i = gt + 1;
         continue;
       }
       // Advance past matching closing tag if present.
       const closeNeedle = `</${tagName}`;
-      const lowerRest = raw.slice(gt + 1).toLowerCase();
-      const relClose = lowerRest.indexOf(closeNeedle);
-      if (relClose !== -1) {
-        const closeEnd = raw.indexOf(">", gt + 1 + relClose + closeNeedle.length);
+      const absClose = lower.indexOf(closeNeedle, gt + 1);
+      if (absClose !== -1) {
+        const closeEnd = raw.indexOf(">", absClose + closeNeedle.length);
         i = closeEnd === -1 ? len : closeEnd + 1;
       } else {
         i = gt + 1;
@@ -979,6 +1073,7 @@ function sanitizeHtmlLinear(
     }
 
     if (isClose) {
+      if (tagName === "svg" && svgDepth > 0) svgDepth--;
       out.push(`</${tagName}>`);
       i = gt + 1;
       continue;
@@ -997,7 +1092,7 @@ function sanitizeHtmlLinear(
       }
       const attrStart = pos;
       while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
-      const attrName = raw.slice(attrStart, pos).toLowerCase();
+      const attrName = lower.slice(attrStart, pos);
       if (!attrName) {
         pos++;
         continue;
@@ -1028,11 +1123,36 @@ function sanitizeHtmlLinear(
         }
       }
 
-      // Drop every event handler (`on*`) and `srcdoc`.
-      if (attrName.startsWith("on") || attrName === "srcdoc") continue;
+      // Drop every event handler (`on*`) and dangerous/external URL attributes.
+      if (
+        attrName.startsWith("on") ||
+        attrName === "srcdoc" ||
+        attrName === "xlink:href" ||
+        attrName === "srcset" ||
+        attrName === "poster" ||
+        attrName === "background" ||
+        attrName === "ping"
+      ) {
+        continue;
+      }
 
-      if (attrName === "href" || attrName === "src" || attrName === "action" || attrName === "formaction") {
-        const safe = isSafeUrl(attrVal.trim()) ? attrVal.trim() : "";
+      if (inSvg) {
+        // Strict static geometry-only attribute allowlist inside `<svg>` (OS1 `e37a6af0` P2-2).
+        if (!SEARCH_SUGGESTIONS_SVG_ATTRS.has(attrName)) continue;
+        if (hasVal) {
+          if (!isSafeStaticSvgAttrVal(attrName, attrVal)) continue;
+          keptAttrs.push(`${attrName}="${escapeAttrVal(attrVal)}"`);
+        }
+        continue;
+      }
+
+      if (attrName === "src") {
+        const trimmed = attrVal.trim();
+        const safe = isSafeImgSrc(trimmed) ? trimmed : "";
+        keptAttrs.push(`${attrName}="${escapeAttrVal(safe)}"`);
+      } else if (attrName === "href" || attrName === "action" || attrName === "formaction") {
+        const trimmed = attrVal.trim();
+        const safe = isSafeHref(trimmed) ? trimmed : "";
         keptAttrs.push(`${attrName}="${escapeAttrVal(safe)}"`);
       } else if (attrName === "style") {
         const cleanStyle = sanitizeInlineCssLinear(attrVal);
@@ -1044,15 +1164,15 @@ function sanitizeHtmlLinear(
       }
     }
 
+    if (tagName === "svg" && !selfClosing) svgDepth++;
     const attrStr = keptAttrs.length > 0 ? ` ${keptAttrs.join(" ")}` : "";
     out.push(`<${tagName}${attrStr}${selfClosing ? " /" : ""}>`);
     i = gt + 1;
 
     // For `<style>` blocks in suggestion chips, scrub CSS text in linear time.
     if (scrubStyleBlocks && tagName === "style" && !selfClosing) {
-      const lowerRest = raw.slice(i).toLowerCase();
-      const closeIdx = lowerRest.indexOf("</style");
-      const cssEnd = closeIdx === -1 ? len : i + closeIdx;
+      const closeIdx = lower.indexOf("</style", i);
+      const cssEnd = closeIdx === -1 ? len : closeIdx;
       out.push(sanitizeInlineCssLinear(raw.slice(i, cssEnd)));
       i = cssEnd;
     }
@@ -1100,6 +1220,7 @@ export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): s
     raw,
     SEARCH_SUGGESTIONS_BLOCKED_TAGS,
     isAllowedSearchSuggestionHref,
+    isAllowedSearchSuggestionImgSrc,
     true,
   ).trim();
 }
@@ -1372,4 +1493,149 @@ export function classifyWorkspaceReadonlyCommand(
   }
 
   return "allow";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Non-quadratic nested context-tag stripping & recursive shared-group scrub  */
+/* (OS1 `3daee720`, `e37a6af0` P2-1, `080cbf23`)                               */
+/* -------------------------------------------------------------------------- */
+
+const CANVAS_CONTEXT_TAG_NAMES = ["os1_canvas_context", "isocan_canvas_context"] as const;
+
+function asciiLower(input: string): string {
+  // Pure ASCII lowercasing prevents Unicode index drift (e.g. U+0130 -> 2 chars; OS1 `8d11b231`).
+  let out = "";
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 32) : input[i]!;
+  }
+  return out;
+}
+
+/**
+ * Strip `<os1_canvas_context>...</os1_canvas_context>` and
+ * `<isocan_canvas_context>...</isocan_canvas_context>` blocks (plus any
+ * residual or nested smuggled opening/closing tags) in O(n) linear time with
+ * ASCII-safe indexing and zero quadratic rescan (OS1 `e37a6af0` P2-1 + `3daee720`).
+ */
+export function stripResidualCanvasContextTags(raw: string): string {
+  if (!raw) return "";
+  let current = raw;
+  for (let pass = 0; pass < 16; pass++) {
+    const lower = asciiLower(current);
+    const out: string[] = [];
+    let i = 0;
+    let changed = false;
+    while (i < current.length) {
+      const lt = current.indexOf("<", i);
+      if (lt === -1) {
+        out.push(current.slice(i));
+        break;
+      }
+      if (lt > i) out.push(current.slice(i, lt));
+
+      let matchedTag: string | null = null;
+      let isClose = false;
+      let afterName = lt + 1;
+      if (afterName < current.length && current.charCodeAt(afterName) === 0x2f) {
+        isClose = true;
+        afterName++;
+      }
+      for (const name of CANVAS_CONTEXT_TAG_NAMES) {
+        if (lower.startsWith(name, afterName)) {
+          const boundary = afterName + name.length;
+          const next = boundary < current.length ? current.charCodeAt(boundary) : 0x3e;
+          if (next === 0x3e || next === 0x2f || isAsciiWs(next)) {
+            matchedTag = name;
+            break;
+          }
+        }
+      }
+
+      if (!matchedTag) {
+        out.push("<");
+        i = lt + 1;
+        continue;
+      }
+
+      const openEnd = current.indexOf(">", afterName + matchedTag.length);
+      if (openEnd === -1) {
+        changed = true;
+        break;
+      }
+      changed = true;
+      if (isClose) {
+        i = openEnd + 1;
+        continue;
+      }
+      const closeNeedle = `</${matchedTag}`;
+      const closeIdx = lower.indexOf(closeNeedle, openEnd + 1);
+      if (closeIdx === -1) {
+        i = openEnd + 1;
+        continue;
+      }
+      const closeEnd = current.indexOf(">", closeIdx + closeNeedle.length);
+      i = closeEnd === -1 ? current.length : closeEnd + 1;
+    }
+    current = out.join("");
+    if (!changed) break;
+  }
+
+  // Final single-pass linear residual tag-name scrub (no quadratic indexOf rescan, OS1 `3daee720`).
+  for (const name of CANVAS_CONTEXT_TAG_NAMES) {
+    const lower = asciiLower(current);
+    if (!lower.includes(name)) continue;
+    const out: string[] = [];
+    let i = 0;
+    while (i < current.length) {
+      const idx = lower.indexOf(name, i);
+      if (idx === -1) {
+        out.push(current.slice(i));
+        break;
+      }
+      out.push(current.slice(i, idx));
+      i = idx + name.length;
+    }
+    current = out.join("");
+  }
+  return current;
+}
+
+const SHARED_GROUP_FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  "summary",
+  "semanticSummary",
+  "collapsedSummary",
+  "messages",
+  "transcript",
+  "snippet",
+  "senderEmail",
+  "authorEmail",
+]);
+
+/**
+ * Cycle-safe recursive scrubber for shared canvas groups and nested child
+ * snapshots so semantic collapse summaries and private fields never leak on
+ * `/share` snapshots (OS1 `080cbf23` WKL-10 + `1b2cf771`).
+ */
+export function scrubSharedGroupSummaries<T extends Record<string, unknown>>(
+  root: T,
+): T {
+  const seen = new WeakSet<object>();
+  const walk = (value: unknown): unknown => {
+    if (!value || typeof value !== "object") return value;
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      return value.map((entry) => walk(entry)).filter((entry) => entry !== undefined);
+    }
+    const obj = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (SHARED_GROUP_FORBIDDEN_KEYS.has(k)) continue;
+      const cleaned = walk(v);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  };
+  return (walk(root) ?? {}) as T;
 }

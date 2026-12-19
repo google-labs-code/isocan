@@ -556,4 +556,58 @@ describe("@isocan/memory against real daemon", () => {
     });
     expect(bobHydrateRes.status).toBe(403);
   });
+
+  it("partitions memory search by kind (personal vs project, ADR 0377 P1)", async () => {
+    const home = await mkHome();
+    const d = await boot(home);
+    const base = daemonBase(d);
+    const alice = await mintEditor(base, "home:alice-kind-search", "Alice");
+
+    const projectCanvasId = await createCanvas(base, alice.badge, alice.actor, "Roadmap Canvas");
+    const aboutAliceId = await createCanvas(base, alice.badge, alice.actor, "About you (Alice)");
+
+    const projItemId = await addTextItem(
+      base,
+      alice.badge,
+      alice.actor,
+      projectCanvasId,
+      "Launch Checklist",
+      "Nebula launch checklist for Q4.",
+    );
+
+    const learnRes = await fetch(`${base}${MEMORY_LEARN_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(alice.badge, true),
+      body: JSON.stringify({
+        canvasId: projectCanvasId,
+        target: "personal",
+        personalCanvasId: aboutAliceId,
+        facet: "goals_and_active_bets",
+        text: "Prefers Nebula design reviews with concrete benchmarks.",
+        actor: alice.actor,
+      }),
+    });
+    expect(learnRes.status).toBe(200);
+    const obs = (await learnRes.json()) as MemoryLearnResponse;
+
+    const personalRes = await fetch(`${base}${MEMORY_SEARCH_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(alice.badge, true),
+      body: JSON.stringify({ canvasId: projectCanvasId, query: "Nebula", kind: "personal", actor: alice.actor }),
+    });
+    expect(personalRes.status).toBe(200);
+    const personal = (await personalRes.json()) as MemorySearchResponse;
+    expect(personal.hits.some((h) => h.itemId === obs.itemId)).toBe(true);
+    expect(personal.hits.some((h) => h.itemId === projItemId)).toBe(false);
+
+    const projectRes = await fetch(`${base}${MEMORY_SEARCH_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(alice.badge, true),
+      body: JSON.stringify({ canvasId: projectCanvasId, query: "Nebula", kind: "project", actor: alice.actor }),
+    });
+    expect(projectRes.status).toBe(200);
+    const project = (await projectRes.json()) as MemorySearchResponse;
+    expect(project.hits.some((h) => h.itemId === projItemId)).toBe(true);
+    expect(project.hits.some((h) => h.itemId === obs.itemId)).toBe(false);
+  });
 });

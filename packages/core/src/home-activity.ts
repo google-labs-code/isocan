@@ -578,3 +578,107 @@ export function shouldSendImmediatePing(opts: {
   }
   return { sendNow: true, reason: "deliver" };
 }
+
+/* -------------------------------------------------------------------------- */
+/* Persistent Global Chief of Staff: OS1 Atlas & Active/Running filter        */
+/* (OS1 ADR 0378 D1, D6A, D7: `c81907be`, `14629bcd`)                          */
+/* -------------------------------------------------------------------------- */
+
+/** Hard token budget for the compact Global Atlas injected into the Chief orchestrator (ADR 0378 D1). */
+export const GLOBAL_ATLAS_TOKEN_BUDGET = 1_500;
+
+/** Input descriptor for one canvas inside {@link buildGlobalAtlas}. */
+interface GlobalAtlasCanvasInput {
+  readonly id: string;
+  readonly title: string;
+  readonly spaceId?: string | null;
+  readonly spaceTitle?: string | null;
+  readonly updatedAt: string;
+  readonly running?: boolean;
+  readonly needsYouCount?: number;
+  readonly prepared?: boolean;
+  readonly shared?: boolean;
+}
+
+/** Result of packing the bounded Global Atlas (ADR 0378 D1/D6A). */
+interface GlobalAtlasResult {
+  readonly text: string;
+  readonly tokensEstimate: number;
+  readonly includedCanvasIds: readonly string[];
+  readonly truncated: boolean;
+}
+
+/**
+ * Filter canvases to those with active/running background agent work for the
+ * existing Workspace/Session switcher (zero new top-bar pills; ADR 0378 D7).
+ */
+export function filterActiveRunningCanvases<
+  T extends { readonly id: string; readonly running?: boolean; readonly activeAgents?: number },
+>(canvases: readonly T[]): T[] {
+  return canvases.filter((c) => c.running === true || (typeof c.activeAgents === "number" && c.activeAgents > 0));
+}
+
+/**
+ * Build a bounded (`<= GLOBAL_ATLAS_TOKEN_BUDGET` tokens) Global Atlas of
+ * private canvases for cross-canvas orchestration (OS1 ADR 0378 D1/D6A):
+ * - Ranks the active workspace first, then running / needs-you / recent canvases.
+ * - Excludes shared canvases from private cross-workspace synthesis by default.
+ */
+export function buildGlobalAtlas(opts: {
+  readonly canvases: readonly GlobalAtlasCanvasInput[];
+  readonly activeSpaceId?: string | null;
+  readonly activeCanvasId?: string | null;
+  readonly tokenBudget?: number;
+}): GlobalAtlasResult {
+  const budget = Math.max(64, Math.floor(opts.tokenBudget ?? GLOBAL_ATLAS_TOKEN_BUDGET));
+  const charBudget = budget * 4;
+
+  const eligible = opts.canvases.filter((c) => !c.shared || c.id === opts.activeCanvasId);
+  const scored = [...eligible].sort((a, b) => {
+    const aActive = a.id === opts.activeCanvasId ? 1 : 0;
+    const bActive = b.id === opts.activeCanvasId ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+
+    const aSpace = opts.activeSpaceId && a.spaceId === opts.activeSpaceId ? 1 : 0;
+    const bSpace = opts.activeSpaceId && b.spaceId === opts.activeSpaceId ? 1 : 0;
+    if (aSpace !== bSpace) return bSpace - aSpace;
+
+    const aUrgent = (a.running ? 2 : 0) + ((a.needsYouCount ?? 0) > 0 ? 1 : 0);
+    const bUrgent = (b.running ? 2 : 0) + ((b.needsYouCount ?? 0) > 0 ? 1 : 0);
+    if (aUrgent !== bUrgent) return bUrgent - aUrgent;
+
+    return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+  });
+
+  const lines: string[] = ["## Global Atlas"];
+  const includedCanvasIds: string[] = [];
+  let usedChars = lines[0]!.length;
+  let truncated = false;
+
+  for (const c of scored) {
+    const tags: string[] = [];
+    if (c.id === opts.activeCanvasId) tags.push("active");
+    if (c.running) tags.push("running");
+    if ((c.needsYouCount ?? 0) > 0) tags.push(`needs-you:${c.needsYouCount}`);
+    if (c.prepared) tags.push("prepared");
+    const spaceLabel = c.spaceTitle?.trim() ? `[${c.spaceTitle.trim()}] ` : "";
+    const tagStr = tags.length > 0 ? ` (${tags.join(", ")})` : "";
+    const title = c.title.replace(/\s+/g, " ").trim().slice(0, 80) || "Untitled";
+    const line = `- ${spaceLabel}${c.id} "${title}"${tagStr}`;
+    if (usedChars + 1 + line.length > charBudget) {
+      truncated = true;
+      break;
+    }
+    lines.push(line);
+    includedCanvasIds.push(c.id);
+    usedChars += 1 + line.length;
+  }
+
+  const text = lines.join("\n");
+  return {
+    text,
+    tokensEstimate: Math.ceil(text.length / 4),
+    includedCanvasIds,
+    truncated,
+  };
+}

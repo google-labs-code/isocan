@@ -87,7 +87,9 @@
     "./svg-sanitize": "./src/svg-sanitize.ts",
     "./output-mode": "./src/output-mode.ts",
     "./dropper": "./src/dropper.ts",
-    "./dropper-archive": "./src/dropper-archive.ts"
+    "./dropper-archive": "./src/dropper-archive.ts",
+    "./compose-caret": "./src/compose-caret.ts",
+    "./source-node": "./src/source-node.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"
