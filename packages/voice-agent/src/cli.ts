@@ -47,10 +47,12 @@ import {
   VOICE_HARNESS,
   claimVoiceIdentity,
   enrolmentForVoice,
+  isVoiceProvider,
   isocanHome,
   readVoiceIdentity,
   runVoiceAdapter,
   startVoiceServer,
+  type VoiceProvider,
 } from "./voice-harness.ts";
 
 export interface VoiceArgs {
@@ -61,6 +63,8 @@ export interface VoiceArgs {
   port?: number;
   /** The daemon port to connect to, when not the default. */
   daemonPort?: number;
+  /** Live cloud provider (`gemini` or `openai`). */
+  provider?: VoiceProvider;
   /** The Live model for this run; wins over the choice stored by the page. */
   model?: string;
   /** The canvas to send to; else `ISOCAN_CANVAS`, else this directory's. */
@@ -74,13 +78,14 @@ export const USAGE = [
   "",
   "  voice-agent                     the standing server: page, microphone, operations",
   "  voice-agent --acp               speak ACP on stdio — what `isocan rc` spawns",
-  "                                  (--port and --model belong to the run, not to it)",
+  "                                  (--port, --provider and --model belong to the run, not to it)",
   "",
   "  --as <name>                     the agent the microphone speaks as (default:",
   "                                  the injected session, else Voice)",
   `  --port <n>                      the loopback port the page is served on (default ${DEFAULT_VOICE_PORT})`,
   "  --daemon-port <n>               the daemon port to connect to",
-  "  --model <name>                  the Gemini Live model this run talks through",
+  "  --provider <gemini|openai>      the live cloud voice provider (default: gemini)",
+  "  --model <name>                  the live model this run talks through",
   "  --canvas <ref>                  the canvas to send to (default: this directory's)",
   "",
   "The harness is reached through `isocan rc`: it starts this file with --acp on a",
@@ -115,6 +120,15 @@ export function parseVoiceArgs(argv: readonly string[]): VoiceArgs {
       const port = Number(raw);
       if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error(`${flag} needs a port number, got "${raw}"`);
       args.daemonPort = port;
+      i++;
+      continue;
+    }
+    if (flag === "--provider") {
+      const raw = need(i, flag).trim().toLowerCase();
+      if (!isVoiceProvider(raw)) {
+        throw new Error(`${flag} must be "gemini" or "openai", got "${raw}"`);
+      }
+      args.provider = raw;
       i++;
       continue;
     }
@@ -192,9 +206,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     // `--port` and `--model` typed here would be promises nothing keeps — the
     // standing server settled both when it started. Refused rather than
     // silently dropped, which is what they used to be.
-    if (args.port !== undefined || args.model !== undefined) {
+    if (args.port !== undefined || args.model !== undefined || args.provider !== undefined) {
       throw new Error(
-        "`--port` and `--model` are the standing server's flags: `voice-agent --acp` is the adapter the rc spawns, " +
+        "`--port`, `--provider` and `--model` are the standing server's flags: `voice-agent --acp` is the adapter the rc spawns, " +
           "and it attaches to the harness that is already running (or starts one on the default port)",
       );
     }
@@ -221,6 +235,7 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
     identity: { session: who.session, harness: who.harness },
     canvas: targetCanvas.id,
     ...(args.daemonPort !== undefined ? { daemonPort: args.daemonPort } : {}),
+    ...(args.provider ? { provider: args.provider } : {}),
     ...(args.model ? { model: args.model } : {}),
     onLine: say,
   });

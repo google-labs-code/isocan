@@ -1001,6 +1001,23 @@ export class Engine {
    * the place to raise: the socket is fine, and a heartbeat that threw would
    * take down the one mechanism that is supposed to be steady.
    */
+  /** Drop a cached runtime that fell behind the backing store and notify rooms. */
+  private dropIfBehind(canvasId: string, tip: number): boolean {
+    const cached = this.canvases.get(canvasId);
+    if (!cached || cached.lastSeq >= tip) return false;
+    // Behind: another writer holds seqs this instance never saw. Same
+    // remedy as a fence — drop the runtime, so the next read reloads from
+    // the store — and then say so, because a fence happens on a write and
+    // this happens on a read, and the rooms have to be told.
+    console.error(
+      `[isocan] BEHIND on ${canvasId}: the store is at seq ${tip}, this instance's cache at ` +
+        `${cached.lastSeq}. Dropping the runtime and hanging up on the room so clients redial.`,
+    );
+    this.canvases.delete(canvasId);
+    for (const listener of this.behindListeners) listener(canvasId, cached.lastSeq, tip);
+    return true;
+  }
+
   async tipSeq(canvasId: string): Promise<number | null> {
     /**
      * **From the STORE, not the runtime** — the 31 Aug version read
@@ -1018,19 +1035,7 @@ export class Engine {
     } catch {
       return null;
     }
-    const cached = this.canvases.get(canvasId);
-    if (tip !== null && cached && cached.lastSeq < tip) {
-      // Behind: another writer holds seqs this instance never saw. Same
-      // remedy as a fence — drop the runtime, so the next read reloads from
-      // the store — and then say so, because a fence happens on a write and
-      // this happens on a read, and the rooms have to be told.
-      console.error(
-        `[isocan] BEHIND on ${canvasId}: the store is at seq ${tip}, this instance's cache at ` +
-          `${cached.lastSeq}. Dropping the runtime and hanging up on the room so clients redial.`,
-      );
-      this.canvases.delete(canvasId);
-      for (const listener of this.behindListeners) listener(canvasId, cached.lastSeq, tip);
-    }
+    if (tip !== null) this.dropIfBehind(canvasId, tip);
     return tip;
   }
 
@@ -2070,10 +2075,37 @@ export class Engine {
   gc(canvasId: string, options: GcOptions = {}, sourceContext?: SourceRequestContext, badgeId?: string): Promise<GcReport> {
     return this.enqueue(canvasId, async () => {
       if (sourceContext) { if (!badgeId) throw new Error("source policy requires a badge"); await this.sourceGuard?.(canvasId, badgeId, sourceContext, "edit"); }
+      const dryRun = options.dryRun ?? false;
+      // Fail closed on backing-store read errors, and drop any cached runtime
+      // that fell behind another writer (such as a draining rollout revision
+      // holding a frozen cache) before computing the mark set or compaction
+      // horizon against the shared blob store.
+      const startTip = await this.store.tipSeq(canvasId);
+      if (startTip === null) {
+        this.canvases.delete(canvasId);
+        throw new CanvasNotFoundError(canvasId);
+      }
+      this.dropIfBehind(canvasId, startTip);
       const runtime = await this.runtime(canvasId);
+      const gcSeq = runtime.lastSeq;
+      if (gcSeq < startTip) {
+        this.dropIfBehind(canvasId, startTip);
+        console.warn(
+          `[isocan] GC skipped on ${canvasId}: loaded seq ${gcSeq} is behind store tip ${startTip}.`,
+        );
+        return {
+          dryRun,
+          retainedEntries: runtime.entries.length,
+          droppedEntries: 0,
+          reachableBlobs: 0,
+          reachableBytes: 0,
+          sweptBlobs: 0,
+          sweptBytes: 0,
+          skippedRecentBlobs: 0,
+        };
+      }
       const keepOps = options.keepOps ?? DEFAULT_KEEP_OPS;
       const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
-      const dryRun = options.dryRun ?? false;
 
       const retained = chooseRetained(runtime.entries, keepOps);
       const retainedSeqs = new Set(retained.map((entry) => entry.seq));
@@ -2111,17 +2143,41 @@ export class Engine {
 
       if (dryRun) return report;
 
+      const stillCurrent = async (): Promise<boolean> => {
+        const currentTip = await this.store.tipSeq(canvasId);
+        if (currentTip === null) {
+          this.canvases.delete(canvasId);
+          throw new CanvasNotFoundError(canvasId);
+        }
+        if (currentTip !== gcSeq) {
+          this.dropIfBehind(canvasId, currentTip);
+          console.warn(
+            `[isocan] GC skipped on ${canvasId}: store advanced from seq ${gcSeq} to ${currentTip} during sweep.`,
+          );
+          return false;
+        }
+        return true;
+      };
+
       // Order matters for crash safety: compact the log first (which archives
       // before it forgets), and only then delete blob bytes. A crash at any
       // point leaves either extra history or extra garbage — both harmless and
       // re-collectable. What compaction MEANS is the backing's: a rewrite on a
       // disk, an advanced horizon in the cloud, and never a deleted seq.
       if (dropped.length > 0) {
+        if (!(await stillCurrent())) {
+          return { ...report, droppedEntries: 0, sweptBlobs: 0, sweptBytes: 0 };
+        }
         await this.store.compactOplog(canvasId, retained, dropped);
         runtime.entries = retained;
         runtime.undo = UndoStacks.rebuild(retained);
       }
-      if (sweep.length > 0) await this.store.deleteBlobs(canvasId, sweep);
+      if (sweep.length > 0) {
+        if (!(await stillCurrent())) {
+          return { ...report, sweptBlobs: 0, sweptBytes: 0 };
+        }
+        await this.store.deleteBlobs(canvasId, sweep);
+      }
       return report;
     });
   }

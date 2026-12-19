@@ -147,6 +147,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `stuck [item]` — tries that missed: ask, don't guess; `walk [flow]` — a flow as simulated people see it (`proactive`)
 - `words` — a screen's copy deck; `--apply` rewords strings; `words vary` makes N voices; `words mix` folds a pick home; `words lint` checks DESIGN.md's Voice
 - `tweak ls|set|reset|css` — customize UI pieces live (glass opacity, control sizes, z-index, spacing, colors)
+- `color find|inspect|index|arrange|archive|replace|audit` — dropper resonance, pigments/OKLCH, spectrum arrange, Wikipedia/museum archives, repaint, Palette DNA (`design`)
 - `doc status` — where one of this repo's documents stands
 
 **History** (`history`)
@@ -2421,6 +2422,18 @@ inputs, with no critical defects or source findings. Unsupported static limits
 remain visible in the final receipt. Older manual receipts retain their original
 semantics and are not retrospectively branded a completed shared review.
 
+## Dropper & chromatic resonance
+
+The browser's Dropper tool (`I`) and `isocan color` share `@isocan/core/dropper` and `@isocan/core/dropper-archive`, so perceptual CIE L\*a\*b\* `ΔE` matches, `DESIGN.md` token drift, spectrum arrangement, open-archive search, chromatic refactor, and Palette DNA audits agree on both surfaces.
+
+- `isocan color index [items...] [--force]` — extracts and caches canonical `colorSwatches` (`[{hex, share}]`, up to 6) onto images (via the home's swatch route) and HTML/CSS/SVG/`DESIGN.md` items (deterministic hex/RGB scan). Intrinsic item colours (`paper`, `areaTint`, `textColor`, `ink`, `moodSwatches`) work immediately without indexing.
+- `isocan color find <hex|item> [moreHexes...] [--delta 18]` — lists canvas items within perceptual `ΔE` of a `#hex`, a multi-colour chord, or another item's swatches, plus the governing `DESIGN.md`'s nearest colour token (`exact` ≤ 5, `close` ≤ 15, `off-system` > 15).
+- `isocan color inspect <hex>` — reverse-engineers a single colour locally (zero spend): sRGB/HSL/Lab/OKLCH, an 11-stop OKLCH tonal ramp (`50..950`), WCAG 2.2 contrast ratios & safe ink pairings, nearest historical pigments/minerals/Nippon colours, brand collision radar, lighting/CCT + mood push suggestion, colour-vision simulation, and OKLCH harmonies.
+- `isocan color arrange [items...] [--by spectrum|magnet] [--hex <#hex>] [--dry-run]` — sorts items along an OKLCH hue × luminance spectrum or gathers them by `ΔE` proximity to `--hex` in one undoable `items.move`.
+- `isocan color archive <hex> [--source all|wikimedia|aic] [--n 8] [--add]` — searches Wikipedia, Wikimedia Commons, and the Art Institute of Chicago (CC0, zero API key, zero LLM spend) for colour-matched imagery; `--add` pours them onto the canvas as `mood=candidate` tiles with source provenance.
+- `isocan color replace <fromHex> <toHex> [items...] [--delta 10] [--dry-run]` — chromatic refactor shifting matching hex/RGB literals across HTML/CSS/SVG/`DESIGN.md` items by stacking new versions in one undoable group.
+- `isocan color audit` — whole-canvas Palette DNA: 12-hue histogram, luminance balance, dominant palette, `DESIGN.md` drift outliers, missing hues, and counterpoint seeds.
+
 <!-- topic: context | what an agent reads before it starts — the Chat, `context`, `instructions`, pins and exclusions, personal and group context, document status, Loop findings -->
 
 ## Canvas instructions
@@ -3293,9 +3306,11 @@ speaks in the thread.
 
 ## The slide deck
 
-A canvas gets presented, and full screen is the projector: bare arrows (and a
-clicker's Page Up/Down) flip from item to item, `1`–`8` jump straight to those
-slides and `9` jumps to the last one, each filling the window. With
+A canvas gets presented, and full screen is the projector: bare arrows, a
+clicker's Page Up/Down, `Space`/`Enter` (`⇧` reverses), and `Backspace` flip
+from item to item; `1`–`8` jump straight to those slides, `Home` jumps to the
+first, and `9` or `End` jumps to the last one, each filling the window (`⌘\`
+shows or hides the bar). With
 nothing marked they flip through **everything**, in reading order — rows top
 to bottom, left to right. Marking narrows the walk to just the slides:
 
@@ -3311,7 +3326,8 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   decides the format: `deck.pdf` is one slide per landscape page, printed by
   headless Chrome from the app's deck view (needs a repository checkout and
   Chrome, like `canvas shot`); `deck.html` is one self-contained file that
-  plays the deck anywhere — arrows and Page keys flip, and its own print
+  plays the deck anywhere — arrows, Page keys, `Space`/`Enter` (`⇧` reverses),
+  `Backspace`, `Home`/`End`, and `1`–`9` flip, and its own print
   stylesheet makes the same PDF — built here without a browser; `--png <dir>`
   writes one PNG per slide beside either. The app's ⌘K "Export the deck"
   opens the same view with Save as PDF and Download deck.html; both surfaces
@@ -4683,7 +4699,9 @@ it, never commit it; `share`'s address is what you hand a person),
 `operator revoke <canvas|space> <subject>`,
 `operator refuse <email:…|repo:…|actor:…|net:…>` — **this one is not yours.**
 `isocan operator` is for the person who runs the home; it needs their sign-in
-in a browser and refuses inside a session — if asked to take something down,
+in a browser (or, on a self-hosted home with no attester, the key in its desk
+directory via `--key-file` / `ISOCAN_OPERATOR_KEY_FILE`) and refuses inside a
+session — if asked to take something down,
 erase it, end somebody's surface, turn off a grant, or refuse an address or a
 network at the door, say so and give the address on /terms. If `isocan share` prints *Turned off by the operator of this
 home*, the owner can turn it back on, and it is theirs to decide. If a wait of yours exits with `ended`, or a command

@@ -751,6 +751,14 @@ describe("the bundle", () => {
     expect(page).not.toMatch(/<(?:a|button|span)\b[^>]*\btitle="[^"]*"[^>]*\bdata-tip=/);
   });
 
+  it("forwards pane focus and empty-header clicks into the embedded canvas frame", () => {
+    const page = read("sidecars/canvas/public/index.html");
+    expect(page).toContain("function focusCanvasFrame(");
+    expect(page).toContain("frame.contentWindow?.focus()");
+    expect(page).toMatch(/addEventListener\("focus"/);
+    expect(page).toMatch(/querySelector\("header"\)\?\.addEventListener\("pointerdown"/);
+  });
+
   it("carries its own rule, and the collaboration skill as a doorway rather than a copy", () => {
     // A symlink here once pulled this repo's whole developer guide into every workspace.
     expect(fs.lstatSync(path.join(plugin, "rules", "AGENTS.md")).isFile()).toBe(true);

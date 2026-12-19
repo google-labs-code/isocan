@@ -289,15 +289,15 @@ export const ACTIONS: readonly Action[] = [
     },
   },
   // ---- Tools ----
-  ...(["select", "hand", "zoom", "pen", "text", "comment"] as const).map(
+  ...(["select", "hand", "zoom", "dropper", "pen", "text", "comment"] as const).map(
     (tool): Action => ({
       id: `tool-${tool}`,
       name: `${tool.charAt(0).toUpperCase()}${tool.slice(1)} tool`,
-      keys: { select: "V", hand: "H", zoom: "Z", pen: "P", text: "T", comment: "C" }[tool],
+      keys: { select: "V", hand: "H", zoom: "Z", dropper: "I", pen: "P", text: "T", comment: "C" }[tool],
       group: "Tools",
       available: onCanvas,
-      // Select, Hand, and Zoom read; the other three put something on the canvas.
-      ...(tool === "select" || tool === "hand" || tool === "zoom" ? {} : { writes: true }),
+      // Select, Hand, Zoom, and Dropper read; the other three put something on the canvas.
+      ...(tool === "select" || tool === "hand" || tool === "zoom" || tool === "dropper" ? {} : { writes: true }),
       run: () => useUiStore.getState().setActiveTool(tool),
     }),
   ),

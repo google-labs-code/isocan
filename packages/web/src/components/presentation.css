@@ -374,6 +374,7 @@ html[data-morph="playing"] .fullscreen-stage { opacity: 0; }
 }
 .fullscreen.resting .fs-bar { opacity: 0; pointer-events: none; }
 .fullscreen.resting .fs-bar > * { pointer-events: none; }
+.fs-wake { position: absolute; top: 0; left: 0; right: 0; height: 14px; z-index: 2; }
 @media (prefers-reduced-motion: reduce) { .fs-bar { transition: none; } }
 .fullscreen > .fullscreen-stage { position: absolute; inset: 0; }
 .fullscreen-title {
