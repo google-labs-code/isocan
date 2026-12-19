@@ -6561,7 +6561,8 @@ export default async function act({ prompt, cli, cwd }) {
      *  with the canvas you were on lately; a few letters find one; Enter
      *  moves you there. The move is an animation and is NOT asserted on —
      *  what is asserted is the state after it: the other canvas's name in
-     *  the bar, and a world under it. */
+     *  the bar, and a world under it. The bar's name is the OS1 switcher's
+     *  title now; the old `.canvas-name` crumb is not drawn on a canvas. */
     what: "⌘O, the ··· row and ⌘K all open the switcher; recents lead; fuzzy letters find a canvas; Enter goes",
     async run(rig) {
       await makeCanvas(rig, "Lake House");
@@ -6588,7 +6589,7 @@ export default async function act({ prompt, cli, cwd }) {
       await rig.press("Enter");
       await until(
         rig.b,
-        `!document.querySelector(".palette") && document.querySelector(".canvas-name .title")?.textContent === "Lake House" && !!document.querySelector(".world")`,
+        `!document.querySelector(".palette") && document.querySelector(".shell-switcher-title")?.textContent === "Lake House" && !!document.querySelector(".world")`,
         "Enter to land on Lake House",
       );
       // Door 2: the ··· menu's row, back the other way. This was the caret
@@ -6610,7 +6611,7 @@ export default async function act({ prompt, cli, cwd }) {
       await rig.press("Enter");
       await until(
         rig.b,
-        `!document.querySelector(".palette") && document.querySelector(".canvas-name .title")?.textContent === "Roadmap"`,
+        `!document.querySelector(".palette") && document.querySelector(".shell-switcher-title")?.textContent === "Roadmap"`,
         "Enter to land on Roadmap",
       );
       // Door 3: ⌘K's own field finds a canvas under the actions, no mode needed.
