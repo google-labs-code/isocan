@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -235,6 +235,19 @@ describe("GET /api/projects/:id/thumb", () => {
     expect(payload.blocks[0]?.title).toBe("Hero");
     // Crucially, serving the thumbnail never hydrated the canvas runtime into memory.
     expect(daemon.engine.peekCanvas(canvasId)).toBeNull();
+
+    // A second cold-canvas request reuses the LRU cache via `tipSeq` without re-reading the snapshot, and honors ETag.
+    const etag = ok.headers.get("etag");
+    expect(etag).toBe(`W/"thumb-${payload.lastSeq}"`);
+    const readSpy = vi.spyOn(daemon.store, "readCanvasSnapshot");
+    const repeat = await fetch(`${base}${canvasThumbRoute(canvasId)}`, { headers: owner.headers });
+    expect(repeat.status).toBe(200);
+    expect(readSpy).not.toHaveBeenCalled();
+    const notMod = await fetch(`${base}${canvasThumbRoute(canvasId)}`, {
+      headers: { ...owner.headers, "if-none-match": etag! },
+    });
+    expect(notMod.status).toBe(304);
+    expect(readSpy).not.toHaveBeenCalled();
 
     const missing = await fetch(`${base}${canvasThumbRoute("prj_missing")}`, { headers: owner.headers });
     expect(missing.status).toBe(404);

@@ -46,7 +46,7 @@ describe("the rail pan is wired to the doors and to nothing else", () => {
     expect(call, "the restore call must exist to be checked").not.toBe("");
     expect(call, "the mount restore must opt out of the pan").toMatch(/,\s*false\s*\)/);
     // And the toggles must NOT opt out — they are the whole feature.
-    expect(panel).toMatch(/openPanel\(canvasId, open \? "main" : null\)/);
+    expect(read("components/mainthread-helpers.tsx")).toMatch(/openPanel\(canvasId, open \? "main" : null\)/);
   });
 
   it("routes every width change through the door that pans", () => {

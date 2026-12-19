@@ -30,7 +30,7 @@ import { markRead } from "../stores/unreadStore.ts";
 import { MentionField } from "./MentionField.tsx";
 import { ItemThumb } from "./ItemThumb.tsx";
 import { CommentFold, CommentWhen } from "./CommentWhen.tsx";
-import { CommandChip, awaitingReply, withoutCommand } from "./MainThreadPanel.tsx";
+import { CommandChip, awaitingReply, withoutCommand } from "./mainthread-helpers.tsx";
 import { OnIt } from "./OnIt.tsx";
 import { makeComment } from "./CommentLayer.tsx";
 import {

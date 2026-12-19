@@ -94,17 +94,23 @@ export async function activateRuntimeModules(manifests: readonly ModuleManifest[
   if (withWeb.length === 0) return;
   const core = await import("@isocan/core");
   globalThis.isocan ??= { React, jsxRuntime, core };
-  for (const m of withWeb) {
-    const url = moduleWebPath(m);
-    if (!url) continue;
-    try {
+  const loaded = await Promise.allSettled(
+    withWeb.map(async (m) => {
+      const url = moduleWebPath(m);
+      if (!url) return null;
       const mod = (await import(/* @vite-ignore */ url)) as { default?: ShellModule };
       if (!mod.default?.core) throw new Error("its web half has no default export carrying a core record");
-      addModule(mod.default);
-    } catch (err) {
-      // One module's failure is one module's failure. The canvas still
-      // draws; its items of that kind read as files, with the mime.
-      console.warn(`module ${m.name}: not loaded — ${(err as Error).message}`);
+      return mod.default;
+    }),
+  );
+  // Register in manifest order so slot precedence stays deterministic.
+  for (let i = 0; i < loaded.length; i++) {
+    const result = loaded[i]!;
+    if (result.status === "fulfilled") {
+      if (result.value) addModule(result.value);
+    } else {
+      const err = result.reason;
+      console.warn(`module ${withWeb[i]!.name}: not loaded — ${(err as Error).message}`);
     }
   }
 }

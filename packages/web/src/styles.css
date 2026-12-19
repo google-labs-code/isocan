@@ -2992,24 +2992,7 @@ img { height: auto; }
    Pointing at one turns it the accent: the same answer the files panel gives a
    hovered row, and the same accent the item itself wears while peeked — one
    colour for "this one", wherever you happen to be pointing at it from. */
-.minimap-item { fill: var(--chip-line); transition: fill 0.1s ease; }
-/* Lit: the map takes a pointer and the shape gains a legend. Three rules,
-   because `kindFamily` in core has already done the grouping — the sheet is
-   handed "made", "brought" or "other" and never learns the kind list. A
-   per-kind step within a family was tried and removed: at two pixels the eye
-   reads hue and does not read a 20% opacity difference, so it was decoration
-   that cost a copy of the list. */
-.minimap.lit .minimap-item { fill: var(--kind-other); }
-.minimap.lit .minimap-item[data-family="made"] { fill: var(--kind-made); }
-.minimap.lit .minimap-item[data-family="brought"] { fill: var(--kind-brought); }
-/* The node under the pointer outranks its family: the peek card names the
-   kind in words, so the colour is free to say "this one" instead. */
-.minimap-item.peeked, .minimap.lit .minimap-item.peeked { fill: var(--accent); }
-/* A module's spotlights (`CoreModule.spotlights` — a prototype among forty
-   screens): while the map is lit, they stand out and everything else steps back. */
-.minimap.lit .minimap-item.spot { fill: var(--accent); stroke: var(--ink); stroke-width: 1.5px; }
-.minimap.lit:has(.spot) .minimap-item:not(.spot):not(.peeked) { opacity: 0.35; }
-@media (prefers-reduced-motion: reduce) { .minimap-item { transition: none; } }
+/* Minimap panel, item, dot, and fold rules live in components/minimap-panel.css. */
 
 .minimap-dock {
   position: absolute; bottom: var(--edge); z-index: var(--z-float);
@@ -3089,51 +3072,6 @@ img { height: auto; }
     bottom: calc(var(--edge) + var(--zoom-row) + 8px);
   }
 }
-.minimap-panel {
-  /* Claimed back from the dock above — this one is drawn, so it is clickable
-     (the folded rule below hands it straight back). */
-  pointer-events: auto;
-  transform-origin: 0 100%;
-  transition: transform 0.26s cubic-bezier(0.2, 0.8, 0.3, 1), opacity 0.18s ease;
-}
-.minimap-dock.folded .minimap-panel {
-  transform: translateY(12px) scale(0.82);
-  opacity: 0;
-  pointer-events: none;
-}
-.minimap {
-  display: block;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-border); border-radius: 6px;
-  box-shadow: var(--shadow-glass);
-  cursor: pointer;
-}
-/* The fold control: quiet until you are looking at the map. */
-/* **It hung off the corner like something that had come loose.**
-
-   `right: 2px; top: -2px` put a circle astride the map's own rounded border —
-   half on the panel, half on the canvas — with the selection outline running
-   under it. Two edges crossing at a corner is the one place a border cannot
-   look deliberate, and a round control on a rounded corner is two arcs
-   fighting.
-
-   Inside the panel now, clear of the radius, wearing the panel's own ground
-   and a matching corner: a control that belongs to the map rather than one
-   stuck to it. */
-.minimap-fold {
-  position: absolute; right: 6px; top: 6px; z-index: 1;
-  width: 20px; height: 20px; padding: 0; line-height: 1;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--glass); border: 1px solid var(--glass-border); border-radius: 7px;
-  -webkit-backdrop-filter: blur(12px) saturate(1.3);
-  backdrop-filter: blur(12px) saturate(1.3);
-  color: var(--ink-muted); font-size: 12px;
-  opacity: 0; transition: opacity 0.14s ease;
-}
-.minimap-dock:hover .minimap-fold { opacity: 1; }
-.minimap-fold:hover { color: var(--ink); border-color: var(--accent); }
 /* The handle left behind: same corner, so the map comes back where it went. */
 .minimap-handle {
   position: absolute; left: 0; bottom: 0;
@@ -3150,7 +3088,6 @@ img { height: auto; }
 .minimap-dock.folded .minimap-handle { opacity: 1; transform: none; pointer-events: auto; }
 .minimap-handle:hover { color: var(--ink); border-color: var(--accent); }
 .canvas-page.camera-moving .floats,
-.canvas-page.camera-moving .minimap,
 .canvas-page.camera-moving .minimap-handle {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -3158,24 +3095,7 @@ img { height: auto; }
 @media (prefers-reduced-motion: reduce) {
   /* The dock's `left` belongs here too — it slides further than either of the
      others, and it was the one left out. */
-  .minimap-dock, .minimap-panel, .minimap-handle { transition-duration: 0.01ms; }
-}
-/* A collaborator's place on the map. Clicking one recenters there like any
-   minimap click — the dot IS the answer to "where is the agent?" (#39). */
-/* The ring around a collaborator's dot, and the rectangle showing where you
-   are looking. Both were hex literals in the component until 6 Sep — and an
-   SVG presentation attribute takes no var(), so no theme could move them: the
-   light accent measured 2.25:1 on the graphite panel and the white ring WAS
-   the panel in light. As CSS `stroke` they take tokens, and themes.test.ts
-   can see them. */
-.minimap-dot { stroke: var(--card); }
-.minimap-dot.followed { stroke: var(--accent); }
-.minimap-viewport { stroke: var(--accent); }
-.minimap-dot.working { animation: dot-pulse 1.6s ease-in-out infinite; }
-.minimap-dot.quiet { opacity: 0.55; }
-@keyframes dot-pulse {
-  0%, 100% { r: 3; }
-  50% { r: 4.5; }
+  .minimap-dock, .minimap-handle { transition-duration: 0.01ms; }
 }
 
 /* A note that changed while its author worked: what it says is current, and

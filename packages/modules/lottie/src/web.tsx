@@ -105,6 +105,4 @@ export const lottieWeb: WebModule<
   focus: [lottieFocusFacet],
 };
 
-export { LottieFocusEdit, LottieFocusView, layerSubtargetFor } from "./focus.tsx";
-
 export default lottieWeb;

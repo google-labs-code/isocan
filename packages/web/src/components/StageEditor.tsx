@@ -19,13 +19,8 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { Actor, AuditRange, CanvasSnapshotResponse, Item, NewVersion } from "@isocan/core";
 import { newVersionId, sourceFaceOf, shortcut } from "@isocan/core";
 import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
+import { Compartment, EditorState, type Extension } from "@codemirror/state";
 import { keymap } from "@codemirror/view";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { markdown } from "@codemirror/lang-markdown";
 import { isocanSyntax } from "../lib/cmtheme.ts";
 import { sendEchoedResult, setNotice, useCanvasStore } from "../stores/canvasStore.ts";
 import { getSnapshot, readBlobText } from "../lib/api.ts";
@@ -80,13 +75,12 @@ function forgetPending(key: string, versionId: string) {
   } catch { /* Draft storage is best effort. */ }
 }
 
-function languageFor(mimeType: string, filename: string) {
-  if (mimeType === "text/html") return html();
-  if (mimeType === "text/css") return css();
-  if (mimeType === "application/json") return json();
-  if (mimeType === "text/markdown" || filename.endsWith(".md")) return markdown();
-  if (/\.(js|jsx|ts|tsx|mjs)$/.test(filename)) return javascript();
-  if (mimeType === "image/svg+xml") return html();
+async function loadLanguageFor(mimeType: string, filename: string): Promise<Extension> {
+  if (mimeType === "text/html" || mimeType === "image/svg+xml") return (await import("@codemirror/lang-html")).html();
+  if (mimeType === "text/css") return (await import("@codemirror/lang-css")).css();
+  if (mimeType === "application/json") return (await import("@codemirror/lang-json")).json();
+  if (mimeType === "text/markdown" || filename.endsWith(".md")) return (await import("@codemirror/lang-markdown")).markdown();
+  if (/\.(js|jsx|ts|tsx|mjs)$/.test(filename)) return (await import("@codemirror/lang-javascript")).javascript();
   return [];
 }
 
@@ -228,7 +222,8 @@ function StageEditorBuffer({ canvasId, item, actor, onDraft, onFold }: StageEdit
       }
       if (!host.current) return;
       const opening = restored ?? text ?? "";
-      view.current = new EditorView({
+      const language = new Compartment();
+      const editorView = new EditorView({
         parent: host.current,
         state: EditorState.create({
           doc: opening,
@@ -238,7 +233,7 @@ function StageEditorBuffer({ canvasId, item, actor, onDraft, onFold }: StageEdit
             // highlight style with it: the later highlighter wins, so this
             // needs no surgery on the setup bundle.
             isocanSyntax,
-            languageFor(source.mimeType, source.filename),
+            language.of([]),
             EditorView.lineWrapping,
             keymap.of([
               {
@@ -266,6 +261,14 @@ function StageEditorBuffer({ canvasId, item, actor, onDraft, onFold }: StageEdit
           ],
         }),
       });
+      view.current = editorView;
+      void loadLanguageFor(source.mimeType, source.filename)
+        .then((ext) => {
+          if (live && view.current === editorView) {
+            editorView.dispatch({ effects: language.reconfigure(ext) });
+          }
+        })
+        .catch(() => {});
       setCheckedText(opening);
       setDirty(restored !== null);
       setLoaded(true);
