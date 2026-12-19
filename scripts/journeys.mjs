@@ -2300,13 +2300,16 @@ export const JOURNEYS = [
       // Somewhere bare and on screen (the panels take part of a small
       // window), with room above for the title bar and to the right for the
       // drag — converted from screen to world through the world's own box.
-      const spot = await openSpot(rig, 340, 260);
+      // The room above is for the group's title strip too (step 2 wraps the
+      // card): under the OS1 top bar (#672) a strip 50px up sat beneath the
+      // canvas switcher, so the card goes 110px into a taller spot.
+      const spot = await openSpot(rig, 340, 320);
       const world = await b.ev(`(() => {
         const w = document.querySelector(".world"), r = w.getBoundingClientRect();
         const scale = parseFloat(getComputedStyle(w).getPropertyValue("--scale")) || 1;
         return { left: r.left, top: r.top, scale };
       })()`);
-      const wx = Math.round((spot.x + 20 - world.left) / world.scale), wy = Math.round((spot.y + 50 - world.top) / world.scale);
+      const wx = Math.round((spot.x + 20 - world.left) / world.scale), wy = Math.round((spot.y + 110 - world.top) / world.scale);
       const card = runCli("--canvas", id, "add", md, "--title", "Acme card", "--at", `${wx},${wy}`, "--size", "240x160").itemId;
       const sel = (itemId) => JSON.stringify(`.item[data-item-id="${itemId}"]`);
       await until(b, `!!document.querySelector(${sel(card)})`, "the card to arrive on the canvas");
@@ -2320,8 +2323,10 @@ export const JOURNEYS = [
         const lift = getComputedStyle(probe).boxShadow;
         probe.style.boxShadow = "var(--shadow-item)";
         const rest = getComputedStyle(probe).boxShadow;
+        probe.style.boxShadow = "var(--shadow-card)";
+        const card = getComputedStyle(probe).boxShadow;
         probe.remove();
-        return { lift, rest };
+        return { lift, rest, card };
       })()`);
       if (!tokens.rest || tokens.rest === "none") throw new Error(`--shadow-item does not resolve to a shadow (${tokens.rest})`);
       if (!tokens.lift || tokens.lift === "none" || tokens.lift === tokens.rest) throw new Error(`--shadow-lift does not resolve to its own shadow (${tokens.lift})`);
@@ -2371,14 +2376,25 @@ export const JOURNEYS = [
       await until(b, `/^(none|matrix\\(1, 0, 0, 1, 0, 0\\))$/.test(getComputedStyle(document.querySelector(${sel(card)})).transform)`, "the card to come to rest at its own size");
       await shadowIs(card, tokens.rest, "the card to rest in --shadow-item");
       const rest = await look(card);
-      const hand = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
-      // A press that has not moved is a click, and a click never lifts.
-      await sleep(250);
-      const pressed = await look(card);
-      if (pressed.lifted || pressed.shadow !== tokens.rest) {
-        await hand.release(0);
-        throw new Error(`a press that never moved already lifted the card (${pressed.shadow})`);
+      // A press that has not moved is a click, and a click never lifts: a
+      // real click, then the card at rest again. Selected, it rests in
+      // --shadow-card, the flat selection shadow (`.item.selected`); a
+      // press HELD still for NODE_HOLD_LIFT_MS lifts on purpose since
+      // eb1252d59 (press-and-hold pickup), so the click is a click, released.
+      const tap = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
+      await tap.release(0);
+      try {
+        await shadowIs(card, tokens.card, "a clicked card to rest, selected, in --shadow-card");
+      } catch (err) {
+        const now = await look(card);
+        throw new Error(`${err.message} — a click that never moved left it in ${now.shadow}, lifted class ${now.lifted}`);
       }
+      if ((await look(card)).lifted) throw new Error("a click that never moved lifted the card");
+      // Escape lets it go, and it rests unselected again: a press on a
+      // SELECTED card's title renames it, which is not the gesture here.
+      await rig.press("Escape");
+      await shadowIs(card, tokens.rest, "the card, let go, to rest in --shadow-item again");
+      const hand = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
       await hand.move(40);
       try {
         await shadowIs(card, tokens.lift, "the dragged card to wear --shadow-lift");
@@ -2389,11 +2405,16 @@ export const JOURNEYS = [
       }
       const mid = await look(card);
       await hand.release(40);
-      if (mid.transform !== "none" || mid.scale !== "none" || mid.translate !== "none") throw new Error(`the lift moved or scaled the card (transform ${mid.transform}, scale ${mid.scale}, translate ${mid.translate})`);
+      // The drag itself moves the card by `translate` since 5ac09bea8 (6 Dec,
+      // the frame-budget work), so a translate is allowed — exactly the
+      // hand's offset and no more; the lift may add no transform or scale.
+      const moved = /^(-?[\d.]+)px(?: (-?[\d.]+)px)?$/.exec(mid.translate);
+      const handOffset = mid.translate === "none" || (moved && Math.abs(Number(moved[2] ?? 0)) < 0.5 && Math.abs(Number(moved[1]) - (mid.x - rest.x)) < 0.5);
+      if (mid.transform !== "none" || mid.scale !== "none" || !handOffset) throw new Error(`the lift moved or scaled the card (transform ${mid.transform}, scale ${mid.scale}, translate ${mid.translate} for a ${mid.x - rest.x}px move)`);
       if (mid.opacity !== "1") throw new Error(`a dragged card is translucent (opacity ${mid.opacity}) — the lift says moving, not a fade`);
       if (Math.abs(mid.w - rest.w) > 0.5 || Math.abs(mid.h - rest.h) > 0.5) throw new Error(`the lifted card changed size (${rest.w}×${rest.h} → ${mid.w}×${mid.h})`);
       if (Math.abs(mid.x - rest.x - 40) > 8) throw new Error(`the card is not under the hand: moved ${mid.x - rest.x}px for a 40px drag`);
-      await shadowIs(card, tokens.rest, "the released card to settle back to --shadow-item");
+      await shadowIs(card, tokens.card, "the released card, still selected, to settle back to --shadow-card");
       const settled = await look(card);
       if (settled.lifted) throw new Error("the released card still wears .lifted");
 
