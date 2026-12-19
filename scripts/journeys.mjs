@@ -441,12 +441,27 @@ async function launch(rig, name) {
  * waited for `.main-panel` that a fresh canvas no longer draws.
  */
 async function openChat(rig) {
-  // A canvas whose main thread has messages opens the Chat by itself once
-  // its snapshot lands; ⌘J then would CLOSE it. So give that its moment.
-  try {
-    await until(rig.b, `!!document.querySelector(".main-panel")`, "the Chat to open by itself", 2500);
-    return;
-  } catch { /* collapsed: open it */ }
+  /* Open or collapsed, read from what the app draws for each — never from a
+     timed wait, and never from the panel's absence alone: the lazy panel
+     renders nothing while its chunk loads, though the Chat is already open.
+     - loading: the arrival veil (.canvas-finding) is up, so the snapshot has
+       not landed and a Chat with messages has not had its chance to open;
+     - open: the docked Chat (.main-panel) is drawn;
+     - collapsed: the PromptPill (.shell-prompt-wrap) is drawn, which the
+       canvas page mounts only while the Chat is closed (CanvasPage.tsx). */
+  const state = `(() => {
+    if (document.querySelector(".canvas-finding:not(.fading-out)") || !document.querySelector(".world")) return "loading";
+    if (document.querySelector(".main-panel")) return "open";
+    if (document.querySelector(".shell-prompt-wrap")) return "collapsed";
+    return "pending";
+  })()`;
+  const settled = `["open", "collapsed"].includes(${state})`;
+  await until(rig.b, settled, "the Chat to read as open or collapsed", 15_000);
+  // The auto-open is an effect after the commit that lands the snapshot: let
+  // two frames pass (effects have flushed by then), and read the state again.
+  await rig.b.ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+  await until(rig.b, settled, "the Chat to read as open or collapsed", 15_000);
+  if ((await rig.b.ev(state)) === "open") return;
   await rig.press("j", { meta: true });
   await until(rig.b, `!!document.querySelector(".main-panel")`, "⌘J to open the Chat");
 }
@@ -2387,6 +2402,18 @@ export const JOURNEYS = [
       // press HELD still for NODE_HOLD_LIFT_MS lifts on purpose since
       // eb1252d59 (press-and-hold pickup), so the click is a click, released.
       const tap = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
+      // While the press is still HELD, inside the click's time (the hold
+      // lifts at 200ms): no .lifted, and the shadow is not the lift's and
+      // not heading to it — so a lift on pointer-down that clears on release
+      // fails here. Read at once and again well before the hold threshold.
+      for (const wait of [0, 60]) {
+        await sleep(wait);
+        const held = await b.ev(`(() => { const e = document.querySelector(${sel(card)}); const parts = getComputedStyle(e).boxShadow.split("rgb").length - 1; return { lifted: e.classList.contains("lifted"), shadow: getComputedStyle(e).boxShadow, layers: parts }; })()`);
+        if (held.lifted || held.shadow === tokens.lift || held.layers >= 3) {
+          await tap.release(0);
+          throw new Error(`a press held for under 200ms, never moved, already lifted the card (${held.lifted ? ".lifted, " : ""}${held.shadow})`);
+        }
+      }
       await tap.release(0);
       try {
         await shadowIs(card, tokens.card, "a clicked card to rest, selected, in --shadow-card");
