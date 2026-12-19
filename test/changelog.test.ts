@@ -131,7 +131,7 @@ describe("the changelog", () => {
       expect(list("2026-12-02", "Asia/Tokyo")).toEqual(second);
       expect(list("2026-12-01", "UTC")).toEqual([lateFirst]);
     } finally {
-      await fs.rm(scratch, { recursive: true, force: true });
+      await fs.rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
   });
 
