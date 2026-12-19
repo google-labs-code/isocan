@@ -441,7 +441,12 @@ async function launch(rig, name) {
  * waited for `.main-panel` that a fresh canvas no longer draws.
  */
 async function openChat(rig) {
-  if (await rig.b.ev(`!!document.querySelector(".main-panel")`)) return;
+  // A canvas whose main thread has messages opens the Chat by itself once
+  // its snapshot lands; ⌘J then would CLOSE it. So give that its moment.
+  try {
+    await until(rig.b, `!!document.querySelector(".main-panel")`, "the Chat to open by itself", 2500);
+    return;
+  } catch { /* collapsed: open it */ }
   await rig.press("j", { meta: true });
   await until(rig.b, `!!document.querySelector(".main-panel")`, "⌘J to open the Chat");
 }
