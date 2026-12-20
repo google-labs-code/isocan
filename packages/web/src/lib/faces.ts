@@ -103,6 +103,63 @@ export function isSsoHome(): boolean {
 }
 
 /**
+ * Operator-supplied plain-text notice banner stamped onto `<html>` as
+ * `data-notice` whenever `ISOCAN_NOTICE_BANNER` is configured on the server.
+ * Returns `null` when unset so unconfigured homes render no extra bar.
+ */
+export function homeNoticeBanner(): string | null {
+  try {
+    const raw = typeof document !== "undefined" ? document.documentElement.dataset.notice : undefined;
+    const trimmed = raw?.trim() ?? "";
+    if (trimmed.length > 0) return trimmed;
+  } catch {
+    // Fall through to build-time dev fallback when `document` is inaccessible.
+  }
+  const fromVite = (import.meta.env as Record<string, unknown> | undefined)?.["VITE_ISOCAN_NOTICE_BANNER"];
+  return typeof fromVite === "string" && fromVite.trim().length > 0 ? fromVite.trim() : null;
+}
+
+/** `localStorage` key recording the fingerprint of the operator notice text the user dismissed. */
+export const DISMISSED_NOTICE_KEY = "isocan.notice.dismissed";
+
+/** Non-cryptographic FNV-1a 32-bit fingerprint so dismissal tracks wording changes without storing raw banner text. */
+function noticeFingerprint(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * Whether this browser has already dismissed the given operator notice text.
+ * Keyed to a fingerprint of the trimmed text so updated wording is shown again.
+ */
+export function isNoticeBannerDismissed(text: string): boolean {
+  const normalized = text.trim();
+  if (normalized.length === 0) return true;
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(DISMISSED_NOTICE_KEY) === noticeFingerprint(normalized);
+  } catch {
+    return false;
+  }
+}
+
+/** Persist that this browser dismissed the given operator notice text. */
+export function dismissNoticeBanner(text: string): void {
+  const normalized = text.trim();
+  if (normalized.length === 0) return;
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(DISMISSED_NOTICE_KEY, noticeFingerprint(normalized));
+    }
+  } catch {
+    // Ignore storage failures (e.g. restricted browsing contexts); caller still hides for the session.
+  }
+}
+
+/**
  * Which face this browser meets, at this address, being who it is.
  *
  * The origin's path is matched EXACTLY, not as a prefix. A canvas's path (see

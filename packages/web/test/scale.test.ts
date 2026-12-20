@@ -271,7 +271,7 @@ describe("corner radii", () => {
      (BC-6/BC-4), brought an 18px (the phone and presentation sheets) no rule in
      styles.css uses. Their seven
      `border-radius: 8px` restatements became `var(--radius)` the same day. */
-  const RADIUS_STEPS = 15;
+  const RADIUS_STEPS = 14;
 
   const RESTATES_THE_TOKEN = [
     ".share-link-row",

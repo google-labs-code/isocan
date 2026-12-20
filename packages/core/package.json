@@ -82,7 +82,12 @@
     "./home-activity": "./src/home-activity.ts",
     "./careful": "./src/careful.ts",
     "./follow-up-questions": "./src/follow-up-questions.ts",
-    "./toolbar-placement": "./src/toolbar-placement.ts"
+    "./toolbar-placement": "./src/toolbar-placement.ts",
+    "./pin-roles": "./src/pin-roles.ts",
+    "./svg-sanitize": "./src/svg-sanitize.ts",
+    "./output-mode": "./src/output-mode.ts",
+    "./dropper": "./src/dropper.ts",
+    "./dropper-archive": "./src/dropper-archive.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit"

@@ -47,6 +47,7 @@ vi.mock("../src/lib/api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/lib/api.ts")>()),
   listCanvases: () => reads.canvases!(),
   fetchTakedowns: () => reads.takedowns!(),
+  fetchPresenceWhere: () => never(),
   fetchHomes: () => never(),
 }));
 // Spaces moved to the access calls' own module (the entry-chunk slimming, 14 Oct).
@@ -56,7 +57,6 @@ vi.mock("../src/lib/api-access.ts", async (importOriginal) => ({
 }));
 // Neighbours with reads of their own, and nothing to do with this one.
 vi.mock("../src/components/PublicCatalogue.tsx", () => ({ PublicCatalogue: () => null }));
-vi.mock("../src/components/CardPeek.tsx", () => ({ CardPeek: () => null }));
 vi.mock("../src/components/Inbox.tsx", () => ({ Inbox: () => null }));
 vi.mock("../src/components/GroupsPanel.tsx", () => ({ GroupsPanel: () => null }));
 
@@ -114,7 +114,7 @@ describe("the canvas list's three reads", () => {
     expect(host.querySelector(".canvases-error")?.textContent).toMatch(/the canvases could not be read/);
   });
 
-  it("a home that refuses the takedowns and spaces routes costs nothing but the greying and headings", async () => {
+  it("a home that refuses the takedowns and spaces routes costs nothing but the greying and named workspace headings", async () => {
     reads.canvases = () => Promise.resolve([board("prj_one", "Acme board")]);
     reads.spaces = () => Promise.reject(new Error("unknown route"));
     reads.takedowns = () => Promise.reject(new Error("unknown route"));
@@ -122,11 +122,12 @@ describe("the canvas list's three reads", () => {
     await flush();
     expect(host.textContent).toContain("Acme board");
     expect(host.querySelector(".taken-down")).toBeNull();
-    expect(host.querySelector(".canvas-space")).toBeNull();
+    const headings = [...host.querySelectorAll(".canvas-space h2")].map((h2) => h2.textContent);
+    expect(headings).toEqual(["Personal"]);
     expect(host.querySelector(".canvases-error")).toBeNull();
   });
 
-  it("spaces that arrive after the list become headings, in name order, No space last", async () => {
+  it("spaces that arrive after the list become workspace headings beside Personal", async () => {
     let answer!: (spaces: SpacesResponse) => void;
     reads.canvases = () => Promise.resolve([board("prj_one", "Acme board"), board("prj_two", "Test plan"), board("prj_three", "Loose")]);
     reads.spaces = () => new Promise((resolve) => { answer = resolve; });
@@ -134,15 +135,15 @@ describe("the canvas list's three reads", () => {
     await show();
     await flush();
     expect(host.textContent).toContain("Acme board");
-    expect(host.querySelector(".canvas-space"), "headings before any space arrived").toBeNull();
+    expect([...host.querySelectorAll(".canvas-space h2")].map((h2) => h2.textContent)).toEqual(["Personal"]);
     await act(async () => answer({ spaces: [
       { id: "spc_t", name: "Test", canvasIds: ["prj_two"] },
       { id: "spc_a", name: "Acme", canvasIds: ["prj_one"] },
     ] } as unknown as SpacesResponse));
     await flush();
     const sections = [...host.querySelectorAll(".canvas-space")];
-    expect(sections.map((s) => s.querySelector("h2")?.textContent)).toEqual(["Acme", "Test", "No space"]);
-    expect(sections.map((s) => [...s.querySelectorAll(".canvas-card h3")].map((t) => t.textContent))).toEqual([["Acme board"], ["Test plan"], ["Loose"]]);
+    expect(sections.map((s) => s.querySelector("h2")?.textContent)).toEqual(["Personal", "Acme", "Test"]);
+    expect(sections.map((s) => [...s.querySelectorAll(".canvas-card h3")].map((t) => t.textContent))).toEqual([["Loose"], ["Acme board"], ["Test plan"]]);
   });
 
   it("the takedowns still grey their card when they arrive late", async () => {

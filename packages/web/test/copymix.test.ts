@@ -76,7 +76,8 @@ const CHECKOUT = `<!doctype html>
 <html><head><title>Acme checkout</title></head>
 <body><h1 class="title">Review your order</h1><p>Two items from Acme.</p><button class="pay">Pay now</button></body></html>`;
 
-const actions = (entries: MenuEntry[]) => entries.filter((e): e is MenuAction => !("separator" in e));
+const actions = (entries: MenuEntry[]): MenuAction[] =>
+  entries.flatMap((e) => ("separator" in e ? [] : [e, ...(e.submenu ? actions(e.submenu) : [])]));
 
 describe("Compare the copy… — the web's door to words mix", () => {
   it("is offered once a screen has voices, on it and on each voice; the web's mix is the CLI's, byte for byte, in one group", async () => {
@@ -87,9 +88,9 @@ describe("Compare the copy… — the web's door to words mix", () => {
     const ctx = { canvasId: canvas, actor: acme, world: { x: 0, y: 0 }, navigate: () => {} };
     const row = (id: string) => actions(itemMenu([useCanvasStore.getState().canvas!.items[id]!], ctx)).find((a) => a.label === "Compare the copy…");
 
-    // Before any voice: offered, greyed.
+    // Before any voice: omitted (no disabled dead row in right-click menu).
     useCanvasStore.setState({ canvasId: canvas, canvas: (await client.snapshot(canvas)).canvas, notice: null });
-    expect(row(source)?.disabled).toBe(true);
+    expect(row(source)).toBeUndefined();
 
     const deck = JSON.parse(await ok("--canvas", canvas, "--json", "words", source)) as { strings: Array<{ address: string; text: string }> };
     const at = (text: string) => deck.strings.find((s) => s.text === text)!.address;
@@ -102,8 +103,10 @@ describe("Compare the copy… — the web's door to words mix", () => {
     }));
     const [plain, warm] = JSON.parse(await ok("--canvas", canvas, "--json", "words", "vary", source, "--from", voicesFile)).variants.map((v: { itemId: string }) => v.itemId) as [string, string];
     useCanvasStore.setState({ canvas: (await client.snapshot(canvas)).canvas });
-    expect(row(source)?.disabled).toBe(false);
-    expect(row(warm)?.disabled).toBe(false);
+    expect(row(source)).toBeDefined();
+    expect(row(source)?.disabled).toBeFalsy();
+    expect(row(warm)).toBeDefined();
+    expect(row(warm)?.disabled).toBeFalsy();
     expect(copySourceOf(useCanvasStore.getState().canvas!, warm)).toBe(source);
     expect(copySourceOf(useCanvasStore.getState().canvas!, source)).toBe(source);
 

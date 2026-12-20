@@ -131,11 +131,12 @@ export const startSession = () => json<{ ok?: boolean; error?: string }>("/sessi
 export const muteSession = () => json<{ ok?: boolean; error?: string }>("/session/mute", EMPTY_POST);
 export const unmuteSession = () => json<{ ok?: boolean; error?: string }>("/session/unmute", EMPTY_POST);
 export const endSession = () => json<{ ok?: boolean; error?: string }>("/session/end", EMPTY_POST);
-export const saveKey = (key: string, provider: string) =>
+/** `provider` omitted lets the harness store it for the provider it runs. */
+export const saveKey = (key: string, provider?: string) =>
   json<{ ok?: boolean; error?: string }>("/key", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key, provider }),
+    body: JSON.stringify(provider ? { key, provider } : { key }),
   });
 export const testKey = () =>
   json<{ ok?: boolean; answer?: string; provider?: string }>("/key/test", EMPTY_POST);

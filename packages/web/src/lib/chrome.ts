@@ -48,7 +48,7 @@
  * sharing any pixels. `badgeCorner` is gone rather than merely unused.
  */
 import type { CSSProperties } from "react";
-import { holdsAtZoom, isTextItem, KIND_MARK_MIN, textDrawSize, textIsLegible, textMarkSize, TEXT_MARK_MAX, type Item } from "@isocan/core";
+import { holdsAtZoom, isTextItem, KIND_MARK_MIN, textDrawSize, textIsLegible, textMarkSize, TEXT_MARK_MAX, TEXT_MARK_RATIO, type Item } from "@isocan/core";
 
 /** Below this an item is a speck: the plies still say there is a stack, the
  * pins still say someone spoke, and a label would be bigger than the thing. */
@@ -382,7 +382,7 @@ export const COUNTER_SCALED_CSS: CSSProperties = { transform: "scale(calc(1 / va
 /** `underRow`: counter-scaled, and as wide in screen pixels as the item is. */
 export const UNDER_ROW_CSS: CSSProperties = { ...COUNTER_SCALED_CSS, width: "calc(var(--w) * var(--scale) * 1px)" };
 /** `textMarkSize(w, h, scale) / scale`: the mark's screen size, clamped, in world units. */
-export const TEXT_MARK_CSS = `calc(clamp(1px, min(var(--w), var(--h)) * var(--scale) * 0.8px, ${TEXT_MARK_MAX}px) / var(--scale))`;
+export const TEXT_MARK_CSS = `calc(clamp(1px, min(var(--w), var(--h)) * var(--scale) * ${TEXT_MARK_RATIO}px, ${TEXT_MARK_MAX}px) / var(--scale))`;
 /** `titleRow(...).nameRoom`: the screen width left for the name after the star, the inset and — when both show — the icon. */
 export function nameRoomCss(row: { icon: boolean; name: boolean }): string {
   return `calc(var(--w) * var(--scale) * 1px - ${ROW_END_ROOM + CHROME_INSET * 2 + (row.icon && row.name ? ICON_ROOM : 0)}px)`;

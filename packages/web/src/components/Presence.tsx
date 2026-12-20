@@ -23,11 +23,23 @@ import { unreadThreads, useUnreadStore } from "../stores/unreadStore.ts";
 import { useActorColors } from "../lib/colors.ts";
 import { faceMarkClass, faceMarkStyle } from "../lib/face.ts";
 import { actorNameIn, useActorNames } from "../lib/names.ts";
-import { facesFor, pileOrder, pileSeparatorBefore, unreadByAuthor, type Face } from "../lib/facepile.ts";
+import {
+  agentSlotIndex,
+  agentSlotMode,
+  agentSlotSeparators,
+  facesFor,
+  pileOrder,
+  pileSeparatorBefore,
+  unreadByAuthor,
+  type Face,
+} from "../lib/facepile.ts";
 import { centerOn, threadWorldPos } from "../lib/viewport.ts";
 import { useActorMarks } from "../lib/marks.ts";
 import { isAgentActor, useActorKinds } from "../lib/actorkinds.ts";
 import { useAnswerable, useRcPolicies } from "../lib/answerable.ts";
+import { useCanEdit } from "../lib/capability.ts";
+import { embeddedNow } from "../lib/panels.ts";
+import { AgentsGlyph } from "./Glyphs.tsx";
 
 /**
  * Who is on this canvas, top right — and, in the same cluster, who has said
@@ -77,6 +89,8 @@ export function Presence({ actor }: { actor: Actor }) {
   // returns. Both behaviours fall out of hover meaning hover; neither needs a
   // rule remembering that a click happened.
   const identityOpen = useUiStore((s) => s.identityOpen);
+  const agentInviteOpen = useUiStore((s) => s.agentInviteOpen);
+  const canEdit = useCanEdit();
   const canvasId = useCanvasStore((s) => s.canvasId);
   // Who could be woken right now: enrolled AND held by a live rc — the same
   // connection-bound set the agent tray reads, so the facepile and the tray
@@ -135,6 +149,61 @@ export function Presence({ actor }: { actor: Actor }) {
   const ordered = pileOrder(faces, isMe);
   const hidden = ordered.length > MAX_FACES ? ordered.splice(0, ordered.length - MAX_FACES + 1) : [];
   const overflow = hidden.length;
+  const showAgentSlot = canEdit && Boolean(canvasId);
+  const slot = showAgentSlot
+    ? agentSlotMode({ faces, sessions, kinds, embedded: embeddedNow() })
+    : null;
+  const slotIdx = showAgentSlot ? agentSlotIndex(ordered, isMe) : -1;
+  const slotSep =
+    showAgentSlot && slotIdx >= 0
+      ? agentSlotSeparators(ordered, slotIdx, isMe, kinds)
+      : { before: false, after: false };
+  const agentSlotTitle = !slot
+    ? ""
+    : slot.kind === "pill"
+      ? "Invite an agent to this canvas"
+      : slot.houseLive
+        ? "@house is listening — view or invite agents"
+        : slot.embedded
+          ? "Host pane connected — view or invite another agent"
+          : "Agents on this canvas — invite another";
+  const agentSlotLabel = !slot
+    ? ""
+    : slot.kind === "pill"
+      ? "Invite an agent"
+      : slot.houseLive
+        ? "Agents — @house is listening; invite another agent"
+        : slot.embedded
+          ? "Agents — host pane connected; invite another agent"
+          : "Invite another agent";
+  const agentSlotButton = slot ? (
+    <>
+      {slotSep.before && <span className="face-sep" aria-hidden="true" />}
+      <button
+        type="button"
+        className={`face-agent-add${slot.kind === "compact" ? " compact" : ""}${agentInviteOpen ? " active" : ""}`}
+        data-agent-slot={slot.kind}
+        data-embedded={slot.embedded ? "true" : undefined}
+        data-house-live={slot.houseLive ? "true" : undefined}
+        title={agentSlotTitle}
+        aria-label={agentSlotLabel}
+        aria-haspopup="dialog"
+        aria-expanded={agentInviteOpen}
+        onClick={() => useUiStore.getState().setAgentInviteOpen(!agentInviteOpen)}
+      >
+        {slot.kind === "pill" && (
+          <span className="face-agent-add-glyph" aria-hidden="true">
+            <AgentsGlyph size={13} />
+          </span>
+        )}
+        <span className="face-agent-add-plus" aria-hidden="true">
+          +
+        </span>
+        {slot.kind === "pill" && <span className="face-agent-add-label">Agent</span>}
+      </button>
+      {slotSep.after && <span className="face-sep" aria-hidden="true" />}
+    </>
+  ) : null;
 
   function goTo(face: Face) {
     // Your own face has nowhere to fly to — it is the handle for who you are
@@ -147,9 +216,11 @@ export function Presence({ actor }: { actor: Actor }) {
     const state = useCanvasStore.getState().canvas;
     if (!state) return;
     const ui = useUiStore.getState();
-    // The identity menu lives inside the pile, so a press on another face is
-    // not "outside" it — but going to look at someone else is done with it.
+    // The identity and agent popovers live inside the pile, so a press on
+    // another face is not "outside" them — but going to look at someone else
+    // is done with both.
     ui.setIdentityOpen(false);
+    ui.setAgentInviteOpen(false);
     // Their comment first: it is the thing that wants an answer.
     const live = useCanvasStore.getState().actorJoins;
     const next = unreadThreads(state, useUnreadStore.getState().seen, actor.id, live).find(
@@ -210,9 +281,12 @@ export function Presence({ actor }: { actor: Actor }) {
               `aria-hidden` because the rule is a restatement for the eye:
               every face already SAYS which it is, in the label a reader is
               handed. */}
-          {i > 0 && pileSeparatorBefore(ordered[i - 1]!, face, isMe) && (
-            <span className="face-sep" aria-hidden="true" />
-          )}
+          {i === slotIdx
+            ? agentSlotButton
+            : i > 0 &&
+              pileSeparatorBefore(ordered[i - 1]!, face, isMe) && (
+                <span className="face-sep" aria-hidden="true" />
+              )}
           <button
             data-face-id={face.actor.id}
             className={`face ${face.presence}${
@@ -238,7 +312,8 @@ export function Presence({ actor }: { actor: Actor }) {
           </button>
         </Fragment>
       ))}
-      {peeked && !identityOpen && (
+      {slotIdx === ordered.length && agentSlotButton}
+      {peeked && !identityOpen && !agentInviteOpen && (
         <FaceCard face={peeked} names={names} colors={colors} gate={gateOf(peeked)} onGo={goTo} />
       )}
     </div>

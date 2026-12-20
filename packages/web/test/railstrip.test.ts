@@ -104,7 +104,8 @@ describe("the strip does not compute anything a second way", () => {
   });
 
   it("is the shut rail, so it is never drawn beside an open one", () => {
-    expect(strip).toMatch(/if \(!canvas \|\| mainOpen \|\| filesOpen\) return null;/);
+    expect(strip).toMatch(/const anyOpen = \[mainOpen, filesOpen, agentsOpen, contextOpen, personasOpen, extensionOpen\]\.some\(Boolean\);/);
+    expect(strip).toMatch(/if \(!canvas \|\| anyOpen\) return null;/);
   });
 
   it("can be clicked, because a count you cannot act on is a taunt", () => {

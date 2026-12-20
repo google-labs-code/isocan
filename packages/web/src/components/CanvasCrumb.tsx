@@ -25,6 +25,9 @@ import { Presence } from "./Presence.tsx";
 const CanvasEditor = lazy(() => import("./CanvasEditor.tsx").then((m) => ({ default: m.CanvasEditor })));
 /** Opened from a click, so it arrives on the click (#195's budget). */
 const IdentityMenu = lazy(() => import("./IdentityMenu.tsx").then((m) => ({ default: m.IdentityMenu })));
+const AgentInviteMenu = lazy(() =>
+  import("./AgentInviteMenu.tsx").then((m) => ({ default: m.AgentInviteMenu })),
+);
 /**
  * Loaded when Share is clicked, not when the canvas is. The dialog is the
  * largest component in the app after `ItemView`, it is a modal most sessions
@@ -135,22 +138,30 @@ export function CanvasTitle({ actor }: { actor: Actor }) {
 export function CanvasPresence({
   actor,
   onIdentity,
+  surface = "toolbar",
 }: {
   actor: Actor;
   onIdentity: (actor: Actor | null) => void;
+  surface?: "toolbar" | "focus";
 }) {
   const canvas = useCanvasStore((s) => s.record);
   const connection = useCanvasStore((s) => s.connection);
-  const identityOpen = useUiStore((s) => s.identityOpen);
-  const identityRef = useDismissOnOutside<HTMLDivElement>(identityOpen, () =>
-    useUiStore.getState().setIdentityOpen(false),
-  );
+  const hasFocusHeader = useUiStore((s) => s.focusHeaderCount > 0);
+  const ownsPopover = surface === "focus" || !hasFocusHeader;
+  const identityOpen = useUiStore((s) => s.identityOpen) && ownsPopover;
+  const agentInviteOpen = useUiStore((s) => s.agentInviteOpen) && ownsPopover;
+  const activePopover = identityOpen ? "identity" : agentInviteOpen ? "agent" : null;
+  const identityRef = useDismissOnOutside<HTMLDivElement>(activePopover !== null, () => {
+    const ui = useUiStore.getState();
+    ui.setIdentityOpen(false);
+    ui.setAgentInviteOpen(false);
+  });
   const float = useFloatingBox<HTMLDivElement>({ minWidth: 240, minHeight: 160 });
   const resetFloat = float.reset;
 
   useEffect(() => {
-    if (!identityOpen) resetFloat();
-  }, [identityOpen, resetFloat]);
+    resetFloat();
+  }, [activePopover, resetFloat]);
 
   const connectionIssue = connection !== "live" && connection !== "connecting";
 
@@ -177,6 +188,18 @@ export function CanvasPresence({
             </Suspense>
           </div>
         )}
+        {agentInviteOpen && canvas && (
+          <div ref={float.ref} className="identity-popover agent-invite-popover" style={float.style}>
+            <FloatingHandles box={float} />
+            <Suspense fallback={null}>
+              <AgentInviteMenu
+                actor={actor}
+                canvasId={canvas.id}
+                onClose={() => useUiStore.getState().setAgentInviteOpen(false)}
+              />
+            </Suspense>
+          </div>
+        )}
       </div>
     </>
   );
@@ -188,9 +211,17 @@ export function CanvasPresence({
  * carry it — the canvas bar, full screen and the workbench — and a button
  * that lives in three places is one button or it is three that drift.
  */
-export function ShareButton({ actor }: { actor: Actor }) {
+export function ShareButton({
+  actor,
+  surface = "toolbar",
+}: {
+  actor: Actor;
+  surface?: "toolbar" | "focus";
+}) {
   const canvas = useCanvasStore((s) => s.record);
-  const shareOpen = useUiStore((s) => s.shareOpen);
+  const hasFocusHeader = useUiStore((s) => s.focusHeaderCount > 0);
+  const ownsPopover = surface === "focus" || !hasFocusHeader;
+  const shareOpen = useUiStore((s) => s.shareOpen) && ownsPopover;
   const shareRef = useDismissOnOutside<HTMLDivElement>(shareOpen, () =>
     useUiStore.getState().setShareOpen(false),
   );
@@ -204,7 +235,7 @@ export function ShareButton({ actor }: { actor: Actor }) {
   return (
     <div className="identity-anchor" ref={shareRef}>
       <button
-        className={`btn${shareOpen ? " active" : ""}`}
+        className={`btn primary share-pill${shareOpen ? " active" : ""}`}
         title="Who may enter this canvas"
         disabled={!canvas}
         onClick={() => useUiStore.getState().setShareOpen(!shareOpen)}

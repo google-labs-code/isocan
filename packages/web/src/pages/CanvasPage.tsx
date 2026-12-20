@@ -16,7 +16,7 @@
 
 import { selectCreatedItems } from "../lib/groupplacement.ts";
 import { createGroupNudger } from "../lib/groupgestures.ts";
-import { groundOf, groupAncestors, groupScopeRoots, isGroupItem } from "@isocan/core";
+import { deck, groundOf, groupAncestors, groupScopeRoots, isGroupItem } from "@isocan/core";
 import { useShallow } from "zustand/react/shallow";
 import { enterCanvasGroup, leaveCanvasGroup, openGroupCreation, changeCanvasGroup, groupsEnabled, groupTask, removeFromCanvasGroup } from "../lib/canvasgroups.ts";
 import { CanvasGroupScope } from "../components/CanvasGroupScope.tsx";
@@ -103,7 +103,7 @@ import {
   FilesPanel,
   OfflineBar,
   PersonasPanel,
-  ReactionBar,
+  ReactionBar, ColorLensBar,
   SprintChip,
   TrashPanel,
   Viewer,
@@ -138,6 +138,7 @@ import { revealItem, zoomBy, zoomTo100, zoomToFit, zoomToSelection } from "../li
 import { findNextItem, nearestToPoint, type Direction } from "../lib/spatialnav.ts";
 import { screenToWorld } from "../lib/viewport.ts";
 import { DesignComparisonHost } from "../components/DesignComparisonButton.tsx";
+import { DesignSystemsHost } from "../components/DesignSystemsButton.tsx";
 import { MainThreadPanel } from "../components/LazyMainThreadPanel.tsx";
 import { RailStrip } from "../components/RailStrip.tsx";
 import { chatHiddenNow, embeddedNow, openPanel } from "../lib/panels.ts";
@@ -733,7 +734,7 @@ function CanvasSurface({
       // looked at (Delete deleted it). Only what crossesCover says may pass;
       // Esc is the cover's own, bound in capture phase.
       if ((itemId || onWorkbench || (pageSegment && (!workspace || !document.querySelector("[data-module-stage]")))) && !crossesCover(e)) return;
-      if (useUiStore.getState().contextMenu || useUiStore.getState().groupDialog) return;
+      if (useUiStore.getState().contextMenu || useUiStore.getState().groupDialog || useUiStore.getState().copyCanvasTarget) return;
       /**
        * ⌘C / ⌘V — and the paste works on a DIFFERENT canvas, which is the
        * point. The clipboard is the app's own (`lib/clipboard.ts`), so it
@@ -952,13 +953,17 @@ function CanvasSurface({
           ui.setRenaming(ids[0]!);
         }
       } else if (e.key === "Enter" && ui.selectedItemIds.length === 1) {
-        // Enter opens the selection full screen (View Focus). It is a
-        // NAVIGATION, not a mode flag: the address bar ends up holding the
-        // screen you are looking at, so Back leaves it and the link is sendable.
-        const chosen = useCanvasStore.getState().canvas?.items[ui.selectedItemIds[0]!];
+        // Enter opens the selection full screen (View Focus), or presents a
+        // selected group from its first slide (entering scope only if empty).
+        // It is a NAVIGATION, not a mode flag: the address bar ends up holding
+        // the screen you are looking at, so Back leaves it and the link is sendable.
+        const canvas = useCanvasStore.getState().canvas;
+        const chosen = canvas?.items[ui.selectedItemIds[0]!];
         if (chosen && isGroupItem(chosen)) {
           e.preventDefault();
-          enterCanvasGroup(chosen.id);
+          const first = deck(canvas!, chosen.id)[0];
+          if (first) navigate(itemPath(canvasId!, first.id));
+          else enterCanvasGroup(chosen.id);
         } else if (chosen && nodeCapabilitiesFor(chosen).view) {
           e.preventDefault();
           navigate(itemPath(canvasId!, chosen.id));
@@ -1325,7 +1330,7 @@ function CanvasSurface({
       <Minimap />
       {canEdit && <TrashPanel key={canvasId} canvasId={canvasId} actor={actor} />}
       <RailStrip canvasId={canvasId} actor={actor} />
-      <ReactionBar canvasId={canvasId} />
+      <ReactionBar canvasId={canvasId} /><ColorLensBar canvasId={canvasId} actor={actor} />
       {!phone && canEdit && !mainPanelOpen && chatAt !== "bottom" && !chatFullScreen && (
         <Suspense fallback={null}>
           <PromptPill canvasId={canvasId!} actor={actor} initialFolded />
@@ -1345,6 +1350,7 @@ function CanvasSurface({
       {/* Native collaboration and files remain reachable from the launcher
           while a module owns the canvas chrome. */}
       <DesignComparisonHost canvasId={canvasId} actor={actor} />
+      <DesignSystemsHost canvasId={canvasId} actor={actor} />
       {!phone && <MainThreadPanel canvasId={canvasId} actor={actor} />}
       {!phone && <Suspense fallback={null}><ChatPlace canvasId={canvasId} actor={actor} /></Suspense>}
       <FilesPanel canvasId={canvasId} actor={actor} />

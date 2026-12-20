@@ -18,6 +18,7 @@ import { lazy, Suspense, useEffect, useState, type ComponentProps, type Componen
 import { deskOf, sprintState } from "@isocan/core";
 import { usePhone } from "../lib/phone.ts";
 import { useCanvasStore } from "../stores/canvasStore.ts";
+import { useColorLensStore } from "../stores/colorLensStore.ts";
 import { useUiStore } from "../stores/uiStore.ts";
 import { useUnreadStore } from "../stores/unreadStore.ts";
 
@@ -96,6 +97,15 @@ export const ReactionBar = lazyWhen(
   () => useUiStore((s) => s.marksOpen),
 );
 
+export const ColorLensBar = lazyWhen(
+  () => import("./ColorLensBar.tsx").then((m) => ({ default: m.ColorLensBar })),
+  () => {
+    const dropper = useUiStore((s) => s.activeTool === "dropper");
+    const open = useColorLensStore((s) => s.colorLens !== null);
+    return dropper || open;
+  },
+);
+
 export const CommentToasts = lazyWhen(
   () => import("./CommentToasts.tsx").then((m) => ({ default: m.CommentToasts })),
   () => useUnreadStore((s) => s.notices.length > 0),
@@ -108,7 +118,11 @@ export const OfflineBar = lazyWhen(
 
 export const EdgeRadar = lazyWhen(
   () => import("./EdgeRadar.tsx").then((m) => ({ default: m.EdgeRadar })),
-  () => useCanvasStore((s) => Boolean(s.canvas && Object.keys(s.canvas.items).length > 0)),
+  () => {
+    const enabled = useUiStore((s) => s.edgeRadar && !s.minimapOpen);
+    const hasItems = useCanvasStore((s) => Boolean(s.canvas && Object.keys(s.canvas.items).length > 0));
+    return enabled && hasItems;
+  },
 );
 
 export const SprintChip = lazyWhen(

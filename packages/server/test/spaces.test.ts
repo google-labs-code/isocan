@@ -24,6 +24,7 @@ import type {
   Grant,
   GrantResponse,
   GrantsResponse,
+  Space,
   SpaceCanvasResponse,
   SpaceLinkResponse,
   SpaceResponse,
@@ -107,6 +108,12 @@ const post = (badge: TestBadge, url: string, body: unknown) =>
 const put = (badge: TestBadge, url: string, body: unknown) =>
   fetch(`${base}${url}`, {
     method: "PUT",
+    headers: { "Content-Type": "application/json", ...badge.headers },
+    body: JSON.stringify(body),
+  });
+const patch = (badge: TestBadge, url: string, body: unknown) =>
+  fetch(`${base}${url}`, {
+    method: "PATCH",
     headers: { "Content-Type": "application/json", ...badge.headers },
     body: JSON.stringify(body),
   });
@@ -276,6 +283,7 @@ describe("what a space holds", () => {
       await put(editor, spaceCanvasRoute(design.id, canvasId), {}),
       await del(editor, spaceCanvasRoute(design.id, canvasId)),
       await del(editor, spaceRoute(design.id)),
+      await patch(editor, spaceRoute(design.id), { name: "Hijacked" }),
       await post(editor, spaceLinkRoute(design.id), { capability: "off" }),
     ];
     for (const refused of refusals) {
@@ -292,11 +300,54 @@ describe("what a space holds", () => {
       await get(outsider, spaceGrantsRoute(design.id)),
       await inviteOnSpace(design.id, SAM, "edit", outsider),
       await del(outsider, spaceRoute(design.id)),
+      await patch(outsider, spaceRoute(design.id), { name: "Snooped" }),
       await get(outsider, spaceGrantsRoute("spc_never")),
     ]) {
       expect(refused.status).toBe(404);
       expect((await body(refused)).code).toBe("space-not-found");
     }
+  });
+
+  it("renames an owned space while preserving id, canvases, and per-owner uniqueness", async () => {
+    const design = await makeSpace("Design");
+    const product = await makeSpace("Product");
+    const canvasId = await makeCanvas();
+    await addTo(design.id, canvasId);
+
+    const bad = await patch(owner, spaceRoute(design.id), { name: "   " });
+    expect(bad.status).toBe(400);
+    expect((await body(bad)).code).toBe("bad-space");
+
+    const dup = await patch(owner, spaceRoute(design.id), { name: " product " });
+    expect(dup.status).toBe(409);
+    expect((await body(dup)).code).toBe("space-name-taken");
+
+    const recased = await patch(owner, spaceRoute(design.id), { name: "DESIGN" });
+    expect(recased.status).toBe(200);
+    expect(((await recased.json()) as { space: Space }).space.name).toBe("DESIGN");
+
+    const renamed = await patch(owner, spaceRoute(design.id), { name: "Brand Studio" });
+    expect(renamed.status).toBe(200);
+    const updated = ((await renamed.json()) as { space: Space }).space;
+    expect(updated.id).toBe(design.id);
+    expect(updated.name).toBe("Brand Studio");
+    expect(updated.canvasIds).toEqual([canvasId]);
+    expect(product.id).not.toBe(design.id);
+  });
+
+  it("refuses a co-owner rename colliding with a hidden space of the creator without leaking its id", async () => {
+    const shared = await makeSpace("Shared");
+    const secret = await makeSpace("Secret Vault");
+    expect((await inviteOnSpace(shared.id, JORDAN, "own")).status).toBe(200);
+    const coOwner = await holderOf(JORDAN);
+    await coOwner.speakAs(jordan);
+
+    const collide = await patch(coOwner, spaceRoute(shared.id), { name: "secret vault" });
+    expect(collide.status).toBe(409);
+    const why = await body(collide);
+    expect(why.code).toBe("space-name-taken");
+    expect(why.error).not.toContain(secret.id);
+    expect(why.error).not.toContain("Secret Vault");
   });
 });
 
@@ -543,6 +594,44 @@ describe("the space's rows", () => {
     const sam = (await (await post(owner, grantsRoute(a), { subject: SAM })).json()) as GrantResponse;
     const samRemoved = (await (await del(owner, grantRoute(a, sam.grant.id))).json()) as GrantResponse;
     expect(samRemoved.stillAdmittedBy).toBe("link");
+  });
+
+  it("reports per-actor capability on GET /api/spaces for creator, co-owner, editor, two-persona badge, and folded identity", async () => {
+    const space = await makeSpace("Studio");
+    const coOwner = await holderOf(JORDAN);
+    const editor = await holderOf(SAM);
+
+    expect((await post(owner, spaceGrantsRoute(space.id), { subject: JORDAN, capability: "own" })).status).toBe(200);
+    expect((await post(owner, spaceGrantsRoute(space.id), { subject: SAM, capability: "edit" })).status).toBe(200);
+
+    const ownerList = (await (await get(owner, `${SPACES_ROUTE}?actorId=${encodeURIComponent(priya.id)}`)).json()) as SpacesResponse;
+    expect(ownerList.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+
+    const coOwnerList = (await (await get(coOwner, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(coOwnerList.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+
+    const editorList = (await (await get(editor, SPACES_ROUTE)).json()) as SpacesResponse;
+    expect(editorList.spaces.find((s) => s.id === space.id)?.capability).toBe("edit");
+
+    // Two-persona badge: Jordan on Priya's badge must NOT receive capability="own" for Priya's space
+    await owner.speakAs(jordan);
+    const asJordan = (await (await get(owner, `${SPACES_ROUTE}?actorId=${encodeURIComponent(jordan.id)}`)).json()) as SpacesResponse;
+    expect(asJordan.spaces.find((s) => s.id === space.id)?.capability).toBeUndefined();
+
+    // Folded identity: folding priya into a surviving actor grants own capability to the survivor
+    const priyaSurvivor = { id: "usr_priya_new", name: "Priya Survivor" };
+    await owner.speakAs(priyaSurvivor);
+    const joinRes = await post(owner, "/api/ops", {
+      canvasId: null,
+      actor: priyaSurvivor,
+      op: { type: "actor.join", from: priya.id, into: priyaSurvivor.id },
+    });
+    expect(joinRes.status, await joinRes.clone().text()).toBe(200);
+    const asSurvivor = (await (await get(owner, `${SPACES_ROUTE}?actorId=${encodeURIComponent(priyaSurvivor.id)}`)).json()) as SpacesResponse;
+    expect(asSurvivor.spaces.find((s) => s.id === space.id)?.capability).toBe("own");
+    // And the survivor can rename the space created by the folded alias
+    const renamed = await patch(owner, spaceRoute(space.id), { name: "Studio Renamed", actorId: priyaSurvivor.id });
+    expect(renamed.status, await renamed.clone().text()).toBe(200);
   });
 });
 

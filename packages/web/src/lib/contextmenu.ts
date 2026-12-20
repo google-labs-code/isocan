@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { MenuEntry } from "../components/ContextMenu.tsx";
+import type { MenuAnchor, MenuEntry } from "../components/ContextMenu.tsx";
 import { useUiStore } from "../stores/uiStore.ts";
 
 /**
@@ -25,6 +25,6 @@ import { useUiStore } from "../stores/uiStore.ts";
  * component, a static import of it carried `ContextMenu` and `Submenu` into
  * every visit. The component now arrives on the first right-click.
  */
-export function openContextMenu(at: { x: number; y: number }, entries: MenuEntry[]): void {
+export function openContextMenu(at: MenuAnchor, entries: MenuEntry[]): void {
   useUiStore.getState().setContextMenu({ at, entries });
 }

@@ -15,7 +15,7 @@
  */
 
 import type { CanvasContents, Item } from "./model.ts";
-import { deck } from "./slides.ts";
+import { DECK_REPEAT_NEXT_KEYS, DECK_REPEAT_PREV_KEYS, deck } from "./slides.ts";
 import { noteFor } from "./slidewrites.ts";
 import { titleSlug } from "./filenames.ts";
 
@@ -89,9 +89,10 @@ function text(value: string): string {
 }
 
 /**
- * One file that plays the deck: every slide inlined, arrows and Page keys and
- * a click to flip, a counter, and a print stylesheet that puts one slide on
- * each 16:9 sheet — so the same file is the slideshow and the PDF's source.
+ * One file that plays the deck: every slide inlined, arrows, Page keys,
+ * Space / Enter (Shift reverses), Backspace, Home / End, 1–9, and a click to
+ * flip, a counter, and a print stylesheet that puts one slide on each 16:9
+ * sheet — so the same file is the slideshow and the PDF's source.
  * Screens are `srcdoc` frames with scripts allowed, as they are on the
  * canvas; a screen that reaches for the canvas's own blobs by path will find
  * nothing off the canvas, which the file says in its footer rather than
@@ -114,6 +115,15 @@ export function deckHtml(title: string, pages: readonly DeckPageContent[], optio
       return `<section class="slide" data-n="${i + 1}" aria-label="${attr(page.title)}"><div class="picture">${body}</div>${notes}</section>`;
     })
     .join("\n");
+  const keyList = (keys: readonly string[]) =>
+    `[${keys
+      .map((k) =>
+        JSON.stringify(k)
+          .replace(/</g, "\\u003c")
+          .replace(/\u2028/g, "\\u2028")
+          .replace(/\u2029/g, "\\u2029"),
+      )
+      .join(", ")}]`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -153,23 +163,49 @@ ${slides}
       document.getElementById("n").textContent = String(at + 1);
       history.replaceState(null, "", "#" + (at + 1));
     }
-    var next = ["ArrowRight", "ArrowDown", "PageDown", " "], prev = ["ArrowLeft", "ArrowUp", "PageUp"];
+    function stepNext() {
+      if (slides.length > 0) show(at + 1 >= slides.length ? 0 : at + 1);
+    }
+    var next = ${keyList(DECK_REPEAT_NEXT_KEYS)}, prev = ${keyList(DECK_REPEAT_PREV_KEYS)};
+    function typing(t) {
+      if (!t || typeof t.closest !== "function") return false;
+      return Boolean(t.isContentEditable || t.closest("input, textarea, select, [contenteditable=''], [contenteditable='true']"));
+    }
+    function focusedControl(t) {
+      if (!t || typeof t.closest !== "function") return false;
+      var c = t.closest("button, a[href], summary, [role='button'], [role='link'], video[controls], audio[controls]");
+      if (!c || typeof c.matches !== "function") return false;
+      try { return c.matches(":focus-visible"); } catch (_) { return false; }
+    }
     window.addEventListener("keydown", function (e) {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.isComposing || e.key === "Process" || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
+      var isSpace = e.key === " " || (e.code === "Space" && (e.key === "" || e.key === "Spacebar" || e.key === "Unidentified"));
+      if (isSpace || e.key === "Enter") {
+        if (focusedControl(e.target)) return;
+        e.preventDefault();
+        if (!e.repeat) { if (e.shiftKey) show(at - 1); else stepNext(); }
+        return;
+      }
       if (!e.shiftKey && e.key.length === 1 && e.key >= "1" && e.key <= "9") {
         e.preventDefault();
+        if (e.repeat) return;
         var d = Number(e.key);
         if (d === 9) { if (slides.length > 0) show(slides.length - 1); }
         else if (d <= slides.length) show(d - 1);
         return;
       }
-      if (next.indexOf(e.key) >= 0) { e.preventDefault(); show(at + 1); }
-      else if (prev.indexOf(e.key) >= 0) { e.preventDefault(); show(at - 1); }
-      else if (e.key === "Home") show(0);
-      else if (e.key === "End") show(slides.length - 1);
-      else if (e.key === "n" || e.key === "N") document.body.classList.toggle("notes");
+      if (!e.shiftKey && e.key === "Backspace") {
+        e.preventDefault();
+        if (!e.repeat) show(at - 1);
+        return;
+      }
+      if (!e.shiftKey && next.indexOf(e.key) >= 0) { e.preventDefault(); stepNext(); }
+      else if (!e.shiftKey && prev.indexOf(e.key) >= 0) { e.preventDefault(); show(at - 1); }
+      else if (!e.shiftKey && e.key === "Home") { e.preventDefault(); if (!e.repeat) show(0); }
+      else if (!e.shiftKey && e.key === "End") { e.preventDefault(); if (!e.repeat && slides.length > 0) show(slides.length - 1); }
+      else if (e.key === "n" || e.key === "N") { if (!e.repeat) document.body.classList.toggle("notes"); }
     });
-    window.addEventListener("click", function (e) { if (e.target === document.body) show(at + 1); });
+    window.addEventListener("click", function (e) { if (e.target === document.body) stepNext(); });
     show(at);
   })();
 </script>

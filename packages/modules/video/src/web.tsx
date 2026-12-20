@@ -239,6 +239,7 @@ export const videoWeb: WebModule<
   inspectors: [
     {
       kinds: ["video", "document"],
+      matches: (item) => jobOf(item)?.kind === VIDEO_JOB_KIND,
       label: "Video job",
       component: VideoJobInspector,
     },

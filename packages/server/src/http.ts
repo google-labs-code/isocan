@@ -33,6 +33,8 @@ import type { ModuleSeams } from "./module-routes.ts";
 import type { JobManager } from "./jobs.ts";
 import { registerModelRoutes } from "./model-routes.ts";
 import { registerKeyRoutes, type KeyRouteOptions } from "./key-routes.ts";
+import { registerSpaceCoreRoutes } from "./space-routes.ts";
+import { registerThumbRoutes } from "./thumb-routes.ts";
 import type { UserKeyStore } from "./user-keys.ts";
 import type { UserModelSettingsStore } from "./user-model-settings.ts";
 import { judgeWorkerPolicy, registerModelFileRoutes } from "./model-files.ts";
@@ -77,12 +79,9 @@ import type {
   RcAskRequest,
   SignedBlobsResponse,
   Space,
-  SpacesResponse,
   SeenMarksResponse,
   SeenResponse,
   MarkSeenRequest,
-  SpaceResponse,
-  CreateSpaceRequest,
   SpaceCanvasRequest,
   SpaceCanvasResponse,
   SpaceLinkRequest,
@@ -100,10 +99,7 @@ import {
   BAD_SPACE,
   CANVAS_IN_SPACE,
   isSpaceLive,
-  sameSpaceName,
-  SPACE_NAME_TAKEN,
   SPACE_NOT_FOUND,
-  spaceNameRefusal,
   SPACES_ROUTE,
   SEEN_ROUTE,
   mergeSeen,
@@ -610,6 +606,10 @@ export interface RouteOptions {
   auth?: AuthConfig | null;
   /** Trusted reverse-proxy identity header configuration (`ISOCAN_PROXY_EMAIL_HEADER`). */
   proxyAuth?: ProxyAuthConfig | null;
+  /** Optional plain-text notice banner stamped onto served `index.html` (`ISOCAN_NOTICE_BANNER`). */
+  noticeBanner?: string | null;
+  /** Receives `wakeWatchers` so daemon-level lifecycle sweeps can wake parked oplog watch polls on purge. */
+  onRegisterWakeWatchers?: (wake: (canvasId: string) => number) => void;
   /**
    * **The addresses this home calls its operator** (operator phase 1), or
    * absent/empty for none — which is every daemon in this repo.
@@ -620,6 +620,12 @@ export interface RouteOptions {
    * reader that holds both and says which is missing.
    */
   operators?: readonly string[];
+  /**
+   * **The desk operator key for a self-hosted home with no attester** (operator
+   * phase 8), or null/absent. Ignored whenever `auth` or `proxyAuth` is set, so
+   * a home with an attester never falls back to a file on disk.
+   */
+  operatorKey?: string | null;
   /**
    * **How many sockets are open on a canvas right now**, for the reach
    * `isocan operator show` prints. Absent in a caller that wired the routes
@@ -820,6 +826,9 @@ export function registerRoutes(
    * would invite somebody to make it a lookup that can fail halfway through
    * an act. */
   const operators = options.operators ?? [];
+  /** Desk operator key, honoured only when this home has borrowed no attester
+   * (operator phase 8). */
+  const operatorKey = !auth && !proxyAuth ? (options.operatorKey ?? null) : null;
   /** The one door registry — takedowns and refusals both (operator phases 2
    * and 6). Private and empty when the caller wired none, the honest answer
    * for a home that has taken nothing down and refused nobody. */
@@ -861,6 +870,7 @@ export function registerRoutes(
     }
     return woken;
   };
+  options.onRegisterWakeWatchers?.(wakeWatchers);
 
   /**
    * **The one line the home cannot do for itself** — journey 3 step 2.
@@ -961,10 +971,8 @@ export function registerRoutes(
       return reply.status(409).send({ error: err.message, code: err.code });
     }
     if (err instanceof OpValidationError) {
-      if (err.code === "precondition-conflict") {
-        return reply.status(409).send({ error: err.message, code: err.code });
-      }
-      return reply.status(400).send({ error: err.message, code: err.code, ...(err.reason ? { reason: err.reason } : {}) });
+      const status = err.code === "precondition-conflict" ? 409 : err.code === "instructions-people-only" ? 403 : 400;
+      return reply.status(status).send({ error: err.message, code: err.code, ...(err.reason ? { reason: err.reason } : {}) });
     }
     if (err instanceof CanvasNotFoundError) {
       return reply.status(404).send({ error: err.message, code: "unknown-canvas" });
@@ -1319,7 +1327,7 @@ export function registerRoutes(
        * reachable.
        */
       if (pathname.startsWith(OPERATOR_API_PREFIX)) {
-        const absence = operatorAbsence(auth, operators, proxyAuth);
+        const absence = operatorAbsence(auth, operators, proxyAuth, operatorKey);
         if (absence) return reply.status(400).send({ error: absence, code: NO_OPERATOR });
       }
       // The door's test, re-asked. One hook rather than a call in each
@@ -1374,16 +1382,18 @@ export function registerRoutes(
           if (homes?.for(canvasId)) return;
         }
         const recap = RECAP_HEAD_ROUTE.test(pathname);
-        if (recap && await store.canvasLifecycle(canvasId) !== "live") throw new CanvasNotFoundError(canvasId);
-        await admit(req, canvasId, false, recap);
+        const thumb = req.method === "GET" && /^\/api\/projects\/[^/]+\/thumb$/.test(pathname);
+        const metadataOnly = recap || thumb;
+        if (metadataOnly && await store.canvasLifecycle(canvasId) !== "live") throw new CanvasNotFoundError(canvasId);
+        await admit(req, canvasId, false, metadataOnly);
         if (recap && !atLeast(capabilityIn(req.badge, canvasId) ?? "edit", "read")) throw new ViewOnlyError(canvasId);
-        // Blob renderers do not carry reducer state. Every other canvas
-        // route is gated, including newly added mutation routes.
-        if (!pathname.includes("/blobs") && !supportsCanvasGroups(req.headers[CLIENT_FEATURES_HEADER])) {
+        // Blob and thumbnail renderers do not carry reducer state. Every other
+        // canvas route is gated, including newly added mutation routes.
+        if (!thumb && !pathname.includes("/blobs") && !supportsCanvasGroups(req.headers[CLIENT_FEATURES_HEADER])) {
           const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
           if (snapshot) requireGroupClient(req.headers[CLIENT_FEATURES_HEADER], snapshot.project);
         }
-        if (!sourceContext && !recap && !pathname.includes("/blobs") && (!supportsQuestionnaires(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignRequests(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignDecisions(req.headers[CLIENT_FEATURES_HEADER]))) {
+        if (!sourceContext && !metadataOnly && !pathname.includes("/blobs") && (!supportsQuestionnaires(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignRequests(req.headers[CLIENT_FEATURES_HEADER]) || !supportsDesignDecisions(req.headers[CLIENT_FEATURES_HEADER]))) {
           const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
           if (snapshot) requireQuestionnaireClient(req.headers[CLIENT_FEATURES_HEADER], snapshot.canvas);
         }
@@ -2880,7 +2890,7 @@ export function registerRoutes(
   ): Promise<{ space: Space } | { refused: FastifyReply }> => {
     const space = await desk.space(spaceId);
     if (!space || !isSpaceLive(space)) return { refused: spaceNotFound(reply, spaceId) };
-    const held = await heldRungOnSpace(desk, space, req.badge!, actorId ?? null);
+    const held = await heldRungOnSpace(desk, space, req.badge!, actorId ?? null, await engine.actorJoins());
     if (held === null) return { refused: spaceNotFound(reply, spaceId) };
     if (!atLeast(held, "own")) {
       return {
@@ -3323,92 +3333,16 @@ export function registerRoutes(
   // `heldRungOnSpace`, and a badge that may not see a space is told there is
   // none.
 
-  /** The spaces this badge may see, each with its canvases — the canvas
-   * list joins these to `GET /api/projects`, which does not change. */
-  app.get(SPACES_ROUTE, async (req, reply) => {
-    const stuck = refuseAmbiguousHome(reply, homes, "list spaces");
-    if (stuck) return stuck;
-    const home = homes?.homeScoped() ?? null;
-    if (home) return home.spaces();
-    // `spacesFor` is the bounded query; a bar on a space names the badge too,
-    // and a space that only keeps you out is not one you may see.
-    const spaces: Space[] = [];
-    for (const space of await desk.spacesFor(req.badge!)) {
-      if ((await heldRungOnSpace(desk, space, req.badge!)) !== null) spaces.push(space);
-    }
-    return { spaces } satisfies SpacesResponse;
-  });
-
-  /** Make one. Any actor may; the creator is the floor, and a space with no
-   * rows is visible to nobody else, so this is a private act until it is
-   * shared. The name is unique among the ones THIS actor owns. */
-  app.post(SPACES_ROUTE, async (req, reply) => {
-    const body = (req.body ?? {}) as Partial<CreateSpaceRequest>;
-    const refusal = spaceNameRefusal(body.name);
-    if (refusal) return reply.status(400).send({ error: refusal, code: BAD_SPACE });
-    const name = body.name!.trim();
-    const stuck = refuseAmbiguousHome(reply, homes, "make a space");
-    if (stuck) return stuck;
-    const actorId = await actingActor(req, body.actorId);
-    if (await refuseAgentOwner(engine, reply, "space", actorId)) return;
-    const home = homes?.homeScoped() ?? null;
-    if (home) return home.createSpace(name, await actorNamed(actorId));
-    if (!actorId) {
-      return reply.status(400).send({
-        error:
-          "a space needs a maker, and this badge did not say who — claim an actor first, or name " +
-          "one of this badge's actors as `actorId`",
-        code: BAD_SPACE,
-      });
-    }
-    const mine = (await desk.spacesFor(req.badge!)).filter((space) => space.createdBy === actorId);
-    const taken = mine.find((space) => sameSpaceName(space.name, name));
-    if (taken) {
-      return reply.status(409).send({
-        error: `you already have a space called ${taken.name} (${taken.id}) — names are unique among the spaces you own`,
-        code: SPACE_NAME_TAKEN,
-      });
-    }
-    const space: Space = {
-      id: newId("spc"),
-      name,
-      createdBy: actorId,
-      canvasIds: [],
-      at: new Date().toISOString(),
-    };
-    await desk.putSpace(space);
-    return { space } satisfies SpaceResponse;
-  });
-
-  /**
-   * Delete one: a tombstone, like a grant's. Every canvas stays where it was
-   * with its own rows, and each is swept, because the space's rows stop
-   * reaching it the moment `spaceOf` stops naming it. Idempotent: deleting a
-   * deleted space answers with the tombstone and sweeps nothing.
-   */
-  app.delete(`${SPACES_ROUTE}/:id`, async (req, reply) => {
-    const { id } = req.params as { id: string };
-    const query = req.query as { actorId?: unknown };
-    const stuck = refuseAmbiguousHome(reply, homes, "delete a space");
-    if (stuck) return stuck;
-    const actorId = await actingActor(req, query.actorId);
-    const home = homes?.homeScoped() ?? null;
-    if (home) return home.deleteSpace(id, await actorNamed(actorId));
-    const existing = await desk.space(id);
-    if (!existing) return spaceNotFound(reply, id);
-    if (!isSpaceLive(existing)) {
-      // The tombstone's rows still say who may see it; an owner is told it
-      // is already gone, a stranger that it is not here.
-      const held = await heldRungOnSpace(desk, existing, req.badge!, actorId ?? null);
-      if (held === null || !atLeast(held, "own")) return spaceNotFound(reply, id);
-      return { space: existing, swept: { expelled: 0, rerooted: 0 }, reached: 0 } satisfies SpaceCanvasResponse;
-    }
-    const owned = await ownedSpace(req, reply, id, actorId);
-    if ("refused" in owned) return owned.refused;
-    const gone: Space = { ...owned.space, deletedAt: new Date().toISOString() };
-    await desk.putSpace(gone);
-    const { expelled, rerooted, reached } = await sweepCanvases(desk, gone.canvasIds, creatorOf, sweeps.report);
-    return { space: gone, swept: { expelled, rerooted }, reached } satisfies SpaceCanvasResponse;
+  registerSpaceCoreRoutes(app, {
+    desk,
+    ...(homes ? { homes } : {}),
+    actorJoins: () => engine.actorJoins(),
+    actingActor,
+    actorNamed,
+    refuseAgentOwner: (reply, what, actorId) => refuseAgentOwner(engine, reply, what, actorId),
+    spaceNotFound,
+    ownedSpace,
+    sweepSpaceCanvases: (canvasIds) => sweepCanvases(desk, canvasIds, creatorOf, sweeps.report),
   });
 
   /**
@@ -4036,7 +3970,7 @@ export function registerRoutes(
   // In `operator-routes.ts`, registered here so the order of registration is
   // the order it always was (cleanup TS-8, 27 Sep 2026).
   registerOperatorRoutes(app, {
-    engine, store, desk, presence, options, auth, signingKeys, operators, refusals,
+    engine, store, desk, presence, options, auth, signingKeys, operators, operatorKey, refusals,
     wakeWatchers, cdnPurgeFor, sweeps, ownerName, sourceMutation, canvasDiscovery,
     barRow, namesTheCreator, creatorOf,
   });
@@ -4114,6 +4048,8 @@ export function registerRoutes(
 
   // In `forget-routes.ts`; it reads the home links and the local door only.
   registerForgetRoutes(app, { engine, options, admit });
+
+  registerThumbRoutes(app, engine, store);
 
   app.get("/api/projects/:id/canvas", async (req) => {
     const { id } = req.params as { id: string };
@@ -5675,15 +5611,18 @@ function registerPages(
   const indexFile = path.join(dist, "index.html");
   const built = existsSync(indexFile);
   /**
-   * When an authenticating reverse proxy stands in front of this home
-   * (`options.proxyAuth`), stamp `data-sso="true"` on the root element of
-   * `index.html` at serve time so the web app knows on first paint that the
-   * visitor's identity is already attested — without compiling a separate
-   * bundle per home.
+   * Stamp serve-time home attributes (`data-sso="true"` for reverse-proxy SSO
+   * homes, `data-notice="…"` for an operator-supplied plain-text notice banner)
+   * onto the root element of `index.html` without compiling a separate bundle
+   * per home.
    */
-  const ssoShell =
-    built && options.proxyAuth
-      ? readFileSync(indexFile, "utf8").replace('<html lang="en">', '<html lang="en" data-sso="true">')
+  const noticeText = options.noticeBanner?.trim() ?? "";
+  const stampedShell =
+    built && (options.proxyAuth || noticeText.length > 0)
+      ? stampHtmlShell(readFileSync(indexFile, "utf8"), {
+          sso: Boolean(options.proxyAuth),
+          noticeBanner: noticeText || null,
+        })
       : null;
 
   /**
@@ -5826,7 +5765,7 @@ function registerPages(
           ? "public, max-age=86400"
           : "no-cache",
     );
-    if (ssoShell !== null && file === indexFile) return reply.send(ssoShell);
+    if (stampedShell !== null && file === indexFile) return reply.send(stampedShell);
     return reply.send(createReadStream(file));
   };
 
@@ -5979,6 +5918,21 @@ function signpost(
       `only for the canvases it is the home of — every canvas has one door.</p>` +
       `</body></html>\n`,
   );
+}
+
+/** Stamp serve-time root `<html>` attributes (`data-sso`, `data-notice`) using
+ * a callback replacer so `$` characters in banner copy are never treated as
+ * replacement backreferences. */
+export function stampHtmlShell(
+  html: string,
+  opts: { sso: boolean; noticeBanner?: string | null },
+): string {
+  let attrs = "";
+  if (opts.sso) attrs += ' data-sso="true"';
+  const notice = opts.noticeBanner?.replace(/[\r\n]+/g, " ").trim() ?? "";
+  if (notice.length > 0) attrs += ` data-notice="${escapeHtml(notice)}"`;
+  if (attrs === "") return html;
+  return html.replace('<html lang="en">', () => `<html lang="en"${attrs}>`);
 }
 
 /** Enough escaping for a configured address dropped into markup. The value

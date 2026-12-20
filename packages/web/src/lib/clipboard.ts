@@ -59,8 +59,18 @@ export interface Clipboard {
 export function captureClipboard(canvasId: string, itemIds: string[]): Clipboard {
   const { canvas, record: project } = useCanvasStore.getState();
   if (!canvas) return { canvasId, items: [] };
-  if (project?.groupMode === "groups") return groupCopySource(canvasId, canvas, itemIds);
-  return { canvasId, items: itemIds.flatMap((id) => canvas.items[id] ? [structuredClone(canvas.items[id]!)] : []) };
+  const captured =
+    project?.groupMode === "groups"
+      ? groupCopySource(canvasId, canvas, itemIds)
+      : { canvasId, items: itemIds.flatMap((id) => canvas.items[id] ? [structuredClone(canvas.items[id]!)] : []) };
+  if (captured.items.length === 1) {
+    // Opportunistic clean external clipboard sync (ADR 0372 D9) loaded lazily
+    // so the entry bundle grows by zero bytes and internal cloning stays primary.
+    void import("./external-clipboard.ts").then(({ syncCopiedItemsToSystemClipboard }) =>
+      syncCopiedItemsToSystemClipboard(canvasId, captured.items),
+    );
+  }
+  return captured;
 }
 
 /**

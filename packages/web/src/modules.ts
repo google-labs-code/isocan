@@ -51,6 +51,7 @@ import { competitionActivation } from "@isocan/design-competition/activation";
 import { wireframeActivation } from "@isocan/wireframe/activation";
 import { lottieActivation } from "@isocan/lottie/activation";
 import { useUiStore } from "./stores/uiStore.ts";
+import { PACK_FOR } from "./stores/uiPrefs.ts";
 
 /**
  * Is this experiment on? Read outside React — the module list is not a
@@ -59,7 +60,12 @@ import { useUiStore } from "./stores/uiStore.ts";
  * lazy Settings chunk instead of every first visit (Semantic Zoom phase 1
  * paid for its row that way).
  */
-const experimentOn = (id: string): boolean => useUiStore.getState().experiments.includes(id);
+const experimentOn = (id: string): boolean => {
+  const active = useUiStore.getState().experiments;
+  if (active.includes(id)) return true;
+  const pack = PACK_FOR[id];
+  return pack !== undefined && active.includes(pack);
+};
 
 /**
  * **The modules this app carries** (`docs/projects/modules/design.md`).
@@ -255,18 +261,29 @@ LIST.push(deferredModule(wireframeActivation, () => import("@isocan/wireframe/we
 LIST.push(deferredModule(lottieActivation, () => import("@isocan/lottie/web") as Promise<{ default: ShellModule }>));
 
 const fetched = new Set<string>();
+const inFlight = new Map<string, Promise<ShellModule | null>>();
 
 /** Import the web half of every experiment that is on and has not arrived. */
 export async function loadExperiments(): Promise<void> {
+  const ordered: Array<[string, Promise<ShellModule | null>]> = [];
   for (const [id, load] of Object.entries(EXPERIMENT_HALVES)) {
     if (fetched.has(id) || !experimentOn(id)) continue;
-    fetched.add(id);
-    try {
-      addModule((await load()).default);
-    } catch {
-      // A chunk that will not load is a switch that appears to do nothing,
-      // which is bad — and an app that will not start is worse.
-      fetched.delete(id);
+    let task = inFlight.get(id);
+    if (!task) {
+      task = load()
+        .then((mod) => mod.default)
+        .catch(() => null);
+      inFlight.set(id, task);
+    }
+    ordered.push([id, task]);
+  }
+  const resolved = await Promise.all(ordered.map(async ([id, task]) => [id, await task] as const));
+  // Register in deterministic EXPERIMENT_HALVES declaration order so menus/inspectors never reorder.
+  for (const [id, mod] of resolved) {
+    inFlight.delete(id);
+    if (mod && !fetched.has(id)) {
+      addModule(mod);
+      fetched.add(id);
     }
   }
   for (const m of LIST) {
@@ -337,9 +354,16 @@ export function moduleRendererFor(mimeType: string, item?: { properties: Record<
   return null;
 }
 
-/** The inspectors that read items of this kind, in module order. */
-export function moduleInspectorsFor(kind: string): ModuleInspector<ComponentType<InspectorFacts>>[] {
-  return live().flatMap((m) => (m.inspectors ?? []).filter((i) => i.kinds.includes(kind)));
+/** The inspectors that read this item (filtered by kind and optional property/matches predicate). */
+export function moduleInspectorsFor(kind: string, item?: Item | null): ModuleInspector<ComponentType<InspectorFacts>>[] {
+  return live().flatMap((m) =>
+    (m.inspectors ?? []).filter((i) => {
+      if (!i.kinds.includes(kind)) return false;
+      if (item && i.property && !item.properties[i.property]) return false;
+      if (item && i.matches && !i.matches(item)) return false;
+      return true;
+    }),
+  );
 }
 
 /**

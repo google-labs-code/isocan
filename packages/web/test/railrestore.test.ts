@@ -41,7 +41,7 @@ describe("the rail comes back where it was, without travelling there", () => {
     const panel = read("components/MainThreadPanel.tsx");
     const layout = panel.slice(panel.indexOf("useLayoutEffect(()"), panel.indexOf("}, [canvasId]);"));
     expect(layout, "restore before paint, without panning or writing a preference on resize").toMatch(
-      /openPanel\(canvasId, stored === undefined \? "main" : stored, false, false\)/,
+      /openPanel\(canvasId, stored === undefined \? fallback : stored, false, false\)/,
     );
     expect(layout, "and it must not depend on the canvas having loaded").not.toMatch(/!canvas/);
   });

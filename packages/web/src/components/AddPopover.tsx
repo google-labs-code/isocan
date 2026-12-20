@@ -17,7 +17,6 @@
 import "./add-popover.css";
 import { isGroupItem, groupContentBox } from "@isocan/core";
 import { creationDestination, QueuedItemError, selectCreatedItems } from "../lib/groupplacement.ts";
-import { groupsEnabled, openGroupCreation } from "../lib/canvasgroups.ts";
 import { useEffect, useId, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Actor, Canvas, AddKind, Addable, Item, Placement } from "@isocan/core";
@@ -159,7 +158,7 @@ export function AddPopover({ canvasId, actor, onFiles }: { canvasId: string; act
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
       .slice(0, 8);
   }, [canvases, canvasId, needle]);
-  const showList = adding === "canvas" || pinned.kind === "search" || (pinned.kind === "empty" && adding !== "site" && adding !== "doc");
+  const showList = adding === "canvas" || pinned.kind === "search";
 
   function spotFor(width: number, height: number) {
     return spotInView(useUiStore.getState().viewport, Object.values(canvas?.items ?? {}), width, height, placeableArea());
@@ -344,7 +343,6 @@ export function AddPopover({ canvasId, actor, onFiles }: { canvasId: string; act
               </button>
             ))}
           </div>
-          <button type="button" className="btn" title={groupsEnabled() ? "Create an empty group" : "Preview conversion of this legacy canvas first"} onClick={() => { setAdding(null); openGroupCreation(); }}>New group</button>
           {(pinned.kind === "canvas" || pinned.kind === "search" || adding === "canvas") && (
             <label className="add-inherit">
               <input type="checkbox" checked={inherit} onChange={(e) => setInherit(e.target.checked)} />

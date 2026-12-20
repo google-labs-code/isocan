@@ -482,7 +482,8 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
 
     function down(e: KeyboardEvent) {
       withAim((aim) => aim.aimKeys(e)); // ⌘ under a still pointer re-aims the hover
-      if (isTyping(e.target)) return;
+      if (e.defaultPrevented || isTyping(e.target)) return;
+      if (document.querySelector(".fullscreen, .workbench, .deck-print, .module-page")) return;
       if (e.code === "Space" && spacePrevTool.current === null) {
         const ui = useUiStore.getState();
         spacePrevTool.current = ui.activeTool; // capture once; keydown repeats while held
@@ -518,6 +519,10 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
       // down. The next autorepeated keydown found "not zoom", re-armed the
       // tool with a fresh timestamp, and the release landed inside the tap
       // window — so a hold that had already done its job latched Zoom on.
+      if (e.code === "KeyI" && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.repeat) {
+        const ui = useUiStore.getState();
+        ui.setActiveTool(ui.activeTool === "dropper" ? "select" : "dropper");
+      }
       if (e.code === "KeyZ" && !e.metaKey && !e.ctrlKey && !e.repeat) {
         const ui = useUiStore.getState();
         if (ui.activeTool !== "zoom") {
@@ -1279,7 +1284,7 @@ export function CanvasViewport({ canvasId, actor, onPlanItem, currentNode }: { c
     <div
       ref={ref}
       data-current-node={currentNode}
-      className={`canvas-viewport${isPlace ? " themed" : ""}${panning ? " panning" : ""}${commentMode ? " comment-mode" : ""}${stamp ? " stamping" : ""}${activeTool === "hand" ? " hand" : ""}${activeTool === "zoom" ? " zoom" : ""}${activeTool === "pen" ? " pen" : ""}${activeTool === "text" ? " text-tool" : ""}${
+      className={`canvas-viewport${isPlace ? " themed" : ""}${panning ? " panning" : ""}${commentMode ? " comment-mode" : ""}${stamp ? " stamping" : ""}${activeTool === "hand" ? " hand" : ""}${activeTool === "zoom" ? " zoom" : ""}${activeTool === "dropper" ? " dropper" : ""}${activeTool === "pen" ? " pen" : ""}${activeTool === "text" ? " text-tool" : ""}${
         activeTool === "select" && !commentMode ? " own-cursor-on" : ""
       }`}
       onPointerDownCapture={(e) => {

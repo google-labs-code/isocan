@@ -493,7 +493,11 @@ export async function heldRung(
    * wrote from the merged rows.
    */
   const space = await desk.spaceOf(project.id);
-  if (space && (asActor === null || asActor === space.createdBy) && claimsActor(claims, space.createdBy)) {
+  const matchesSpaceCreator =
+    space !== null &&
+    (asActor === null ||
+      (joined ? resolveActor(joined, asActor) === resolveActor(joined, space.createdBy) : asActor === space.createdBy));
+  if (space && matchesSpaceCreator && claimsActor(claims, space.createdBy, joined)) {
     return "own";
   }
   return held;
@@ -515,6 +519,7 @@ export async function heldRungOnSpace(
   space: Space,
   badge: BadgeRecord,
   asActor: string | null = null,
+  joined?: ActorJoins,
 ): Promise<Capability | null> {
   const rows = (await desk.grantsForSpace(space.id)).filter(isLive);
   const attestations = badge.attestations ?? [];
@@ -536,9 +541,12 @@ export async function heldRungOnSpace(
     }
   }
   if (held !== null && atLeast(held, "own")) return held;
-  if (asActor !== null && asActor !== space.createdBy) return held;
+  const matchesCreator =
+    asActor === null ||
+    (joined ? resolveActor(joined, asActor) === resolveActor(joined, space.createdBy) : asActor === space.createdBy);
+  if (!matchesCreator) return held;
   const claims = await desk.claimsOf(badge.badgeId);
-  return claimsActor(claims, space.createdBy) ? "own" : held;
+  return claimsActor(claims, space.createdBy, joined) ? "own" : held;
 }
 
 /**

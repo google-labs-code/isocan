@@ -242,7 +242,7 @@
      keeps `--radius`, which is correct — it is the only thing really there.
      The rest of that ladder (pill, chip) arrives with the surfaces that need
      it, not before. */
-  --r-float: 18px;
+  --r-float: 20px;
   /* **One inset for everything that floats.**
 
      There were four. The header clusters sat 7px from the top, the rail 20
@@ -261,13 +261,26 @@
   /* How far a control sits inside the pill that holds it. One number, all four
      sides — see `.bar-cluster`. */
   --pill-inset: 4px;
+  /* Horizontal breathing room inside floating pill buttons, tabs, and chips. */
+  --pill-pad-x: 14px;
   /* The pill's own height. Spelled here because the control inside has to
-     subtract from it, and two places holding "34" is how the inset drifts. */
-  --pill-h: 34px;
+     subtract from it, and two places holding one number is how the inset drifts. */
+  --pill-h: 40px;
+  --notice-h: 0px;
+  /* Comfortable spacing & label scale for chrome and Home rhythm (aligned with
+     DoodleBox's airy 40px glass capsules and 12/16/24px layout steps). */
+  --space-md: 12px;
+  --space-lg: 16px;
+  --space-xxl: 24px;
+  --chrome-text: 13px;
+  --home-pad-x: 48px;
+  --home-pad-bottom: 80px;
+  --home-section-gap: 32px;
+  --home-title-size: 34px;
   /* What the header occupies: its inset plus a cluster. `TOPBAR_HEIGHT` in
      stage.ts is the same number, and floats.test.ts holds them together —
      framing reserves this, so a drift means items parked under the chrome. */
-  --topbar: 54px;
+  --topbar: 60px;
   /* The left dock's width (`PANEL_WIDTH` in stage.ts). */
   --panel-w: 340px;
   /* Snapping feedback: blue says "aligned to this line", purple says "these
@@ -491,6 +504,7 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+#root { padding-top: var(--notice-h, 0px); }
 body {
   margin: 0;
   font: 14px/1.5 Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -632,8 +646,10 @@ img { height: auto; }
    that is different is that these are CONTENT rather than chrome, so they sit
    in a grid instead of over something. */
 .canvases-page {
-  max-width: 1000px; margin: 0 auto; padding: var(--edge) 24px 64px;
+  max-width: 1280px; margin: 0 auto;
+  padding: var(--edge) clamp(var(--space-lg), 4vw, var(--home-pad-x)) var(--home-pad-bottom);
   min-height: 100%;
+  box-sizing: border-box;
 }
 /**
  * **It wraps** (#182 stage 0). Measured 7 Sep at 375x812: this row's content
@@ -648,6 +664,7 @@ img { height: auto; }
  * true the moment somebody adds a button here.
  */
 .canvases-head {
+  position: relative; z-index: var(--z-bar);
   display: flex; align-items: center; flex-wrap: wrap; gap: 12px;
   margin-bottom: 32px;
 }
@@ -725,6 +742,7 @@ img { height: auto; }
      one that goes. */
   max-height: calc(100dvh - 88px);
   overflow-y: auto; overscroll-behavior: contain;
+  white-space: normal;
 }
 .identity-menu { display: flex; flex-direction: column; gap: 10px; }
 /* IdentityMenu & ShareDialog rules moved to identity-menu.css and share-dialog.css. */
@@ -740,6 +758,7 @@ img { height: auto; }
    means (the dialog replaces the menu as the popover's one child), and
    because `oneblock.test.ts` reads a class chained onto another as a STATE
    class — `:has(.terminal-menu)` would look to it like a stranded `.away`. */
+.agent-invite-popover { width: 292px; }
 .identity-popover:has(> .terminal-menu) { width: 360px; }
 /* **On a phone it is a sheet, inside the screen** (2 Oct 2026). Pinned to the
    right edge of the button that opened it, a 260px popover hangs off the LEFT
@@ -774,7 +793,7 @@ img { height: auto; }
    page's chrome and the body's panels meet on the one scale above
    (layers.test.ts holds this rule to it). */
 .canvas-page {
-  position: absolute; inset: 0; overflow: hidden;
+  position: absolute; top: var(--notice-h, 0px); right: 0; bottom: 0; left: 0; overflow: hidden;
   /* The ground tier crossfades on the element whose value changes (below). */
   transition: --ground-ink 0.2s ease, --ground-ink-muted 0.2s ease, --ground-ink-soft 0.2s ease,
     --ground-accent 0.2s ease, --ground-ring 0.2s ease;
@@ -1112,17 +1131,17 @@ img { height: auto; }
    Untouchable except where something is drawn: the strip between the clusters
    is canvas, and a person should be able to drag it. */
 .toolbar {
-  /* Positioned AT the inset rather than centred inside a 48px band, which is
-     what put the clusters 7px from the top while everything else kept 20. */
-  position: absolute; top: var(--edge); left: 0; right: 0; height: 34px;
+  /* Positioned AT the inset rather than centred inside a band, so the header
+     clusters share `--edge` with every other floating surface. */
+  position: absolute; top: var(--edge); left: 0; right: 0; height: 40px;
   z-index: var(--z-bar);
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; gap: var(--space-md);
   padding: 0 var(--edge);
   pointer-events: none;
 }
 .toolbar > * { pointer-events: auto; }
 .bar-cluster {
-  display: flex; align-items: center; gap: 4px; min-width: 0;
+  display: flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%;
   /* **The same inset on all four sides**, so what sits inside is a smaller
      copy of the pill rather than a shape floating in it. It was `0 6px`:
      6px of air at the ends and 4 above and below, which is why a lit button
@@ -1131,7 +1150,7 @@ img { height: auto; }
 }
 /* Optional OS1-style single full-width sticky header (Settings → Preferences → Sticky header). */
 .toolbar[data-sticky="true"] {
-  position: fixed; top: 0; left: 0; right: 0; height: 44px;
+  position: fixed; top: var(--notice-h, 0px); left: 0; right: 0; height: 52px;
   padding: 0 12px;
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-filter);
@@ -1189,8 +1208,9 @@ img { height: auto; }
    exactly the kind of one-pixel asymmetry that reads as "not quite right"
    long before anybody can name it. */
 .bar-cluster .btn {
-  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2); padding: 0 10px;
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2); padding: 0 var(--pill-pad-x);
   border-radius: 999px;
+  font-size: var(--chrome-text);
 }
 /* **PAINT for the quiet ones only.** A primary or a lit button keeps its
    fill — that is the whole job of the variant, and washing it out here is
@@ -1223,6 +1243,7 @@ img { height: auto; }
    (`reconnecting` / `offline`) pops up on the left, `.conn` adds the extra 4px
    leading room its status dot wants (`6px + 4px = 10px`). */
 .presence-cluster {
+  flex-shrink: 0;
   padding-left: calc(var(--pill-inset) + 2px);
   padding-right: calc(var(--pill-inset) + 2px);
   gap: 5px;
@@ -1231,6 +1252,23 @@ img { height: auto; }
    the leading side, and a trailing space here would double the gap the faces
    are meant to sit against. */
 .presence-cluster .conn { margin-left: 4px; margin-right: 0; }
+.btn.share-pill {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  font-weight: 500;
+}
+.btn.share-pill:hover:not(:disabled) {
+  background: var(--accent-glow);
+}
+.btn.share-pill.active {
+  background: var(--accent-glow);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.btn.share-pill.active:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
 /* Hover is the same story: a flat button gets a chip behind it, and one that
    already carries a fill keeps its own — otherwise `--accent-ink` ends up on
    `--chip`, which is white on pale grey. */
@@ -1487,6 +1525,34 @@ img { height: auto; }
   background: var(--accent-glow);
 }
 .item.peeked .item-titlebar { opacity: 1; }
+/* Dropper Chromatic X-Ray: matching nodes glow with a ΔE badge; non-matching dim back. */
+.canvas-viewport.dropper { cursor: crosshair; }
+.item.color-dimmed {
+  opacity: 0.22;
+  filter: saturate(0.25);
+  transition: opacity 160ms ease, filter 160ms ease;
+}
+.item.color-resonant {
+  outline: calc(2px / var(--scale, 1)) solid var(--accent);
+  outline-offset: calc(-1px / var(--scale, 1));
+  box-shadow: 0 0 0 calc(4px / var(--scale, 1)) var(--accent-glow), var(--shadow-item);
+  z-index: 2;
+}
+.color-delta-badge {
+  position: absolute;
+  top: calc(6px / var(--scale, 1));
+  left: calc(6px / var(--scale, 1));
+  z-index: 5;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+  pointer-events: none;
+  box-shadow: var(--shadow-card);
+}
 /* The name floats ABOVE the card rather than inside it: the item is the
    content, and a label that sits on top of it is a label, not a chrome bar.
    It stays out of the way until you point at the item — a canvas of sketches
@@ -2164,7 +2230,7 @@ img { height: auto; }
    (a route-driven cover) and can never be up at once, so they share the
    layer rather than inventing an ordering between covers that cannot meet. */
 .workbench {
-  position: fixed; inset: 0; z-index: var(--z-fullscreen);
+  position: fixed; top: var(--notice-h, 0px); right: 0; bottom: 0; left: 0; z-index: var(--z-fullscreen);
   background: var(--ground);
   display: flex; flex-direction: column;
 }
@@ -2367,9 +2433,9 @@ img { height: auto; }
 .face:hover { z-index: 3; transform: translateY(-1px); }
 .face-mark {
   display: flex; align-items: center; justify-content: center;
-  width: 26px; height: 26px; border-radius: 999px;
+  width: 30px; height: 30px; border-radius: 999px;
   border: 2px solid var(--card);
-  color: var(--accent-ink); font-size: 11px; font-weight: 700; line-height: 1;
+  color: var(--accent-ink); font-size: 12px; font-weight: 700; line-height: 1;
   /* The actor's colour arrives as --face, set inline by lib/face.ts and
      defaulting to the neutral chip; what it paints depends on what the disc
      holds — see .ringed below. */
@@ -2428,6 +2494,52 @@ img { height: auto; }
   flex: none; align-self: center;
   width: 1px; height: 16px; margin: 0 8px;
   background: var(--line);
+}
+/* Adaptive facepile agent-invite slot: labelled `+ Agent` pill on a standalone
+   canvas with no reachable agent; compact dashed `+` disc when embedded in a
+   host pane (`?embed=1`) or once any agent is already present. */
+.face-agent-add {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  border: 1px dashed var(--line);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+  color: var(--ink-muted);
+  font-size: var(--chrome-text); font-weight: 500; line-height: 1;
+  white-space: nowrap; cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.face-agent-add.compact {
+  width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0; gap: 0;
+}
+.face-agent-add:hover,
+.face-agent-add.active {
+  border-color: var(--accent);
+  color: var(--accent-text);
+  background: var(--accent-wash);
+}
+.face-agent-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.face-agent-add-glyph {
+  display: inline-flex; align-items: center; justify-content: center; line-height: 0;
+}
+.face-agent-add-plus {
+  font-size: 14px; font-weight: 500; line-height: 1;
+}
+.face + .face-agent-add { margin-left: 5px; }
+.face-agent-add + .face { margin-left: 5px; }
+@media (max-width: 560px) {
+  .face-agent-add {
+    width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+    padding: 0; gap: 0;
+  }
+  .face-agent-add-glyph,
+  .face-agent-add-label { display: none; }
 }
 /* max-height comes from the placement hook: the popover is clamped to the
    window and the comment list — not the reply box — takes the scroll. */
@@ -3220,19 +3332,20 @@ img { height: auto; }
 .module-overlay:not(:has(> :not(.float-handle))) { display: none; }
 
 .tool-rail {
-  position: absolute; right: var(--edge); top: var(--edge); bottom: var(--edge);
+  position: absolute; left: var(--edge); top: var(--edge); bottom: var(--edge);
   margin: auto 0; height: fit-content; z-index: var(--z-float);
   display: flex; flex-direction: column; gap: 4px; padding: 6px;
-  border-radius: 16px;
+  border-radius: 999px;
+  user-select: none; -webkit-user-select: none;
 }
 .tool-btn {
   position: relative; /* the tip hangs off the button, not the rail */
   display: flex; align-items: center; justify-content: center;
-  width: 38px; height: 38px; border-radius: 11px;
+  width: 38px; height: 38px; border-radius: 999px;
   background: none; border: 1px solid transparent; color: var(--ink-muted);
 }
 .tool-btn:hover { background: var(--glass-chip-hover); color: var(--ink); }
-.tool-btn.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.tool-btn.active { background: var(--ink); border-color: var(--ink); color: var(--card); }
 /* The rail's tooltips, drawn rather than left to `title` — the same reason
    `.fullscreen-btn::after` gives: the native tip waits about a second,
    appears at the pointer, and takes no styling. Here it had a third fault.
@@ -3256,8 +3369,8 @@ img { height: auto; }
    its way to the control it describes. */
 .tool-btn[data-tip]::after {
   content: attr(data-tip);
-  position: absolute; right: calc(100% + 12px); top: 50%;
-  transform: translate(4px, -50%);
+  position: absolute; left: calc(100% + 12px); top: 50%;
+  transform: translate(-4px, -50%);
   width: max-content; max-width: 220px; padding: 5px 10px; border-radius: 9px;
   white-space: pre-line; text-align: left;
   background: var(--card); border: 1px solid var(--line); color: var(--ink);
@@ -3267,14 +3380,13 @@ img { height: auto; }
   transition: opacity 0.1s ease, transform 0.1s ease;
 }
 /* The chevron: a square wearing two of the tip's borders, turned so its
-   corner meets the button. It sits over the tip's right edge (z 2 over 1),
-   so the edge it crosses is its own. */
+   corner meets the button. */
 .tool-btn[data-tip]::before {
   content: "";
-  position: absolute; right: calc(100% + 8px); top: 50%;
+  position: absolute; left: calc(100% + 8px); top: 50%;
   width: 8px; height: 8px;
-  transform: translate(4px, -50%) rotate(45deg);
-  background: var(--card); border-right: 1px solid var(--line); border-top: 1px solid var(--line);
+  transform: translate(-4px, -50%) rotate(45deg);
+  background: var(--card); border-left: 1px solid var(--line); border-bottom: 1px solid var(--line);
   opacity: 0; pointer-events: none; z-index: 2;
   transition: opacity 0.1s ease, transform 0.1s ease;
 }
@@ -3334,50 +3446,68 @@ img { height: auto; }
    rather than what the Pen is dipped in. */
 .identity-colors { display: flex; align-items: center; gap: 8px; padding: 2px 0 4px; }
 
-/* ---------- bottom-right navigation (zoom + history) ---------- */
+/* ---------- bottom-right vertical navigation (zoom + follow the work) ---------- */
 .zoom-controls {
   position: absolute; right: var(--edge); bottom: var(--edge); z-index: var(--z-float);
-  display: flex; align-items: center; gap: 5px; padding: 5px 7px;
-  border-radius: 12px;
-  /* Its own height, declared, so the minimap can clear it on a narrow window
-     without a second opinion about how tall this is (`--zoom-row`). */
+  display: flex; flex-direction: column; align-items: center; gap: var(--pill-inset);
+  padding: var(--pill-inset);
+  border-radius: 999px;
+  /* Keeps --zoom-row min-height contract for narrow-viewport clearance guards. */
   box-sizing: border-box; min-height: var(--zoom-row);
 }
+.zoom-controls > * { flex: none; }
 .zoom-controls .btn:not(.primary):not(.active) {
-  background: var(--glass-chip); border-color: var(--glass-border);
+  background: none; border-color: transparent;
 }
 .zoom-controls .btn:not(.primary):not(.active):hover {
   background: var(--glass-chip-hover);
 }
-.zoom-group { position: relative; display: flex; align-items: center; gap: 1px; }
-.zoom-step {
-  background: none; border: none; color: var(--ink-muted);
-  font-size: 15px; padding: 3px 8px; border-radius: 6px; line-height: 1;
+.zoom-btn {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 34px; height: 34px; padding: 0;
+  border-radius: 999px; border: 1px solid transparent;
+  background: none; color: var(--ink-muted);
+  font-size: 16px; line-height: 1; cursor: pointer;
 }
-.zoom-step:hover { background: var(--glass-chip-hover); color: var(--ink); }
-.zoom-pct {
-  min-width: 50px; text-align: center; font-variant-numeric: tabular-nums;
-  font-size: 12px; color: var(--ink); background: var(--glass-chip);
-  border: 1px solid var(--glass-border); border-radius: 999px; padding: 4px 10px;
+.zoom-btn:hover { background: var(--glass-chip-hover); color: var(--ink); }
+.zoom-follow.active {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
 }
-.zoom-pct:hover, .zoom-pct.active { border-color: var(--accent); }
-.zoom-menu {
-  position: absolute; bottom: calc(100% + 8px); right: 0; z-index: var(--z-popover);
-  min-width: 216px; padding: 5px;
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-filter);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-border); border-radius: 10px;
-  box-shadow: var(--shadow-glass);
+.zoom-sep { width: 18px; height: 1px; background: var(--glass-border); }
+.zoom-btn[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute; right: calc(100% + 12px); top: 50%;
+  transform: translate(4px, -50%);
+  width: max-content; max-width: 240px; padding: var(--pill-inset) var(--radius);
+  border-radius: var(--radius);
+  white-space: pre-line; text-align: left;
+  background: var(--card); border: 1px solid var(--line); color: var(--ink);
+  box-shadow: var(--shadow-pop);
+  font-size: 12px; line-height: 1.35; font-weight: 400;
+  opacity: 0; pointer-events: none; z-index: 1;
+  transition: opacity 0.1s ease, transform 0.1s ease;
 }
-.zoom-menu-row {
-  display: flex; align-items: center; justify-content: space-between; gap: 20px;
-  width: 100%; padding: 7px 10px; border-radius: 6px;
-  background: none; border: none; color: var(--ink); font-size: 13px; text-align: left;
+.zoom-btn[data-tip]::before {
+  content: "";
+  position: absolute; right: calc(100% + 8px); top: 50%;
+  width: 8px; height: 8px;
+  transform: translate(4px, -50%) rotate(45deg);
+  background: var(--card); border-right: 1px solid var(--line); border-top: 1px solid var(--line);
+  opacity: 0; pointer-events: none; z-index: 2;
+  transition: opacity 0.1s ease, transform 0.1s ease;
 }
-.zoom-menu-row:hover:enabled { background: var(--glass-chip-hover); }
-.zoom-menu-row:disabled { opacity: 0.4; cursor: default; }
-.zoom-menu-keys { color: var(--ink-soft); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.zoom-btn[data-tip]:hover::after,
+.zoom-btn[data-tip]:hover::before { opacity: 1; transition-delay: 0.2s; }
+.zoom-btn[data-tip]:focus-visible::after,
+.zoom-btn[data-tip]:focus-visible::before { opacity: 1; transition-delay: 0s; }
+.zoom-btn[data-tip]:hover::after,
+.zoom-btn[data-tip]:focus-visible::after { transform: translate(0, -50%); }
+.zoom-btn[data-tip]:hover::before,
+.zoom-btn[data-tip]:focus-visible::before { transform: translate(0, -50%) rotate(45deg); }
+.zoom-btn[data-tip]:active::after,
+.zoom-btn[data-tip]:active::before { opacity: 0; transition: none; }
 
 /* ---------- trash panel ---------- */
 .trash-panel {
@@ -4427,11 +4557,16 @@ img { height: auto; }
 }
 
 /* The opening words, top-left like the words they stand for, on one line
-   that ends in an ellipsis when the box is narrower than they are. The inset
-   is in em, so it shrinks with the words and keeps them off a sticky's edge
-   at every zoom. */
+   that ends in an ellipsis when the box is narrower than they are. Both
+   insets clamp against the item's own world dimensions (`--w`, `--h`) minus
+   the 2px item border and the 1.25em line box so padding never pushes the
+   glyphs or the baseline ellipsis past the bottom edge on short boxes (such
+   as speaker notes under slides or single-line captions) while still giving
+   tall cards and stickies comfortable breathing room. */
 .text-mark {
-  display: block; overflow: hidden; padding: 0.5em 0.7em;
+  display: block; overflow: hidden;
+  padding-block: clamp(0px, calc((var(--h) * 1px - 2px - 1.25em) / 2), 0.45em);
+  padding-inline: clamp(0px, calc((var(--w) * 1px - 2px - 1em) / 2), 0.55em);
   width: 100%; height: 100%;
   font-weight: 600; line-height: 1.2;
   /* One line, ended with an ellipsis. Wrapped to the box and clipped by it,
@@ -4445,8 +4580,14 @@ img { height: auto; }
   user-select: none;
 }
 /* A chromeless note's opening words stand on the ground; on paper they keep
-   the rule above. */
-.item.textnode:not(.paper) .text-mark { color: var(--ground-ink-muted); }
+   the rule above. With no card border to clear, keep `.item.textnode .md-view`'s
+   6px horizontal inset so speaker notes stay flush with their slide and do not
+   lose width to em-scaled padding. */
+.item.textnode:not(.paper) .text-mark {
+  color: var(--ground-ink-muted);
+  padding-block: clamp(0px, calc((var(--h) * 1px - 2px - 1.25em) / 2), 0.25em);
+  padding-inline: clamp(0px, calc((var(--w) * 1px - 2px - 1em) / 2), 6px);
+}
 .item.textnode .md-view {
   padding: 4px 6px;
   /* Both supplied per node by `ItemView` — the ladder step's world size and
@@ -4682,7 +4823,7 @@ img { height: auto; }
      one thing nothing else outranks, and a right-click menu floating over the
      who-are-you dialog would be that reservation spent for nothing. */
   position: fixed; z-index: var(--z-popover);
-  min-width: 208px; padding: 5px; max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box;
+  min-width: 208px; max-width: calc(100vw - 16px); padding: 5px; max-height: calc(100vh - 16px); overflow-y: auto; box-sizing: border-box;
   /**
    * **Glass menu with a translucent hover** (8 Sep 2026; unified to `--glass`
    * on 16 Oct 2026).
@@ -5030,11 +5171,13 @@ body:has(.module-page) .proposal-toast {
      Measured: two slides printed as one page until these were let go. */
   html, body, #root { height: auto; overflow: visible; }
   .canvas-page { position: static; overflow: visible; }
+  .home-notice-banner { display: none !important; }
+  #root { padding-top: 0; }
 }
 
 /* ---------- a module's page, as a cover (ModulePage.tsx) ---------- */
 .module-page {
-  position: fixed; inset: 0; z-index: var(--z-fullscreen);
+  position: fixed; top: var(--notice-h, 0px); right: 0; bottom: 0; left: 0; z-index: var(--z-fullscreen);
   background: var(--ground); color: var(--ink);
   display: flex; flex-direction: column;
 }
@@ -5312,3 +5455,33 @@ body:has(.module-page) .proposal-toast {
 }
 .float-resize-se:hover .float-corner-grip { border-color: var(--ink-muted); opacity: 1; }
 .float-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+/* ---------- optional operator notice banner (ISOCAN_NOTICE_BANNER) ---------- */
+.home-notice-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-fullscreen);
+  padding: 3px 28px;
+  font-size: 11px;
+  line-height: 1.35;
+  text-align: center;
+  color: var(--ink-muted);
+  background: var(--ground);
+  border-bottom: 1px solid var(--line);
+}
+.home-notice-banner-dismiss {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  padding: 2px 6px;
+  border: none;
+  background: none;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.home-notice-banner-dismiss:hover { color: var(--ink); }

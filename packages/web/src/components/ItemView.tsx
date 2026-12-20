@@ -85,6 +85,7 @@ import { FrameAnchor, anchored, anchorFromMessage, nextSpot, type FrameSpot } fr
 import { fetchBlobText, peekBlobText, type TextLoad } from "../lib/blobtext.ts";
 const DesignSystemView = lazy(() => import("./DesignSystemView.tsx").then((module) => ({ default: module.DesignSystemView })));
 import { useUiStore } from "../stores/uiStore.ts";
+import { useColorLensStore } from "../stores/colorLensStore.ts";
 import { useItemGesture } from "../stores/gestureStore.ts";
 import { useSettledScaleStore } from "../stores/viewportStore.ts";
 import { useGistStore } from "../stores/gistStore.ts";
@@ -292,6 +293,11 @@ function ItemViewInner({
 
   const { drag, makeRoom, resize, groupBox, lifted: gestureLifted } = useItemGesture(item.id);
   const lifted = holdLifted || gestureLifted;
+  // Dropper X-Ray resonance: null when lens inactive, >= 0 when resonant (ΔE), -1 when outside band.
+  const colorLensDelta = useColorLensStore((s) =>
+    s.colorLens?.hex ? (s.colorLensMatches[item.id] ?? -1) : null,
+  );
+  const colorResonant = colorLensDelta !== null && colorLensDelta >= 0;
   const canEdit = useCanEdit();
   /**
    * **Arrival motion** (motion note, recommendation 2): an item that
@@ -643,6 +649,24 @@ function ItemViewInner({
     // bubbles to the viewport — Hand pans, Zoom fits this item, the Pen draws
     // over it — even though it started here.
     if (ui.activeTool === "hand" || ui.activeTool === "zoom" || ui.activeTool === "pen") return;
+    if (ui.activeTool === "dropper" && e.button === 0) {
+      e.stopPropagation();
+      e.preventDefault();
+      const el = e.currentTarget as HTMLElement;
+      const cx = e.clientX;
+      const cy = e.clientY;
+      const shift = e.shiftKey;
+      let released = false;
+      const markReleased = () => { released = true; };
+      window.addEventListener("pointerup", markReleased, { once: true });
+      window.addEventListener("pointercancel", markReleased, { once: true });
+      void import("../lib/dropper-sample.ts").then(({ beginDropperGesture }) => {
+        window.removeEventListener("pointerup", markReleased);
+        window.removeEventListener("pointercancel", markReleased);
+        beginDropperGesture(item, el, cx, cy, shift, () => released);
+      });
+      return;
+    }
     // ⌘ (Ctrl off a Mac) reaches the ONE item under the pointer, at any depth
     // (groups-by-hand phase 2). Over a frame's open space it is a selection
     // box among the members instead — and only Select takes a frame by its
@@ -1099,7 +1123,7 @@ function ItemViewInner({
 
   return (
     <div
-      className={`item${selected ? " selected" : ""}${entered ? " entered" : ""}${drag ? " dragging" : ""}${lifted ? " lifted" : ""}${makeRoom ? " make-room-shifted" : ""}${isInk ? " ink" : ""}${isText ? " textnode" : ""}${paper ? ` paper paper-${paper}` : ""}${isAreaItem ? " area" : ""}${gisted ? " gisted" : ""}${isCanvasGroup ? ` canvas-group${floor ? "" : " pressable"}${stackBox ? " stacked" : ""}` : ""}${dropTarget ? " group-drop-target" : ""}${aimed}${tint ? ` paper-${tint}` : ""}${isMark ? " annotation" : ""}${renaming ? " renaming" : ""}${peeked ? " peeked" : ""}${settling ? " settling" : ""}${reach !== null ? " reaching" : ""}${isSlide(item) ? " slide" : ""}${away ? " away" : ""}${arrived.current ? " arrived" : ""}`}
+      className={`item${selected ? " selected" : ""}${entered ? " entered" : ""}${drag ? " dragging" : ""}${lifted ? " lifted" : ""}${makeRoom ? " make-room-shifted" : ""}${isInk ? " ink" : ""}${isText ? " textnode" : ""}${paper ? ` paper paper-${paper}` : ""}${isAreaItem ? " area" : ""}${gisted ? " gisted" : ""}${isCanvasGroup ? ` canvas-group${floor ? "" : " pressable"}${stackBox ? " stacked" : ""}` : ""}${dropTarget ? " group-drop-target" : ""}${aimed}${tint ? ` paper-${tint}` : ""}${isMark ? " annotation" : ""}${renaming ? " renaming" : ""}${peeked ? " peeked" : ""}${colorResonant ? " color-resonant" : ""}${colorLensDelta === -1 && !isAreaItem ? " color-dimmed" : ""}${settling ? " settling" : ""}${reach !== null ? " reaching" : ""}${isSlide(item) ? " slide" : ""}${away ? " away" : ""}${arrived.current ? " arrived" : ""}`}
       data-item-id={item.id}
       data-group-id={isCanvasGroup ? item.id : undefined}
       data-presentation={detail}
@@ -1154,6 +1178,11 @@ function ItemViewInner({
       onDoubleClick={onDoubleClick}
     >
       {detail && (worker || remoteHolder) && <span className="presentation-presence">{worker?.name ?? names[remoteHolder!] ?? "Viewing"}</span>}
+      {colorResonant && (
+        <span className="color-delta-badge" style={{ ...chrome, transformOrigin: "top left" }}>
+          ΔE {colorLensDelta}
+        </span>
+      )}
       {/* The look and the offset live in CSS (`.ply-1`, `.ply-2`): both depend on the zoom and on selection. */}
       {stackDepth >= 1 && <span className="ply ply-1" />}
       {stackDepth >= 2 && <span className="ply ply-2" />}

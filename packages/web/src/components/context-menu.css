@@ -11,3 +11,22 @@
   .context-item:hover .menu-preview { animation: menu-preview-drift 5s ease-in-out infinite alternate; }
 }
 @keyframes menu-preview-drift { from { background-position: 0% 30%; } to { background-position: 100% 70%; } }
+
+/* Preview chips for controls a "Show …" menu row will put back into floating
+   chrome — wearing the same glass-chip tokens as `.zoom-controls .btn` so the
+   row shows the actual buttons that fly down into place on click. */
+.context-menu.has-icons .menu-icon:has(> .restore-chips) { width: auto; }
+.context-menu .restore-chips {
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.context-menu .restore-chip {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 22px; padding: 0 5px; box-sizing: border-box;
+  border-radius: 6px;
+  background: var(--glass-chip); border: 1px solid var(--glass-border);
+  color: var(--ink); font-size: 12px; line-height: 1;
+}
+.context-item:hover:enabled .restore-chip {
+  background: var(--glass-chip-hover);
+  color: var(--accent-text);
+}

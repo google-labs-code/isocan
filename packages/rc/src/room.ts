@@ -48,6 +48,8 @@ import {
   PARK_ADOPTED_CODE,
   SYSTEM_ACTOR,
   answerPolicy,
+  instructionsItem,
+  instructionsSummary,
   canvasUrl,
   dispatchReason,
   gateSetAside,
@@ -69,6 +71,7 @@ import {
   turnedAwayLine,
 } from "@isocan/core";
 import { capLine, capMet, freshRun, runKeyOf, spendWords, type RunSpend } from "./budget.ts";
+import { priceTurn, type TokenCharge } from "./rates.ts";
 import { gateTurn, type GuardLimits, type GuardState } from "./guards.ts";
 import {
   formatThoughtStatus,
@@ -130,6 +133,8 @@ export interface RoomRoutes {
    * parameters (client id, home, group…) it never passes. */
   sendOp(canvasId: string | null, actor: Actor, op: Operation): Promise<PostOpResponse>;
   snapshot(canvasId: string, signal?: AbortSignal): Promise<CanvasSnapshotResponse>;
+  /** Optional raw blob fetch used to inline `INSTRUCTIONS.md` into summons. */
+  downloadBlob?(canvasId: string, blobHash: string, signal?: AbortSignal): Promise<Uint8Array>;
   updateSession(
     canvasId: string,
     sessionId: string,
@@ -161,6 +166,10 @@ export interface RoomTurnEvent {
   /** `kind: "usage"`: the dollars this turn has cost so far, when the
    *  harness reports a cost (ACP's `usage_update`). */
   usd?: number;
+  /** `kind: "usage"`: per-model token lines when the harness reported
+   *  tokens and no dollars. Priced here; a line that cannot be priced
+   *  leaves the turn with no dollar figure. */
+  tokens?: TokenCharge[];
 }
 
 /** What runs one turn: the shape `AcpAgentProcess` has. */
@@ -1117,6 +1126,29 @@ async function room(
             policyState.nameOf(guestSpeakerId) ??
             from)
         : undefined;
+    let summonsInstructions: SummonsContext["instructions"];
+    if (snapshot && routes.downloadBlob) {
+      const inst = instructionsItem(snapshot.canvas);
+      const ver = inst?.versions.find((v) => v.id === inst.currentVersionId);
+      if (inst && ver) {
+        const bytes = await routes
+          .downloadBlob(p.id, ver.blobHash, AbortSignal.timeout(5_000))
+          .catch(() => null);
+        if (bytes) {
+          const text = new TextDecoder().decode(bytes);
+          const summary = instructionsSummary(text);
+          if (summary.excerpt) {
+            summonsInstructions = {
+              itemId: inst.id,
+              headings: summary.headings,
+              excerpt: summary.excerpt,
+              truncated: summary.truncated,
+              ...(inst.updatedBy?.name ? { updatedBy: inst.updatedBy.name } : {}),
+            };
+          }
+        }
+      }
+    }
     const summonsContext: SummonsContext = {
       ...(thread
         ? {
@@ -1140,6 +1172,7 @@ async function room(
           }
         : {}),
       ...(guestAsker ? { wokenBy: { asker: guestAsker, owner: owner.name } } : {}),
+      ...(summonsInstructions ? { instructions: summonsInstructions } : {}),
       ...(firstComment ? await stuckContext(flagged, tip, snapshot) : {}),
     };
     const beat = (patch: UpdateSessionRequest): void => {
@@ -1187,9 +1220,11 @@ async function room(
         await rows.setSessionId(p.id, record.actor.id, session.sessionId);
       }
       say(`session ${session.resumed ? "resumed" : "started"} in ${row.cwd}`);
-      // Dollars, as the harness reports them for THIS turn: an adapter is
-      // spawned per turn, so what it reports is counted on top of what the
-      // run had spent before the turn began.
+      // Dollars for THIS turn, on top of what the run had spent before it
+      // began. An adapter is spawned per turn, so a harness cost is that
+      // turn's own total. Tokens, when the harness sent no cost, are priced
+      // once at the end (`rates.ts`) and counted the same way — a reported
+      // cost is never also priced, or the turn would be billed twice.
       const usdBefore = spend?.usd ?? null;
       let turnUsd: number | null = null;
       let cancelled = false;
@@ -1204,13 +1239,19 @@ async function room(
         session.sessionId,
         summonsPrompt(p.title, record.actor.name, { reason, entries: flagged }, summonsContext),
         (event) => {
-          if (event.kind === "usage" && typeof event.usd === "number" && spend && budget) {
-            turnUsd = Math.max(turnUsd ?? 0, event.usd);
-            spend.usd = (usdBefore ?? 0) + turnUsd;
-            if (!cancelled && capMet(spend, budget) === "usd") {
-              cancelled = true;
-              say(`at its budget mid-turn — ${spendWords(spend, budget, harness.harness)}; stopping the turn`);
-              agent?.cancel?.(session.sessionId);
+          if (event.kind === "usage" && spend && budget) {
+            const reported = typeof event.usd === "number" ? event.usd : null;
+            const fromTokens = reported === null && event.tokens ? priceTurn(event.tokens) : null;
+            const next = reported ?? fromTokens;
+            if (next !== null) {
+              turnUsd = Math.max(turnUsd ?? 0, next);
+              spend.usd = (usdBefore ?? 0) + turnUsd;
+              if (fromTokens !== null) spend.priced = true;
+              if (!cancelled && capMet(spend, budget) === "usd") {
+                cancelled = true;
+                say(`at its budget mid-turn — ${spendWords(spend, budget, harness.harness)}; stopping the turn`);
+                agent?.cancel?.(session.sessionId);
+              }
             }
           }
           if (event.kind === "permission") say(`permission ${event.detail}`);

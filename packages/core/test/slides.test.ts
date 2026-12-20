@@ -17,8 +17,12 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasContents, Item } from "../src/model.ts";
 import {
+  DECK_REPEAT_NEXT_KEYS,
+  DECK_REPEAT_PREV_KEYS,
   SLIDE_PROP,
   deck,
+  deckForItem,
+  deckGroupFor,
   deckJump,
   deckStep,
   isSlide,
@@ -36,6 +40,7 @@ const item = (
   id: string,
   box: { x: number; y: number; width?: number; height?: number } = { x: 0, y: 0 },
   props: Record<string, string> = {},
+  containerId?: string,
 ): Item =>
   ({
     id,
@@ -44,6 +49,7 @@ const item = (
     y: box.y,
     width: box.width ?? 100,
     height: box.height ?? 100,
+    ...(containerId ? { containerId } : {}),
     properties: props,
     reactions: {},
     versions: [],
@@ -142,6 +148,11 @@ describe("flipping", () => {
     // on the first slide, back on the last, rather than doing nothing.
     expect(deckStep(canvas, "b", 1)?.id).toBe("a");
     expect(deckStep(canvas, "b", -1)?.id).toBe("c");
+  });
+
+  it("exposes one shared list of repeatable deck navigation keys for every presentation surface", () => {
+    expect(DECK_REPEAT_NEXT_KEYS).toEqual(["ArrowRight", "ArrowDown", "PageDown"]);
+    expect(DECK_REPEAT_PREV_KEYS).toEqual(["ArrowLeft", "ArrowUp", "PageUp"]);
   });
 
   it("an empty canvas has nowhere to go", () => {
@@ -281,5 +292,77 @@ describe("marking a whole selection", () => {
     const { on: turningOn, changing } = slideIntent(selection);
     expect(turningOn).toBe(true);
     expect(changing.every((i) => !isSlide(i))).toBe(true);
+  });
+});
+
+describe("group-scoped presentations stay inside their group", () => {
+  const groupItem = (id: string, y: number, containerId?: string) =>
+    item(id, { x: 0, y, width: 600, height: 200 }, { kind: "group" }, containerId);
+
+  const multiDeck = canvasOf([
+    groupItem("grp_top", 0),
+    item("t1", { x: 0, y: 0 }, asSlide, "grp_top"),
+    item("t2", { x: 150, y: 0 }, asSlide, "grp_top"),
+    groupItem("grp_mid", 400),
+    item("m1", { x: 0, y: 400 }, asSlide, "grp_mid"),
+    item("m2", { x: 150, y: 400 }, asSlide, "grp_mid"),
+    item("m3", { x: 300, y: 400 }, asSlide, "grp_mid"),
+    // Unmarked group beside marked groups: walks its own items in reading order.
+    groupItem("grp_bot", 800),
+    item("b1", { x: 0, y: 800 }, {}, "grp_bot"),
+    item("b2", { x: 150, y: 800 }, {}, "grp_bot"),
+    // Ungrouped loose slides at canvas root.
+    item("u1", { x: 0, y: 1200 }, asSlide),
+    item("u2", { x: 150, y: 1200 }, asSlide),
+  ]);
+
+  it("steps only within the current slide's group and stops at its edges", () => {
+    expect(deckForItem(multiDeck, "t1").map((i) => i.id)).toEqual(["t1", "t2"]);
+    expect(deckStep(multiDeck, "t1", 1)?.id).toBe("t2");
+    expect(deckStep(multiDeck, "t2", 1)).toBeNull();
+    expect(deckStep(multiDeck, "m1", -1)).toBeNull();
+    expect(deckStep(multiDeck, "m1", 1)?.id).toBe("m2");
+    expect(deckStep(multiDeck, "m3", 1)).toBeNull();
+  });
+
+  it("jumps with 1–9 strictly within the current group's deck", () => {
+    expect(deckJump(multiDeck, "m1", 9)).toEqual({
+      item: expect.objectContaining({ id: "m3" }),
+      forward: true,
+    });
+    expect(deckJump(multiDeck, "m3", 1)).toEqual({
+      item: expect.objectContaining({ id: "m1" }),
+      forward: false,
+    });
+    expect(deckJump(multiDeck, "t1", 3)).toBeNull();
+  });
+
+  it("keeps an unmarked group self-contained instead of jumping to a marked group", () => {
+    expect(deckForItem(multiDeck, "b1").map((i) => i.id)).toEqual(["b1", "b2"]);
+    expect(deckStep(multiDeck, "b1", 1)?.id).toBe("b2");
+    expect(deckStep(multiDeck, "b2", 1)).toBeNull();
+  });
+
+  it("keeps ungrouped slides separate from grouped presentations", () => {
+    expect(deckGroupFor(multiDeck, "u1")).toBeNull();
+    expect(deckForItem(multiDeck, "u1").map((i) => i.id)).toEqual(["u1", "u2"]);
+    expect(deckStep(multiDeck, "u1", -1)).toBeNull();
+    expect(deckStep(multiDeck, "u2", 1)).toBeNull();
+  });
+
+  it("walks across nested sub-groups within one top-level presentation group", () => {
+    const nested = canvasOf([
+      groupItem("deck_a", 0),
+      groupItem("ch_1", 0, "deck_a"),
+      item("a1", { x: 0, y: 0 }, asSlide, "ch_1"),
+      groupItem("ch_2", 200, "deck_a"),
+      item("a2", { x: 0, y: 200 }, asSlide, "ch_2"),
+      groupItem("deck_b", 600),
+      item("b1", { x: 0, y: 600 }, asSlide, "deck_b"),
+    ]);
+    expect(deckGroupFor(nested, "a1")).toBe("deck_a");
+    expect(deckForItem(nested, "a1").map((i) => i.id)).toEqual(["a1", "a2"]);
+    expect(deckStep(nested, "a1", 1)?.id).toBe("a2");
+    expect(deckStep(nested, "a2", 1)).toBeNull();
   });
 });

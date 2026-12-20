@@ -15,7 +15,7 @@
  */
 
 import type { TextPictures } from "@isocan/core/text";
-import { inboxRoute, type InboxResponse } from "@isocan/core";
+import { canvasThumbRoute, inboxRoute, type CanvasThumbResponse, type InboxResponse } from "@isocan/core";
 import { rcAnsweringRoute, rcAskRoute } from "@isocan/core";
 import type {
   CanvasGroupMigrationPreview,
@@ -62,6 +62,15 @@ import type {
   ContextManifest,
   ContextContentPage,
 } from "@isocan/core";
+
+/** Re-sync a workspace-backed item's text through the workspace module route. */
+export function syncWorkspaceItem(
+  canvasId: string,
+  itemId: string,
+  actor: Actor,
+): Promise<unknown> {
+  return request("POST", "/api/m/workspace/sync", { canvasId, itemId, actor });
+}
 
 /** Conversion previews are writer reads, so the reviewed revision guards one apply. */
 export function fetchGroupMigration(
@@ -648,6 +657,11 @@ export function askEnrolAgent(canvasId: string, body: RcAskRequest): Promise<RcA
 
 export function getSnapshot(canvasId: string, signal?: AbortSignal, headers?: Record<string, string>): Promise<CanvasSnapshotResponse> {
   return request("GET", `/api/projects/${encodeURIComponent(canvasId)}/canvas`, undefined, signal, "identity", headers);
+}
+
+/** Fetch lightweight normalized miniature preview blocks without hydrating the full canvas runtime. */
+export function getCanvasThumb(canvasId: string, signal?: AbortSignal): Promise<CanvasThumbResponse> {
+  return request("GET", canvasThumbRoute(canvasId), undefined, signal, "identity");
 }
 
 /**

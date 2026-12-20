@@ -15,7 +15,7 @@
  */
 
 import type { CanvasContents, Item } from "./model.ts";
-import { TEXT_PROPERTIES } from "./textnode.ts";
+import { TEXT_PROPERTIES, textHeightAt } from "./textnode.ts";
 import { NOTE_FOR_PROP, deck, isSlide, noteTarget, SLIDE_PROP } from "./slides.ts";
 
 /*
@@ -83,9 +83,13 @@ export function notesOn(canvas: CanvasContents): { slide: Item; note: Item | nul
   return deck(canvas).map((slide) => ({ slide, note: noteFor(canvas, slide.id) }));
 }
 
-/** Where a new note lands: under its slide, the slide's width. */
-export function noteSpot(slide: Item): { x: number; y: number; width: number; height: number } {
-  return { x: slide.x, y: slide.y + slide.height + NOTE_GAP, width: slide.width, height: NOTE_HEIGHT };
+/**
+ * Where a new note lands: under its slide, the slide's width, and tall enough
+ * to hold `body` without clipping when `body` is known (at least `NOTE_HEIGHT`).
+ */
+export function noteSpot(slide: Item, body?: string): { x: number; y: number; width: number; height: number } {
+  const height = body ? Math.max(NOTE_HEIGHT, textHeightAt(slide.width, body, "body", "sans")) : NOTE_HEIGHT;
+  return { x: slide.x, y: slide.y + slide.height + NOTE_GAP, width: slide.width, height };
 }
 
 /** The properties a note wears: a text node's, plus the slide it is for. */

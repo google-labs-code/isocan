@@ -35,6 +35,7 @@ import type { Canvas } from "@isocan/core";
 interface RecentCanvas {
   id: string;
   title: string;
+  lastOpenedAt?: string;
 }
 
 const RECENT_KEY = "isocan.canvases.recent";
@@ -96,7 +97,11 @@ export function recentCanvases(list: readonly RecentCanvas[] = readRecents()): C
  *  which is also the moment it is a canvas you were actually on. */
 export function recordVisit(visited: RecentCanvas): void {
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(rememberVisit(readRecents(), visited)));
+    const stamped: RecentCanvas = {
+      ...visited,
+      lastOpenedAt: visited.lastOpenedAt ?? new Date().toISOString(),
+    };
+    localStorage.setItem(RECENT_KEY, JSON.stringify(rememberVisit(readRecents(), stamped)));
   } catch {
     // A browser refusing storage costs the recents, not the switcher.
   }

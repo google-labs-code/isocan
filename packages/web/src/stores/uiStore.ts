@@ -20,17 +20,20 @@ import { shallow } from "zustand/shallow";
 import type { AddKind, InkPoint, InkStroke, TextFace, TextStyle, Paper, TextColourValue } from "@isocan/core";
 import { TEXT_FACES, TEXT_STYLES, isPaper, textFontFrom, textInk } from "@isocan/core";
 import type { Clipboard } from "../lib/clipboard.ts";
-import type { MenuEntry } from "../components/ContextMenu.tsx";
+import type { MenuAnchor, MenuEntry } from "../components/ContextMenu.tsx";
 import type { Guide, SpacingGuide } from "../lib/snap.ts";
 import type { Viewport } from "../lib/viewport.ts";
 import { publishGesturePatch, syncUiDerivedStores } from "./gestureStore.ts";
 import { useViewportStore } from "./viewportStore.ts";
 import { chooseMinimap, minimapShown, narrowNow, type MinimapFold } from "../lib/minimapfold.ts";
 import { readChatAt, type ChatAt } from "../lib/chatplace.ts";
-import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds as clampAutoAdvance } from "../lib/presenting.ts";
+import { AUTO_ADVANCE_DEFAULT_S, autoAdvanceSeconds as clampAutoAdvance } from "../lib/autoadvance.ts";
+import { readExperiments, readFlag, readHiddenChrome, readIdList, toggleExperimentId, writeFlag, writeHiddenChrome, writeIdList } from "./uiPrefs.ts";
+/** Controls hidden on a fresh browser (re-exported for chrome controls and tests). */
+export { DEFAULT_HIDDEN_CHROME } from "./uiPrefs.ts";
 
 /** The pointer tools on the right rail. */
-export type Tool = "select" | "hand" | "comment" | "zoom" | "pen" | "text";
+export type Tool = "select" | "hand" | "comment" | "zoom" | "pen" | "text" | "dropper";
 
 /** The two faces of the ⌘K window — see `paletteOpen`. */
 export type PaletteMode = "commands" | "canvases";
@@ -158,6 +161,8 @@ interface UiStore {
   /** Membership scope; separate from an embedded document owning the pointer. */
   activeGroupId: string | null;
   groupDialog: { kind: "create" | "add" | "inspect" | "migrate"; itemIds: string[]; groupId?: string; at?: { x: number; y: number } } | null;
+  /** Canvas currently being copied through the Copy Canvas dialog. */
+  copyCanvasTarget: { canvasId: string; title: string; sourceSpaceId?: string | null } | null;
   /** Item whose name is being edited in place — double-clicking the label, or
    * F2 on the selection. */
   renamingItemId: string | null;
@@ -174,7 +179,7 @@ interface UiStore {
   clipboard: Clipboard | null;
   /** The open right-click menu, if any — where it is and what it offers.
    *  Local and ephemeral: a menu is a thing one person is looking at. */
-  contextMenu: { at: { x: number; y: number }; entries: MenuEntry[] } | null;
+  contextMenu: { at: MenuAnchor; entries: MenuEntry[] } | null;
   /** The step and face the next new text node opens with — this client's
    *  memory of what you were last writing in, never a canvas fact. */
   lastTextStyle: TextStyle;
@@ -229,6 +234,11 @@ interface UiStore {
   identityOpen: boolean;
   /** The Share dialog, beside the pile — who may be here, next to who is. */
   shareOpen: boolean;
+  /** The facepile agent-invite popover — active agents and invite doors. */
+  agentInviteOpen: boolean;
+  /** Number of mounted FocusHeader covers (FullScreen / Workbench) taking
+   *  over top-right popovers from the underlying canvas Toolbar. */
+  focusHeaderCount: number;
   /** The ⌘K command bar: the friction-free lane to your emissary. */
   /** The docked main-thread panel (pill when closed). Persisted per canvas
    * by openMainPanel in MainThreadPanel — set only through it. */
@@ -249,6 +259,17 @@ interface UiStore {
   minimapFold: MinimapFold;
   /** Whether the dot grid lights up under the pointer. */
   cursorGlow: boolean;
+  /** Whether off-screen edge radar bars draw while the minimap is shut. */
+  edgeRadar: boolean;
+  setEdgeRadar: (on: boolean) => void;
+  /** Open the Design Systems & references modal for a given scope. */
+  designSystemsTarget:
+    | { kind: "canvas" }
+    | { kind: "group"; groupId: string }
+    | { kind: "item"; itemId: string }
+    | { kind: "point"; x: number; y: number }
+    | null;
+  setDesignSystemsTarget: (target: UiStore["designSystemsTarget"]) => void;
   /** Pin the top floating clusters into a single full-width OS1-style sticky header. */
   stickyHeader: boolean;
   setStickyHeader: (on: boolean) => void;
@@ -327,7 +348,7 @@ interface UiStore {
   uiHidden: boolean;
   setUiHidden: (hidden: boolean) => void;
   toggleUiHidden: () => void;
-  /** Controls this browser has hidden — ids from `lib/chrome.ts`. Local, per
+  /** Controls this browser has hidden — ids from `lib/hideable.ts`. Local, per
    *  browser, like the theme: taste, not a canvas fact. */
   hiddenChrome: string[];
   setChromeHidden: (id: string, hidden: boolean) => void;
@@ -399,12 +420,13 @@ interface UiStore {
   setEntered: (itemId: string | null) => void;
   setActiveGroup: (itemId: string | null) => void;
   setGroupDialog: (dialog: UiStore["groupDialog"]) => void;
+  setCopyCanvasTarget: (target: UiStore["copyCanvasTarget"]) => void;
   setRenaming: (itemId: string | null) => void;
   setOpenThread: (threadId: string | null) => void;
   setPendingComment: (pending: PendingComment | null) => void;
   setPendingText: (pending: PendingText | null) => void;
   setClipboard: (clipboard: Clipboard | null) => void;
-  setContextMenu: (menu: { at: { x: number; y: number }; entries: MenuEntry[] } | null) => void;
+  setContextMenu: (menu: { at: MenuAnchor; entries: MenuEntry[] } | null) => void;
   setLastText: (style: TextStyle, face: TextFace, paper: Paper | null) => void;
   setLastTextInk: (colour: TextColourValue | null, font: string | null) => void;
   setSketchError: (message: string | null) => void;
@@ -426,6 +448,9 @@ interface UiStore {
   setTrashOpen: (open: boolean) => void;
   setIdentityOpen: (open: boolean) => void;
   setShareOpen: (open: boolean) => void;
+  setAgentInviteOpen: (open: boolean) => void;
+  /** Register a mounted FocusHeader so covered Toolbar popovers stay dormant. */
+  mountFocusHeader: () => () => void;
   setMainPanelOpen: (open: boolean) => void;
   /** A person folding or unfolding the map. Written to storage only on a
    *  wide window; on a narrow one it holds for this visit. */
@@ -567,41 +592,11 @@ function readWbAgentsWidth(): number {
   }
 }
 
-const HIDDEN_CHROME_KEY = "isocan.hiddenChrome";
 const EXPERIMENTS_KEY = "isocan.experiments";
-/** The cursor glow, which some people find delightful and some find busy. */
 const GLOW_KEY = "isocan.cursorGlow";
+const RADAR_KEY = "isocan.edgeRadar";
 const STICKY_HEADER_KEY = "isocan.stickyHeader";
 const LIVE_DOCS_KEY = "isocan.liveDocs";
-
-/** A list of ids in local storage; anything unreadable is the empty list,
- *  which is the default a fresh browser has. */
-function readIdList(key: string): string[] {
-  try {
-    const raw = localStorage.getItem(key);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((one): one is string => typeof one === "string") : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeIdList(key: string, ids: string[]): void {
-  try {
-    localStorage.setItem(key, JSON.stringify(ids));
-  } catch {
-    // Storage denied: the choice holds for this session and no longer.
-  }
-}
-
-/** The hidden controls (chrome you can turn off). */
-function readHiddenChrome(): string[] {
-  return readIdList(HIDDEN_CHROME_KEY);
-}
-
-function writeHiddenChrome(ids: string[]): void {
-  writeIdList(HIDDEN_CHROME_KEY, ids);
-}
 
 function readAutoAdvanceSeconds(): number {
   try {
@@ -609,23 +604,6 @@ function readAutoAdvanceSeconds(): number {
     return raw === null ? AUTO_ADVANCE_DEFAULT_S : clampAutoAdvance(raw);
   } catch {
     return AUTO_ADVANCE_DEFAULT_S;
-  }
-}
-
-function readFlag(key: string, fallback: boolean): boolean {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw === null ? fallback : raw === "1";
-  } catch {
-    return fallback;
-  }
-}
-
-function writeFlag(key: string, value: boolean): void {
-  try {
-    localStorage.setItem(key, value ? "1" : "0");
-  } catch {
-    // Storage denied: the choice holds for this session and no longer.
   }
 }
 
@@ -740,7 +718,7 @@ export const useUiStore = create<UiStore>((set, get) => {
   // folded rather than open for a frame and then folding; the Minimap keeps
   // it current from then on.
   const minimapFold: MinimapFold = {
-    kept: readFlag(MINIMAP_KEY, true),
+    kept: readFlag(MINIMAP_KEY, false),
     narrow: narrowNow(),
     narrowOpen: false,
   };
@@ -774,6 +752,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     enteredItemId: null,
     activeGroupId: null,
     groupDialog: null,
+    copyCanvasTarget: null,
     renamingItemId: null,
     openThreadId: null,
     pendingComment: null,
@@ -800,12 +779,17 @@ export const useUiStore = create<UiStore>((set, get) => {
     trashOpen: false,
     identityOpen: false,
     shareOpen: false,
+    agentInviteOpen: false,
+    focusHeaderCount: 0,
     mainPanelOpen: false,
     chatAt: readChatAt(),
     chatBarOpen: false,
     minimapOpen: minimapShown(minimapFold),
     minimapFold,
-    cursorGlow: readFlag(GLOW_KEY, true),
+    cursorGlow: readFlag(GLOW_KEY, false),
+    edgeRadar: readFlag(RADAR_KEY, true),
+    designSystemsTarget: null,
+    setDesignSystemsTarget: (designSystemsTarget) => set({ designSystemsTarget }),
     stickyHeader: readFlag(STICKY_HEADER_KEY, false),
     chatFullScreen: false,
     setChatFullScreen: (chatFullScreen) => set({ chatFullScreen }),
@@ -831,7 +815,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     setUiHidden: (uiHidden) => set({ uiHidden }),
     toggleUiHidden: () => set((s) => ({ uiHidden: !s.uiHidden })),
     hiddenChrome: readHiddenChrome(),
-    experiments: readIdList(EXPERIMENTS_KEY),
+    experiments: readExperiments(EXPERIMENTS_KEY),
     collapsedComments: [],
     modulesGeneration: 0,
     bumpModules: () => set((s) => ({ modulesGeneration: s.modulesGeneration + 1 })),
@@ -881,6 +865,7 @@ export const useUiStore = create<UiStore>((set, get) => {
     setEntered: (enteredItemId) => set({ enteredItemId }),
     setActiveGroup: (activeGroupId) => set({ activeGroupId, enteredItemId: null, selectedItemIds: [] }),
     setGroupDialog: (groupDialog) => set({ groupDialog }),
+    setCopyCanvasTarget: (copyCanvasTarget) => set({ copyCanvasTarget }),
     setRenaming: (renamingItemId) => set({ renamingItemId }),
     setOpenThread: (openThreadId) => set({ openThreadId }),
     setPendingComment: (pendingComment) => set({ pendingComment }),
@@ -941,10 +926,23 @@ export const useUiStore = create<UiStore>((set, get) => {
         activeTool: commentMode ? "comment" : s.activeTool === "comment" ? "select" : s.activeTool,
       })),
     setTrashOpen: (trashOpen) => set({ trashOpen }),
-    // The two popovers hang off the same corner and would overlap. Opening
-    // one closes the other rather than letting them stack.
-    setIdentityOpen: (identityOpen) => set({ identityOpen, ...(identityOpen ? { shareOpen: false } : {}) }),
-    setShareOpen: (shareOpen) => set({ shareOpen, ...(shareOpen ? { identityOpen: false } : {}) }),
+    // The top-right popovers hang off the same corner and would overlap.
+    // Opening one closes the others rather than letting them stack.
+    setIdentityOpen: (identityOpen) =>
+      set({ identityOpen, ...(identityOpen ? { shareOpen: false, agentInviteOpen: false } : {}) }),
+    setShareOpen: (shareOpen) =>
+      set({ shareOpen, ...(shareOpen ? { identityOpen: false, agentInviteOpen: false } : {}) }),
+    setAgentInviteOpen: (agentInviteOpen) =>
+      set({ agentInviteOpen, ...(agentInviteOpen ? { identityOpen: false, shareOpen: false } : {}) }),
+    mountFocusHeader: () => {
+      set((s) => ({ focusHeaderCount: s.focusHeaderCount + 1 }));
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        set((s) => ({ focusHeaderCount: Math.max(0, s.focusHeaderCount - 1) }));
+      };
+    },
     setMainPanelOpen: (mainPanelOpen) => set({ mainPanelOpen }),
     setFilesPanelOpen: (filesPanelOpen) => set({ filesPanelOpen }),
     setAgentsPanelOpen: (agentsPanelOpen) => set({ agentsPanelOpen }),
@@ -967,11 +965,7 @@ export const useUiStore = create<UiStore>((set, get) => {
       }),
     setExperiment: (id, on) =>
       set((s) => {
-        const experiments = on
-          ? s.experiments.includes(id)
-            ? s.experiments
-            : [...s.experiments, id]
-          : s.experiments.filter((one) => one !== id);
+        const experiments = toggleExperimentId(s.experiments, id, on);
         try {
           localStorage.setItem(EXPERIMENTS_KEY, JSON.stringify(experiments));
         } catch {
@@ -1061,6 +1055,10 @@ export const useUiStore = create<UiStore>((set, get) => {
     setCursorGlow: (cursorGlow) => {
       writeFlag(GLOW_KEY, cursorGlow);
       set({ cursorGlow });
+    },
+    setEdgeRadar: (edgeRadar) => {
+      writeFlag(RADAR_KEY, edgeRadar);
+      set({ edgeRadar });
     },
     setStickyHeader: (stickyHeader) => {
       writeFlag(STICKY_HEADER_KEY, stickyHeader);

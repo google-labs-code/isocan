@@ -98,6 +98,22 @@ describe("a text node wears no card", () => {
     expect(decls, "a text node with two versions grows a white card without this").not.toBe("");
     expect(decls).toMatch(/background:\s*transparent/);
   });
+
+  it("clamps far-zoom .text-mark padding to the item box so short notes never slice off glyphs or ellipsis", () => {
+    const markDecls = forSelector(".text-mark")
+      .map((r) => r.body)
+      .join(";");
+    expect(markDecls).toMatch(/padding-block:\s*clamp\(0px,\s*calc\(\(var\(--h\)/);
+    expect(markDecls).toMatch(/padding-inline:\s*clamp\(0px,\s*calc\(\(var\(--w\)/);
+    expect(markDecls).not.toMatch(/\bpadding:\s*0\.5em/);
+    expect(markDecls).toMatch(/white-space:\s*nowrap/);
+    expect(markDecls).toMatch(/text-overflow:\s*ellipsis/);
+
+    const chromelessDecls = forSelector(".item.textnode:not(.paper) .text-mark")
+      .map((r) => r.body)
+      .join(";");
+    expect(chromelessDecls).toMatch(/padding-inline:\s*clamp\(0px,\s*calc\(\(var\(--w\)[^)]+\)[^)]*\),\s*6px\)/);
+  });
 });
 
 /**

@@ -641,12 +641,22 @@ export interface Space {
   /** A tombstone, like a grant's: the row stays so the id keeps meaning what
    * it meant, and `spaceOf` stops naming it. */
   deletedAt?: string;
+  /** Caller's held capability on this space when returned by `GET /api/spaces`
+   * (accounts for co-owner grants and folded/claimed identities on the badge). */
+  capability?: Capability;
 }
 
 /** Is this actor the one who made the space? The same reading `ownsCanvas`
  * makes of `createdBy`, so the floor is one rule on two kinds of thing. */
 export function ownsSpace(space: { createdBy: string }, actorId: string): boolean {
   return space.createdBy === actorId;
+}
+
+/** May this actor manage the space (add canvases, rename, share, delete)?
+ * True for its creator and for anyone holding an `own` capability reported by
+ * the home (co-owner grant or folded creator identity). */
+export function canManageSpace(space: { createdBy: string; capability?: Capability }, actorId: string): boolean {
+  return space.capability === "own" || ownsSpace(space, actorId);
 }
 
 /** Is this space still standing? */
@@ -683,7 +693,7 @@ export function sameSpaceName(a: string, b: string): boolean {
  * the home; a replica forwards through its one home. */
 export const SPACES_ROUTE = "/api/spaces";
 
-/** `DELETE` marks it deleted. */
+/** `PATCH` renames it; `DELETE` marks it deleted. */
 export const spaceRoute = (spaceId: string): string =>
   `${SPACES_ROUTE}/${encodeURIComponent(spaceId)}`;
 
@@ -731,6 +741,12 @@ export interface CreateSpaceRequest {
   name: string;
   /** Who is making it — the floor. A badge that claims one actor need not
    * say; one that claims several must. */
+  actorId?: string;
+}
+
+/** Request body for `PATCH /api/spaces/:id` — renames an owned space. */
+export interface RenameSpaceRequest {
+  name: string;
   actorId?: string;
 }
 

@@ -64,7 +64,8 @@ const item = (id: string, properties: Record<string, string>): Item =>
   ({ id, x: 0, y: 0, width: 390, height: 876, title: `Acme ${id}`, properties, currentVersionId: "ver_1", versions: [{ id: "ver_1", blobHash: "h", mimeType: "text/html", filename: `${id}.html`, size: 1 }] }) as unknown as Item;
 const screen = (id: string, extra: Record<string, string> = {}) => item(id, { [FIDELITY_PROP]: "wireframe", ...extra });
 
-const actions = (entries: MenuEntry[]): MenuAction[] => entries.filter((e): e is MenuAction => !("separator" in e));
+const actions = (entries: MenuEntry[]): MenuAction[] =>
+  entries.flatMap((e) => ("separator" in e ? [] : [e, ...(e.submenu ? actions(e.submenu) : [])]));
 const keepEntry = (entries: MenuEntry[]) => actions(entries).find((a) => a.label.startsWith("📐"));
 
 beforeAll(() => registerModule(acmeMarks));

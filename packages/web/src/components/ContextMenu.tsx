@@ -90,12 +90,44 @@ export interface MenuAction {
 
 export type MenuEntry = MenuAction | { separator: string };
 
+/** Screen-space anchor for a root context menu, with optional flip flags. */
+export interface MenuAnchor {
+  x: number;
+  y: number;
+  /** Place the menu's bottom edge at `y` (above its anchor) instead of its top edge at `y`. */
+  above?: boolean;
+  /** Align the menu's right edge with `x` instead of its left edge with `x`. */
+  alignRight?: boolean;
+}
+
+/**
+ * Pure screen-space placement for a root context menu. Honours optional
+ * `above` (bottom edge at `at.y`) and `alignRight` (right edge at `at.x`) so
+ * menus anchored to bottom-right chrome clear the control instead of covering
+ * it, then clamps into the viewport with `margin` padding.
+ */
+export function placeMenu(
+  at: MenuAnchor,
+  size: { width: number; height: number },
+  viewport: { width: number; height: number },
+  margin = 8,
+): { left: number; top: number } {
+  const maxLeft = Math.max(margin, viewport.width - size.width - margin);
+  const maxTop = Math.max(margin, viewport.height - size.height - margin);
+  const rawLeft = at.alignRight ? at.x - size.width : at.x;
+  const rawTop = at.above ? at.y - size.height : at.y;
+  return {
+    left: Math.max(margin, Math.min(rawLeft, maxLeft)),
+    top: Math.max(margin, Math.min(rawTop, maxTop)),
+  };
+}
+
 export function ContextMenu({
   at,
   entries,
   onClose,
 }: {
-  at: { x: number; y: number };
+  at: MenuAnchor;
   entries: MenuEntry[];
   onClose: () => void;
 }): ReactNode {
@@ -163,20 +195,28 @@ export function ContextMenu({
   }, [onClose]);
 
   /**
-   * Kept on screen: a right-click near the bottom or the right edge would
-   * otherwise open a menu half of which cannot be reached. Measured after
-   * mount rather than guessed from a row count, because the entry list is not
-   * fixed.
+   * Kept on screen before first paint: a right-click near the bottom or the
+   * right edge would otherwise open a menu half of which cannot be reached,
+   * and an `above` / `alignRight` anchor needs the menu's measured box to sit
+   * cleanly above the control it belongs to. Temporarily resets left/top to
+   * the viewport margin before measuring so a `position: fixed` element near
+   * the right or bottom edge does not wrap prematurely before clamping.
    */
-  useEffect(() => {
+  const { x: atX, y: atY, above: atAbove = false, alignRight: atAlignRight = false } = at;
+  useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
+    el.style.left = "8px";
+    el.style.top = "8px";
     const r = el.getBoundingClientRect();
-    const overRight = r.right - (window.innerWidth - 8);
-    const overBottom = r.bottom - (window.innerHeight - 8);
-    if (overRight > 0) el.style.left = `${Math.max(8, at.x - overRight)}px`;
-    if (overBottom > 0) el.style.top = `${Math.max(8, at.y - overBottom)}px`;
-  }, [at.x, at.y, entries.length]);
+    const { left, top } = placeMenu(
+      { x: atX, y: atY, above: atAbove, alignRight: atAlignRight },
+      { width: r.width, height: r.height },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+  }, [atX, atY, atAbove, atAlignRight, entries.length]);
 
   return (
     <div
@@ -258,8 +298,18 @@ function Submenu({
   aim: ReturnType<typeof menuAim>;
 }): ReactNode {
   const [focusChildren, setFocusChildren] = useState(false);
+  const [childSub, setChildSub] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const [childAim] = useState(() =>
+    menuAim(setChildSub, () =>
+      panel.current?.querySelector<HTMLElement>(".context-submenu")?.getBoundingClientRect(),
+    ),
+  );
+  useEffect(() => {
+    if (!open) childAim.set(null);
+    return () => childAim.stop();
+  }, [open, childAim]);
   const children = entry.submenu ?? [];
 
   /**
@@ -305,7 +355,7 @@ function Submenu({
   return (
     <div
       className="context-sub"
-      onPointerEnter={() => aim.want(entry.label)}
+      onPointerEnter={() => !entry.disabled && aim.want(entry.label)}
     >
       <button
         role="menuitem"
@@ -332,20 +382,37 @@ function Submenu({
           ›
         </span>
       </button>
-      {open && (
-        <div className="context-menu context-submenu" role="menu" ref={panel}>
+      {open && !entry.disabled && (
+        <div
+          className="context-menu context-submenu"
+          role="menu"
+          ref={panel}
+          onPointerMove={(e) => panel.current?.toggleAttribute("data-aim", childAim.move({ x: e.clientX, y: e.clientY }))}
+          onPointerLeave={(e) => e.pointerType === "mouse" && childAim.want(null)}
+        >
           {children.map((child, i) =>
             "separator" in child ? (
               <div className="context-sep" key={`sep-${i}`}>
                 {child.separator}
               </div>
+            ) : child.submenu ? (
+              <Submenu
+                key={child.label}
+                entry={child}
+                marks={false}
+                onClose={onClose}
+                open={childSub === child.label}
+                aim={childAim}
+              />
             ) : (
               <button
                 key={child.label}
                 role={child.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                 aria-checked={child.checked === undefined ? undefined : child.checked}
-                className={`context-item${child.checked === true ? " checked" : ""}`}
+                className={`context-item${child.danger ? " danger" : ""}${child.checked === true ? " checked" : ""}`}
                 disabled={child.disabled === true}
+                title={child.value}
+                onPointerEnter={() => childAim.want(null)}
                 onClick={() => {
                   onClose();
                   child.run();
@@ -355,11 +422,13 @@ function Submenu({
                   <span className="menu-preview" aria-hidden style={{ backgroundImage: `url(${child.preview})` }} />
                 )}
                 <span>{child.label}</span>
+                {child.value && <span className="menu-value">{child.value}</span>}
                 {child.checked !== undefined && (
                   <span className="menu-check" aria-hidden>
                     {child.checked ? "✓" : ""}
                   </span>
                 )}
+                {child.shortcutFor && <kbd>{renderKeys(keyFor(child.shortcutFor) ?? "")}</kbd>}
               </button>
             ),
           )}

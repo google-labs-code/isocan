@@ -52,8 +52,8 @@ interface Harness {
    * "never cached" looks like from the outside. */
   fetch: (
     url: string,
-    init?: { method?: string; mode?: string },
-  ) => Promise<{ body: string; from: string } | "passed">;
+    init?: { method?: string; mode?: string; redirect?: string },
+  ) => Promise<{ body: string; from: string; type?: string; status?: number } | "passed">;
   /** Every key in the cache, so a test can assert what is NOT in there. */
   cached: () => string[];
   /** The cache NAMES that exist, and a way to make one — what activate's disowning reads. */
@@ -62,8 +62,12 @@ interface Harness {
   /** Flip the network off. */
   offline: () => void;
   online: () => void;
+  /** Simulate an auth-proxy redirect on subsequent network fetches. */
+  setNetworkMode: (mode: "ok" | "offline" | "opaqueredirect" | "cross-origin-redirect") => void;
   /** What the (fake) network was asked for. */
   requests: string[];
+  /** Fetch init options observed per call. */
+  fetchInits: Array<Record<string, unknown> | undefined>;
 }
 
 /** The bytes on the wire for a URL, and where they came from. */
@@ -83,7 +87,10 @@ function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
   const handlers = new Map<string, (event: any) => void>();
   const cache = new Map<string, { body: string; from: string }>();
   const requests: string[] = [];
-  let up = !startOffline;
+  const fetchInits: Array<Record<string, unknown> | undefined> = [];
+  let networkMode: "ok" | "offline" | "opaqueredirect" | "cross-origin-redirect" = startOffline
+    ? "offline"
+    : "ok";
 
   // A real Cache keys on the absolute request URL, so a relative `put` and an
   // absolute `match` for the same file are a hit. Getting this wrong in the
@@ -135,10 +142,45 @@ function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
     skipWaiting: async () => {},
     clients: { claim: async () => {} },
     caches: cacheApi,
-    fetch: async (request: any) => {
+    fetch: async (request: any, init?: Record<string, unknown>) => {
       const url = typeof request === "string" ? request : request.url;
       requests.push(url);
-      if (!up) throw new TypeError("Failed to fetch");
+      fetchInits.push(init);
+      if (networkMode === "offline") throw new TypeError("Failed to fetch");
+      if (networkMode === "opaqueredirect") {
+        // Real auth proxies return 302 to a login origin; with redirect: "manual"
+        // fetch resolves to an opaque redirect instead of failing CORS.
+        if (init?.redirect !== "manual" && request?.redirect !== "manual") {
+          throw new TypeError("CORS redirect blocked");
+        }
+        return {
+          ok: false,
+          status: 0,
+          type: "opaqueredirect",
+          body: "",
+          from: "network",
+          text: async () => "",
+          clone() {
+            return this;
+          },
+        };
+      }
+      if (networkMode === "cross-origin-redirect") {
+        const loginHtml = "<html><body>Acme SSO Login</body></html>";
+        return {
+          ok: true,
+          status: 200,
+          type: "basic",
+          redirected: true,
+          url: "https://auth.example.test/login",
+          body: loginHtml,
+          from: "network",
+          text: async () => loginHtml,
+          clone() {
+            return this;
+          },
+        };
+      }
       // The real index.html names its own hashed assets; the install-time
       // precache reads them out of exactly this markup.
       const body =
@@ -147,6 +189,9 @@ function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
           : `network:${url}`;
       return {
         ok: true,
+        status: 200,
+        type: "basic",
+        url: new URL(url, origin).href,
         body,
         from: "network",
         text: async () => body,
@@ -174,11 +219,18 @@ function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
     cached: () => [...cache.keys()],
     names: () => [...keys],
     open: (name: string) => cacheApi.open(name),
-    offline: () => void (up = false),
-    online: () => void (up = true),
+    offline: () => void (networkMode = "offline"),
+    online: () => void (networkMode = "ok"),
+    setNetworkMode: (mode) => void (networkMode = mode),
     requests,
+    fetchInits,
     fetch: async (url, init) => {
-      const request = { url, method: init?.method ?? "GET", mode: init?.mode ?? "no-cors" };
+      const request: Record<string, unknown> = {
+        url,
+        method: init?.method ?? "GET",
+        mode: init?.mode ?? "no-cors",
+      };
+      if (init?.redirect) request.redirect = init.redirect;
       let answer: Promise<any> | null = null;
       handlers.get("fetch")?.({
         request,
@@ -190,7 +242,12 @@ function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
       // browser does what it always did — which for /api/ is the whole point.
       if (answer === null) return "passed";
       const response = await (answer as Promise<any>);
-      return { body: response.body, from: response.from };
+      return {
+        body: typeof response.body === "string" ? response.body : "",
+        from: response.from ?? "network",
+        type: response.type,
+        status: response.status,
+      };
     },
   };
 }
@@ -403,5 +460,59 @@ describe("the app loads with no network", () => {
     await expect(cold.fetch(`${origin}/p/prj_1`, { mode: "navigate" })).rejects.toBeInstanceOf(
       TypeError,
     );
+  });
+});
+
+describe("auth-proxy redirects never stall on a stale shell or CORS rejection", () => {
+  it("passes navigation opaqueredirect through without masking it behind cached shell", async () => {
+    sw.setNetworkMode("opaqueredirect");
+    const res = await sw.fetch(`${origin}/`, { mode: "navigate", redirect: "manual" });
+    expect(res).not.toBe("passed");
+    expect((res as { type?: string }).type).toBe("opaqueredirect");
+    expect((res as { from: string }).from).toBe("network");
+    // Original navigate request already had redirect: "manual", so fetch received no overriding init.
+    expect(sw.fetchInits.at(-1)).toBeUndefined();
+  });
+
+  it("never caches a cross-origin redirected shell response", async () => {
+    const before = await sw.fetch(`${origin}/`, { mode: "navigate" });
+    sw.setNetworkMode("cross-origin-redirect");
+    const redirected = await sw.fetch(`${origin}/`, { mode: "navigate" });
+    expect((redirected as { body: string }).body).toContain("Acme SSO Login");
+    sw.offline();
+    const cached = await sw.fetch(`${origin}/`, { mode: "navigate" });
+    expect((cached as { body: string }).body).toBe((before as { body: string }).body);
+  });
+
+  it("stops uncached hashed assets at an auth redirect with 401 instead of CORS rejection", async () => {
+    const missing = `${origin}/assets/index-NEW9999.js`;
+    sw.setNetworkMode("opaqueredirect");
+    const res = await sw.fetch(missing);
+    expect(res).not.toBe("passed");
+    expect((res as { status?: number }).status).toBe(401);
+    expect(sw.fetchInits.at(-1)?.redirect).toBe("manual");
+    expect(sw.cached()).not.toContain(missing);
+  });
+
+  it("returns a network-error Response instead of an unhandled rejection when an uncached asset fails offline", async () => {
+    sw.offline();
+    const res = await sw.fetch(`${origin}/assets/index-OFFLINE1.js`);
+    expect(res).not.toBe("passed");
+    expect((res as { type?: string }).type).toBe("error");
+  });
+
+  it("returns 401 on networkFirst opaqueredirect instead of serving stale cached content", async () => {
+    await sw.fetch(`${origin}/favicon.ico`);
+    sw.setNetworkMode("opaqueredirect");
+    const res = await sw.fetch(`${origin}/favicon.ico`);
+    expect((res as { status?: number }).status).toBe(401);
+  });
+
+  it("skips precaching when install encounters an auth redirect", async () => {
+    const gated = load();
+    gated.setNetworkMode("opaqueredirect");
+    await gated.install();
+    await gated.activate();
+    expect(gated.cached()).toEqual([]);
   });
 });

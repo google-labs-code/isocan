@@ -112,6 +112,8 @@ export {
   writeMarker,
 } from "./binding.ts";
 export type { DirBinding, DirMarker } from "./binding.ts";
+/** Shared file/directory tree filter (blocks dotfiles, noise dirs, and secret-shaped filenames). */
+export { listable } from "./tree.ts";
 export * from "./personas.ts";
 
 export * from "./personal-desk.ts";

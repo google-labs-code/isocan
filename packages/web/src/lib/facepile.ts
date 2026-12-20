@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-import type { Actor, ActorJoins, Capability, CommentThread, PresenceSession } from "@isocan/core";
-import { resolveActor, sameActor } from "@isocan/core";
+import type { Actor, ActorJoins, ActorKinds, Capability, CommentThread, PresenceSession } from "@isocan/core";
+import { normalizeHandle, resolveActor, sameActor } from "@isocan/core";
+import { HOUSE_HANDLE } from "@isocan/core/house-agent";
 import { quietFor, statusLine } from "./presence.ts";
 
 /**
@@ -330,4 +331,97 @@ export function pileSeparatorBefore(
   if (a === 2 && b === 3) return false;
   if (a === 0 && b === 3) return false;
   return true;
+}
+
+/**
+ * Whether a live presence session holds the canonical `@house` role
+ * (an embedded host pane's relay, `isocan house`, or a BYO agent claiming `@house`).
+ * Matches `packages/house-agent/src/runner.ts`.
+ */
+export function isHouseAgentSession(session: PresenceSession): boolean {
+  if (session.kind === "rc") return false;
+  if (normalizeHandle(session.handle ?? "") === HOUSE_HANDLE) return true;
+  return normalizeHandle(session.actor.name) === HOUSE_HANDLE;
+}
+
+/** Whether a non-self face represents an agent (owned, enrolled, CLI, or recorded harness). */
+export function isAgentFace(face: Face, kinds: ActorKinds): boolean {
+  if (face.self) return false;
+  return (
+    face.owner !== null ||
+    face.presence === "available" ||
+    face.presence === "enrolled" ||
+    face.harness !== null ||
+    face.kind === "cli" ||
+    kinds[face.actor.id] === "agent"
+  );
+}
+
+/** Visual state of the adaptive facepile agent-invite slot (Option A). */
+export interface AgentSlotMode {
+  /** Expanded `+ Agent` pill when standalone with no reachable agent; compact `+` disc otherwise. */
+  kind: "pill" | "compact";
+  /** True when a live `@house` session is parked on this canvas. */
+  houseLive: boolean;
+  /** Number of non-away agent faces (live, standing by, or enrolled). */
+  activeAgentCount: number;
+  /** True when framed inside a host pane (`?embed=1`). */
+  embedded: boolean;
+}
+
+/**
+ * Derive how prominent the facepile's agent-invite slot should be.
+ *
+ * On the standalone site with no reachable agent (including when only a past
+ * commenter sits `away`), nothing answers prompts until someone invites an
+ * agent — so the slot opens as a labelled `+ Agent` pill right where agent
+ * faces will appear. Inside an embedded host pane (`?embed=1`, such as a
+ * sidecar plugin with its side conversation / `@house` relay) or once any
+ * agent is live, standing by, or enrolled, it stays quiet as a compact `+`.
+ */
+export function agentSlotMode(input: {
+  faces: readonly Face[];
+  sessions: readonly PresenceSession[];
+  kinds: ActorKinds;
+  embedded: boolean;
+}): AgentSlotMode {
+  const houseLive = input.sessions.some(isHouseAgentSession);
+  const activeAgentCount = input.faces.filter(
+    (face) => isAgentFace(face, input.kinds) && face.presence !== "away",
+  ).length;
+  const kind = !input.embedded && !houseLive && activeAgentCount === 0 ? "pill" : "compact";
+  return { kind, houseLive, activeAgentCount, embedded: input.embedded };
+}
+
+/**
+ * Index in `pileOrder(faces)` where the agent-invite slot sits: immediately
+ * before your `(pets + you)` cluster so your own face stays far right and
+ * your pets stay tucked directly beside you.
+ */
+export function agentSlotIndex(
+  ordered: readonly Face[],
+  isMe: (actorId: string) => boolean,
+): number {
+  const idx = ordered.findIndex((face) => pileRank(face, isMe) >= 2);
+  return idx === -1 ? ordered.length : idx;
+}
+
+/**
+ * Hairlines immediately before and after the facepile agent-invite slot so
+ * humans, agents, and your far-right face separate cleanly without double rules.
+ */
+export function agentSlotSeparators(
+  ordered: readonly Face[],
+  slotIdx: number,
+  isMe: (actorId: string) => boolean,
+  kinds: ActorKinds,
+): { before: boolean; after: boolean } {
+  const prev = slotIdx > 0 ? ordered[slotIdx - 1]! : null;
+  const next = slotIdx < ordered.length ? ordered[slotIdx]! : null;
+  const prevIsAgent = prev !== null && isAgentFace(prev, kinds);
+  const before = prev !== null && !prevIsAgent;
+  const after =
+    next !== null &&
+    (pileRank(next, isMe) === 3 || (pileRank(next, isMe) === 2 && prevIsAgent));
+  return { before, after };
 }

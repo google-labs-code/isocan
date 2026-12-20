@@ -169,7 +169,9 @@ describe("the drawer holds everything it took", () => {
     const row = menu().find((e): e is MenuAction => "label" in e && e.label === "Background");
     expect(row, "Background is a row").toBeTruthy();
     const kids = row!.submenu ?? [];
-    const labels = kids.filter((e): e is MenuAction => "label" in e).map((e) => e.label);
+    const flatLabels = (list: MenuEntry[]): string[] =>
+      list.flatMap((e) => ("label" in e ? [e.label, ...(e.submenu ? flatLabels(e.submenu) : [])] : []));
+    const labels = flatLabels(kids);
     for (const theme of THEMES) expect(labels, `${theme} is offered by name`).toContain(themeLabel(theme));
     expect(labels).toContain("Clear");
     expect(kids.some((e) => "separator" in e), "a rule before Sticky").toBe(true);

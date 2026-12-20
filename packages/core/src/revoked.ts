@@ -34,7 +34,7 @@
  */
 
 import { isBar, type Grant, type GrantSubject } from "./grants.ts";
-import { TAKEDOWN_REASONS, takedownDate, type TakedownReason } from "./takedown.ts";
+import { operatorContact, TAKEDOWN_REASONS, takedownDate, type TakedownReason } from "./takedown.ts";
 
 /**
  * **The operator's half of a grant tombstone**, beside `revokedAt` and
@@ -107,7 +107,7 @@ export function revokedSentence(grant: Pick<Grant, "revokedAt" | "revokedVia" | 
   if (grant.revokedVia !== "operator" || !grant.revocation || !grant.revokedAt) return null;
   return (
     `Turned off by the operator of this home on ${takedownDate(grant.revokedAt)}: ` +
-    `${TAKEDOWN_REASONS[grant.revocation.reason]}. Write to ${grant.revocation.by.replace(/^email:/, "")}.`
+    `${TAKEDOWN_REASONS[grant.revocation.reason]}. ${operatorContact(grant.revocation.by)}`
   );
 }
 

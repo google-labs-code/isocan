@@ -106,7 +106,7 @@ describe("behind the experiment", () => {
   it("shows neither the button nor the panel until it is on", () => {
     expect(navigation).toMatch(/\{inboxOn && pathname !== "\/"/);
     expect(navigation).toMatch(/\{inboxOn && open &&/);
-    expect(canvasList).toMatch(/\{inboxOn && <Inbox actor=\{actor\} \/>\}/);
+    expect(canvasList).toMatch(/\{inboxOn && \(\s*<Suspense[^>]*><HomeInbox actor=\{actor\}/);
   });
 
   it("reads no canvas at this home while it is off", () => {

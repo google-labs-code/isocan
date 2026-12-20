@@ -104,7 +104,6 @@ describe("off costs nothing", () => {
     ]);
     const controlsImporters = files(".").filter((file) => /from "(\.\.?\/)+SettingsControls\.tsx"/.test(read(file)));
     expect(controlsImporters).toEqual([
-      path.join("components", "IdentityMenu.tsx"),
       path.join("components", "shell", "SettingsShell.tsx"),
     ]);
     expect(read("components/CanvasCrumb.tsx")).toMatch(/lazy\(\(\) => import\("\.\/IdentityMenu\.tsx"\)/);

@@ -459,6 +459,35 @@
       }
     });
 
+    function focusCanvasFrame(force = false) {
+      const frame = $("frame");
+      if (!frame || frame.hidden || !frame.getAttribute("src")) return;
+      const active = document.activeElement;
+      if (!force && active && active !== document.body && active !== document.documentElement && active !== frame) {
+        return;
+      }
+      try {
+        if (active === frame) frame.contentWindow?.focus();
+        else frame.focus({ preventScroll: true });
+      } catch {
+        // Cross-origin frame focus is best-effort.
+      }
+    }
+
+    let focusTimer = 0;
+    window.addEventListener("focus", () => {
+      clearTimeout(focusTimer);
+      focusTimer = setTimeout(() => {
+        focusTimer = 0;
+        if (document.hasFocus()) focusCanvasFrame(false);
+      }, 0);
+    });
+    document.querySelector("header")?.addEventListener("pointerdown", (e) => {
+      if (e.target instanceof Element && e.target.closest("a, button, input, select, textarea")) return;
+      e.preventDefault();
+      focusCanvasFrame(true);
+    });
+
     $("status-dismiss").addEventListener("click", () => say(""));
 
     async function bind(body, doing) {

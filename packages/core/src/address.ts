@@ -497,15 +497,21 @@ export function normalizeHomeUrl(raw: string): string {
   const trimmed = raw.trim();
   try {
     const url = new URL(trimmed);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return trimmed.replace(/\/+$/, "");
+    if (url.protocol !== "http:" && url.protocol !== "https:") return stripTrailingSlashes(trimmed);
     return url.origin;
   } catch {
     // Not parseable as an address at all. Stripping the trailing slash is the
     // one normalization that can still be applied without inventing anything,
     // and it is the one that actually bit (`{ home: "http://127.0.0.1:9/" }`
     // sits in this repo's own fixtures).
-    return trimmed.replace(/\/+$/, "");
+    return stripTrailingSlashes(trimmed);
   }
+}
+
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) end--;
+  return end === value.length ? value : value.slice(0, end);
 }
 
 /**

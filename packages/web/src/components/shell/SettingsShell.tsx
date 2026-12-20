@@ -19,10 +19,23 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } 
 import type { Actor } from "@isocan/core";
 import { STITCH_PRESETS, type StitchPresetId } from "@isocan/core/stitch-tokens";
 import { EXPERIMENTS } from "../../lib/experiments.ts";
+import { MOTIONS, MOTION_LABELS, currentMotion, writeMotion, type Motion } from "../../lib/groundmotion.ts";
 import { DISPLAY_SWITCHES, HIDEABLE } from "../../lib/hideable.ts";
 import { openUiDevtools } from "../../lib/uitweaks.ts";
 import { useUiStore } from "../../stores/uiStore.ts";
 import { ChromeControls, ExperimentsList, THEME_OPTIONS, ThemePicker } from "../SettingsControls.tsx";
+import { usePromptDockPreference, type PromptDock } from "./usePanelGeometry.ts";
+
+const PROMPT_DOCK_OPTIONS: readonly { value: PromptDock; label: string }[] = [
+  { value: "left", label: "Left" },
+  { value: "bottom", label: "Bottom" },
+  { value: "right", label: "Right" },
+];
+
+const servedByThisMachine = () =>
+  typeof location === "undefined" ||
+  !location.hostname ||
+  ["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname);
 
 const KeysDialog = lazy(() => import("../KeysDialog.tsx").then((m) => ({ default: m.KeysDialog })));
 
@@ -145,6 +158,8 @@ export function SettingsShell({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const sectionBeforeSearchRef = useRef<string | null>(null);
   const [keysModalOpen, setKeysModalOpen] = useState(false);
+  const [promptDock, setPromptDock] = usePromptDockPreference();
+  const [motion, setMotion] = useState<Motion>(() => currentMotion());
   const stickyHeader = useUiStore((s) => s.stickyHeader);
   const setStickyHeader = useUiStore((s) => s.setStickyHeader);
 
@@ -165,6 +180,10 @@ export function SettingsShell({
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        if (keysModalOpen) {
+          setKeysModalOpen(false);
+          return;
+        }
         if (searchQuery.trim().length > 0) {
           setSearchQuery("");
           if (sectionBeforeSearchRef.current) {
@@ -178,7 +197,7 @@ export function SettingsShell({
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [open, onClose, searchQuery]);
+  }, [open, onClose, searchQuery, keysModalOpen]);
 
   const sections = useMemo<SettingsSectionDef[]>(() => {
     const core: SettingsSectionDef[] = CORE_NAV_ORDER.map(({ id, label }) => {
@@ -209,6 +228,20 @@ export function SettingsShell({
                     </label>
                   }
                 />
+                <div className="shell-settings-group-label">Prompt pill position</div>
+                <div className="shell-settings-pills" role="group" aria-label="Prompt dock position">
+                  {PROMPT_DOCK_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      className="shell-settings-pill"
+                      aria-pressed={promptDock === opt.value}
+                      onClick={() => setPromptDock(opt.value)}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             ),
           };
@@ -222,24 +255,49 @@ export function SettingsShell({
                 <div className="shell-settings-group-label">Colour theme</div>
                 <ThemePicker variant="shell" />
 
-                <div className="shell-settings-group-label">Stitch surface preset</div>
-                <div className="shell-settings-pills" role="group" aria-label="Stitch surface preset">
-                  {STITCH_PRESETS.map((preset) => (
+                <div className="shell-settings-group-label">Living ground motion</div>
+                <div className="shell-settings-pills" role="group" aria-label="Living ground motion">
+                  {MOTIONS.map((m) => (
                     <button
-                      key={preset.id}
+                      key={m}
                       type="button"
                       className="shell-settings-pill"
-                      title={preset.description}
-                      aria-pressed={activePreset === preset.id}
-                      onClick={() => onSelectPreset?.(preset.id)}
+                      aria-pressed={motion === m}
+                      onClick={() => {
+                        writeMotion(m);
+                        setMotion(m);
+                      }}
                     >
-                      {preset.label}
+                      {MOTION_LABELS[m]}
                     </button>
                   ))}
                 </div>
+                <p className="shell-settings-hint">
+                  Yours only — nobody else&rsquo;s view changes. Reduced motion in system settings always gives Still.
+                </p>
+
+                {onSelectPreset && (
+                  <>
+                    <div className="shell-settings-group-label">Stitch surface preset</div>
+                    <div className="shell-settings-pills" role="group" aria-label="Stitch surface preset">
+                      {STITCH_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="shell-settings-pill"
+                          title={preset.description}
+                          aria-pressed={activePreset === preset.id}
+                          onClick={() => onSelectPreset(preset.id)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
 
                 <div className="shell-settings-row">
-                  <span>UI Devtools — edit all 33 Stitch tokens live</span>
+                  <span>UI Devtools — tweak floating glass, spacing, radii and layers live (⌥D)</span>
                   <button
                     type="button"
                     className="btn"
@@ -262,18 +320,30 @@ export function SettingsShell({
             render: () => (
               <div className="shell-settings-group">
                 <p className="shell-settings-hint">
-                  Manage sealed personal or home provider keys (`anthropic`, `openai`, `gemini`, `typesafe`).
+                  Manage local machine provider keys (<code>anthropic</code>, <code>openai</code>, <code>gemini</code>, <code>typesafe</code>).
                 </p>
-                <div className="shell-settings-row">
-                  <span>Provider keys</span>
-                  <button type="button" className="btn primary" onClick={() => setKeysModalOpen(true)}>
-                    Manage keys…
-                  </button>
-                </div>
-                {keysModalOpen && (
-                  <Suspense fallback={<p className="shell-settings-hint">Loading keys…</p>}>
-                    <KeysDialog onClose={() => setKeysModalOpen(false)} />
-                  </Suspense>
+                {servedByThisMachine() ? (
+                  <>
+                    <div className="shell-settings-row">
+                      <span>Provider keys</span>
+                      <button
+                        type="button"
+                        className={keysModalOpen ? "btn" : "btn primary"}
+                        onClick={() => setKeysModalOpen((was) => !was)}
+                      >
+                        {keysModalOpen ? "Done" : "Manage keys…"}
+                      </button>
+                    </div>
+                    {keysModalOpen && (
+                      <Suspense fallback={<p className="shell-settings-hint">Loading keys…</p>}>
+                        <KeysDialog onClose={() => setKeysModalOpen(false)} />
+                      </Suspense>
+                    )}
+                  </>
+                ) : (
+                  <p className="shell-settings-hint">
+                    Model keys live on your machine; this hosted home&rsquo;s keys are managed by its operator.
+                  </p>
                 )}
               </div>
             ),
@@ -290,7 +360,7 @@ export function SettingsShell({
                   <strong>{actor.name}</strong>
                 </div>
                 <p className="shell-settings-hint">
-                  CLI agents join this canvas with <code>isocan wait</code> or your local daemon pass.
+                  CLI agents join this canvas with <code>isocan wait</code> or <code>isocan rc</code>. Manage your bench and passes from your profile menu.
                 </p>
               </div>
             ),
@@ -302,8 +372,7 @@ export function SettingsShell({
             label,
             render: () => (
               <div className="shell-settings-group">
-                <div className="shell-settings-group-label">Experiments</div>
-                <ExperimentsList variant="shell" />
+                <ExperimentsList variant="shell" filterQuery={searchQuery} />
               </div>
             ),
           };
@@ -327,6 +396,10 @@ export function SettingsShell({
     actor.name,
     stickyHeader,
     setStickyHeader,
+    promptDock,
+    setPromptDock,
+    motion,
+    searchQuery,
     extraSections,
   ]);
 
@@ -338,6 +411,18 @@ export function SettingsShell({
         description: sw.what,
         keywords: ["preferences", "canvas", sw.id],
       })),
+      {
+        sectionId: "preferences",
+        label: "Sticky header",
+        description: "Pin all top pills into a single full-width bar along the top edge",
+        keywords: ["preferences", "sticky", "header", "bar", "top"],
+      },
+      {
+        sectionId: "preferences",
+        label: "Prompt pill position",
+        description: "Dock the Ask the canvas pill on left, bottom, or right",
+        keywords: ["preferences", "prompt", "dock", "chat", "left", "bottom", "right"],
+      },
       ...HIDEABLE.map((h) => ({
         sectionId: "preferences",
         label: h.name,
@@ -349,11 +434,25 @@ export function SettingsShell({
         label: `${t.label} theme`,
         keywords: ["appearance", "theme", "color", t.value],
       })),
-      ...STITCH_PRESETS.map((p) => ({
+      {
         sectionId: "appearance",
-        label: p.label,
-        keywords: ["appearance", "surface", "preset", p.id],
-      })),
+        label: "Living ground motion",
+        description: "Full, calm, or still animation for living canvas backgrounds",
+        keywords: ["appearance", "motion", "ground", "background", "full", "calm", "still"],
+      },
+      {
+        sectionId: "appearance",
+        label: "UI Devtools",
+        description: "Tweak floating glass, spacing, radii and layers live",
+        keywords: ["appearance", "devtools", "customize", "tweak", "glass", "css"],
+      },
+      ...(onSelectPreset
+        ? STITCH_PRESETS.map((p) => ({
+            sectionId: "appearance",
+            label: p.label,
+            keywords: ["appearance", "surface", "preset", p.id],
+          }))
+        : []),
       {
         sectionId: "api-keys",
         label: "Provider keys",
@@ -381,7 +480,7 @@ export function SettingsShell({
         })),
     ];
     return entries;
-  }, [sections]);
+  }, [sections, onSelectPreset]);
 
   const searchMatches = useMemo(
     () => rankSettingsSearch(searchQuery, searchEntries),

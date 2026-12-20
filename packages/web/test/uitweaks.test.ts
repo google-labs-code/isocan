@@ -25,6 +25,7 @@ import { UI_PIECES, findUiKnob, findUiPiece } from "@isocan/core/ui-tweaks";
 import { SHORTCUTS, keyFor } from "@isocan/core";
 import UiDevtools, { collectPieceGlowBoxes, defaultRangeOffset } from "../src/components/UiDevtools.tsx";
 import { canvasMenu, chromeMenu } from "../src/lib/menuentries.tsx";
+import { useUiStore } from "../src/stores/uiStore.ts";
 import {
   UI_TWEAKS_STORAGE_KEY,
   closeUiDevtools,
@@ -63,15 +64,13 @@ describe("UI Devtools doors and state", () => {
     expect(actions).toContain('id: "ui-devtools"');
     expect(actions).toContain('id: "ui-pick-piece"');
 
-    const canvasRows = canvasMenu({
+    const canvasArgs = {
       canvasId: "prj_acme",
       actor: { id: "usr_a", name: "Acme" },
       world: { x: 0, y: 0 },
       navigate: () => {},
-    });
-    expect(canvasRows.some((r) => "label" in r && r.label === "Customize UI…")).toBe(true);
-
-    const drawerRows = chromeMenu({
+    };
+    const drawerArgs = {
       canvasId: "prj_acme",
       filesOpen: false,
       agentsOpen: false,
@@ -87,13 +86,26 @@ describe("UI Devtools doors and state", () => {
       pickGround: () => {},
       cursor: null,
       setCursor: () => {},
-      anchor: "world",
+      anchor: "world" as const,
       toggleAnchor: () => {},
       openSwitcher: () => {},
       setTheme: () => {},
       toWorkbench: () => {},
-    });
-    expect(drawerRows.some((r) => "label" in r && r.label === "Customize UI…")).toBe(true);
+    };
+
+    // Off by default to keep menus calm.
+    useUiStore.setState({ experiments: [] });
+    expect(canvasMenu(canvasArgs).some((r) => "label" in r && r.label === "Customize UI…")).toBe(false);
+    expect(chromeMenu(drawerArgs).some((r) => "label" in r && r.label === "Customize UI…")).toBe(false);
+
+    // Restored when `ui.devtools` experiment is enabled.
+    useUiStore.setState({ experiments: ["ui.devtools"] });
+    try {
+      expect(canvasMenu(canvasArgs).some((r) => "label" in r && r.label === "Customize UI…")).toBe(true);
+      expect(chromeMenu(drawerArgs).some((r) => "label" in r && r.label === "Customize UI…")).toBe(true);
+    } finally {
+      useUiStore.setState({ experiments: [] });
+    }
   });
 
   it("keeps @isocan/core/ui-tweaks out of the eager entry chunk (loaded only by lazy UiDevtools)", () => {

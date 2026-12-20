@@ -189,8 +189,10 @@ export class Resampler {
       sum += this.carry[first]! * (Math.min(end, first + 1) - start);
       // Whole samples inside the window.
       for (let j = first + 1; j < last; j++) sum += this.carry[j]!;
-      // The sample the window closes on, by its covered fraction.
-      if (end > last) sum += this.carry[last]! * (end - last);
+      // The sample the window closes on, by its covered fraction — only when
+      // the window spans into a different sample (ratio < 1 can stay inside
+      // `first`, already covered above).
+      if (last > first && end > last) sum += this.carry[last]! * (end - last);
       const value = Math.max(-1, Math.min(1, sum / ratio));
       out.push(value < 0 ? value * 0x8000 : value * 0x7fff);
       this.position = end;

@@ -70,7 +70,8 @@ const ctx = { canvasId: "prj_acme", actor, world: { x: 0, y: 0 }, navigate: () =
 const item = (id: string, properties: Record<string, string>): Item =>
   ({ id, x: 0, y: 0, width: 390, height: 844, title: `Acme ${id}`, properties, currentVersionId: "ver_1", versions: [] }) as unknown as Item;
 const screen = (id: string) => item(id, { [FIDELITY_PROP]: "wireframe" });
-const actions = (entries: MenuEntry[]): MenuAction[] => entries.filter((e): e is MenuAction => !("separator" in e));
+const actions = (entries: MenuEntry[]): MenuAction[] =>
+  entries.flatMap((e) => ("separator" in e ? [] : [e, ...(e.submenu ? actions(e.submenu) : [])]));
 const styleRow = (entries: MenuEntry[]) => actions(entries).find((a) => a.label === "Style");
 
 describe("a module's rows in the item menu", () => {

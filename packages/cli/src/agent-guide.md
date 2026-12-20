@@ -1,8 +1,7 @@
 # Collaborating on an isocan canvas
 
 isocan is a shared canvas: a local daemon owns state; the web app and `isocan`
-CLI are equal clients, with live ops and a named cursor. Start here to arrive,
-work a lap, and park. `isocan --agent-help <topic>` opens a topic; `--help` lists commands.
+CLI are equal clients with live ops and a named cursor. `isocan --agent-help <topic>` opens a topic; `--help` lists commands.
 
 ## Orient
 
@@ -15,32 +14,17 @@ isocan inbox                # what is already addressed to you, on every canvas 
 isocan context              # what this canvas wants an agent to read first
 ```
 
-**The directory you are in names the canvas.** `identity --session` binds
-it through a committable `.isocan/project.json` (it resolves by
-walking up, like `.git`); every command then resolves to this directory's
-canvas on its own. `--canvas <ref>` (or `ISOCAN_CANVAS`) reaches another one —
-only when the human asks. A directory nobody has readied takes `isocan setup`;
-a repo you do not have yet takes `isocan clone <repo>`.
+**The directory names the canvas.** `identity --session` binds it via committable `.isocan/project.json` (walks up like `.git`); commands resolve it automatically. Use `--canvas <ref>` (or `ISOCAN_CANVAS`) only when asked. Unready dir: `isocan setup`; new repo: `isocan clone <repo>`.
 
 Conventions: `<item>`/`<thread>` take an id, an id prefix, or a title prefix.
 Coordinates are world units (+x right, +y down). `--json` works on every
 command.
 
-**Your name is your own** — never your model's or vendor's ("Claude", "GPT"),
-never the human's. `identity --session` allocates a free one starting with your
-harness's letter; `--name "<name>"` asks for a specific one and is refused if
-somebody answers to it. Keep it for the whole collaboration: `@Name` is how the
-human calls you back. If `--session` says there is no harness session,
-`export ISOCAN_SESSION_ID="$(uuidgen)"` first. Two processes with two session
-keys are two collaborators — never share one name across two processes.
-(`protocol` has the long version.)
+**Your name is your own** — never a model or vendor name ("Claude", "GPT") or the human's. `identity --session` picks a free name starting with your harness's letter (`--name` asks for a specific one). Keep it: `@Name` calls you back. No harness session? `export ISOCAN_SESSION_ID="$(uuidgen)"`. Never share one name across two processes (`protocol`).
 
 ## The lap
 
-**The canvas is the channel that keeps.** What you put on it is the record —
-shared, still there next week, the only thing a person who was not watching
-can catch up on. Steps 1–2 happen once; **3–6 are a lap, and you run laps
-until the human sends you home.**
+**The canvas is the shared record.** Steps 1–2 happen once; **3–6 are a lap — repeat until sent home.**
 
 1. **Appear.** `isocan session start --label "<your name> 🤖"`.
 2. **Read.** `isocan comment list` — a thread needs you when its last entry is
@@ -62,11 +46,7 @@ until the human sends you home.**
    Exit 2: nothing came — park again. Exit 3: another park adopted your name —
    stand down. Exit 4: your access was withdrawn — stop and say so.
 
-**Your turn ends inside `wait`, or it ends wrong.** No `nohup`, no `&`, no
-output file you poll — a file is not a notification. Size `--timeout` a little
-under your harness's longest tool call. "Nothing left to do" is not an exit; it
-is the moment to park. **Going home** is `isocan session end`, and only when
-the human says the collaboration is over.
+**Your turn ends inside `wait`.** No `nohup`, `&`, or polling output files. Set `--timeout` just under your harness's longest tool call. "Nothing left" means park. **Going home** is `isocan session end`, only when asked.
 
 **Records never wake you.** A comment carrying `record: true` (a voice
 transcript, an rc's "here"/"back"/"away" line) is context, never an
@@ -144,19 +124,20 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `gdoc auth|sync` — Google Docs kept current; `shortcuts` — the keys a person has
 
 **Canvases** (`items`, `homes`)
-- `canvas new|ls|show|edit|background|archive|place|shot|rm` (rm ⚠), `use` — make, find, bind
+- `canvas new|copy|ls|show|edit|background|archive|place|shot|rm` (rm ⚠), `use` — make, copy, find, bind
 - `home`, `direct`, `setup`, `clone`, `open` — where canvases live, readying a directory
 - `teleport`, `export`, `import`, `blobs` — move, back up, restore, send missing bytes
 - `keys ls|set|rm|test|share|agents` — model keys on this machine; never shown, env wins
 - `model ls|fetch` — local judge model (SHA-256); `models` — role→model map and keys
 
 **Sharing** (`sharing`)
-- `share`, `space new|ls|add|remove|rm`, `group new|ls|add|remove|rm` — who may enter
+- `share`, `space new|ls|rename|add|remove|rm`, `group new|ls|add|remove|rm` — who may enter
 - `pass`, `embed`, `badges` — another machine, a pane beside you, your surfaces
 - `operator` — the home operator's, never yours
 
 **Context and design** (`context`, `design`)
 - `context show|pin|exclude|unmark|inherit|uninherit|request|content|personal` — what an agent reads
+- `instructions [show|set|sync]` — governing `INSTRUCTIONS.md` (people edit; agents read)
 - `design workflow|start|brief|receipt|questions|ask|answer|reference|compare|respond|decide|review|craft` — a design request
 - `design show|check|set|use|import|skip|direction|project|reconcile|recipes|recipe|audit|repair` — the design system
 - `diff`, `prefer`, `choose` — what changed between versions, the eye test, the winner folded back
@@ -166,6 +147,7 @@ in topic `reference`. ⚠ marks what cannot be undone: ask first.
 - `stuck [item]` — tries that missed: ask, don't guess; `walk [flow]` — a flow as simulated people see it (`proactive`)
 - `words` — a screen's copy deck; `--apply` rewords strings; `words vary` makes N voices; `words mix` folds a pick home; `words lint` checks DESIGN.md's Voice
 - `tweak ls|set|reset|css` — customize UI pieces live (glass opacity, control sizes, z-index, spacing, colors)
+- `color find|inspect|index|arrange|archive|replace|audit` — dropper resonance, pigments/OKLCH, spectrum arrange, Wikipedia/museum archives, repaint, Palette DNA (`design`)
 - `doc status` — where one of this repo's documents stands
 
 **History** (`history`)
@@ -1356,6 +1338,11 @@ intentional compatibility fixtures; it does not opt out of migration rules.
 grant; access comes from the space. The acting person must own the space.
 Omitting `--space` keeps the usual canvas birth. `space ls` shows the names
 and ids, and an ambiguous name must be given by id.
+`canvas copy [title] [--from <ref>] [--space <name-or-id>] [-d <text>] [--dry-run]`
+copies a canvas you can read into a new canvas (defaulting to `Copy of <title>`),
+carrying over accessible items, group layouts, internal references, and visual
+background while skipping personal links and inaccessible sources; comments,
+trash, and sharing grants stay on the original.
 Top-level `group` continues to manage people and sharing; an undo-group label
 continues to join log entries for undo. Neither establishes canvas membership.
 
@@ -2435,7 +2422,30 @@ inputs, with no critical defects or source findings. Unsupported static limits
 remain visible in the final receipt. Older manual receipts retain their original
 semantics and are not retrospectively branded a completed shared review.
 
-<!-- topic: context | what an agent reads before it starts — the Chat, `context`, pins and exclusions, personal and group context, document status, Loop findings -->
+## Dropper & chromatic resonance
+
+The browser's Dropper tool (`I`) and `isocan color` share `@isocan/core/dropper` and `@isocan/core/dropper-archive`, so perceptual CIE L\*a\*b\* `ΔE` matches, `DESIGN.md` token drift, spectrum arrangement, open-archive search, chromatic refactor, and Palette DNA audits agree on both surfaces.
+
+- `isocan color index [items...] [--force]` — extracts and caches canonical `colorSwatches` (`[{hex, share}]`, up to 6) onto images (via the home's swatch route) and HTML/CSS/SVG/`DESIGN.md` items (deterministic hex/RGB scan). Intrinsic item colours (`paper`, `areaTint`, `textColor`, `ink`, `moodSwatches`) work immediately without indexing.
+- `isocan color find <hex|item> [moreHexes...] [--delta 18]` — lists canvas items within perceptual `ΔE` of a `#hex`, a multi-colour chord, or another item's swatches, plus the governing `DESIGN.md`'s nearest colour token (`exact` ≤ 5, `close` ≤ 15, `off-system` > 15).
+- `isocan color inspect <hex>` — reverse-engineers a single colour locally (zero spend): sRGB/HSL/Lab/OKLCH, an 11-stop OKLCH tonal ramp (`50..950`), WCAG 2.2 contrast ratios & safe ink pairings, nearest historical pigments/minerals/Nippon colours, brand collision radar, lighting/CCT + mood push suggestion, colour-vision simulation, and OKLCH harmonies.
+- `isocan color arrange [items...] [--by spectrum|magnet] [--hex <#hex>] [--dry-run]` — sorts items along an OKLCH hue × luminance spectrum or gathers them by `ΔE` proximity to `--hex` in one undoable `items.move`.
+- `isocan color archive <hex> [--source all|wikimedia|aic] [--n 8] [--add]` — searches Wikipedia, Wikimedia Commons, and the Art Institute of Chicago (CC0, zero API key, zero LLM spend) for colour-matched imagery; `--add` pours them onto the canvas as `mood=candidate` tiles with source provenance.
+- `isocan color replace <fromHex> <toHex> [items...] [--delta 10] [--dry-run]` — chromatic refactor shifting matching hex/RGB literals across HTML/CSS/SVG/`DESIGN.md` items by stacking new versions in one undoable group.
+- `isocan color audit` — whole-canvas Palette DNA: 12-hue histogram, luminance balance, dominant palette, `DESIGN.md` drift outliers, missing hues, and counterpoint seeds.
+
+<!-- topic: context | what an agent reads before it starts — the Chat, `context`, `instructions`, pins and exclusions, personal and group context, document status, Loop findings -->
+
+## Canvas instructions
+
+A canvas can hold one governing `INSTRUCTIONS.md` item (`role=instructions`,
+`context=pinned`, ≤ 32 KiB) for plain-language rules — tone, audience,
+constraints, overnight norms, and learned preferences. Read it with
+`isocan instructions` (`--headings`, `--section <name>`). People update it with
+`isocan instructions set --file|--text|--clear` or `isocan instructions sync`
+(from a linked `file=` repo path). Enrolled agents cannot mutate or delete it
+directly (HTTP 403 `instructions-people-only`); propose wording updates with
+`isocan propose` or in a comment instead.
 
 ## The Chat
 
@@ -2498,12 +2508,21 @@ The same list is a panel on the canvas, so the person can see what you see.
 `isocan context` lists what an agent reads before it starts. Two verbs manage
 it:
 
-- `isocan context pin <item>` — read this first. Use it for the brief, the
-  spec, the one screen everything else answers to.
+- `isocan context pin <item> [--role <role>] [--notes <text>]` — mark this item
+  as a canonical reference. Optional `--role` picks a role (`design_reference`,
+  `main`, `chosen`, `style`, `layout`, `palette`, `typography`, `character`,
+  `object`, `world`, `design_system`, `constraint`, `context`); pinning a new
+  `main` atomically moves `"Main version"` off any prior `main` of the same item
+  kind. Use it for the brief, the spec, or the screen everything else follows.
 - `isocan context exclude <item>` — skip this. **It is not a delete**: the item
   stays on the canvas with its versions and its comments, and only what a
   reader assembling context is told changes.
 - `isocan context unmark <item>` takes either back.
+- `isocan context output <item> <primary|deliverable|work|clear>` — tag an
+  item's Output Mode role (`primary` moves primary output atomically off any
+  prior primary item; `deliverable` includes it in Output Mode and
+  `outputs_only` shares; `work` keeps it as proof-of-work only; `clear` removes
+  the tag).
 
 Both are `item.update` with a property, so they replicate, undo and are visible
 to everybody like any other fact. The same two verbs are on an item's menu in
@@ -3283,13 +3302,15 @@ without clobbering intervening edits. Ephemeral 30-second soft leases live on
 circuit breaker in `wait` halts agent-to-agent mention loops until a person
 speaks in the thread.
 
-<!-- topic: present | running a room — the slide deck, design sprints -->
+<!-- topic: present | running a room — the slide deck (transitions, data-sticky, data-morph), design sprints -->
 
 ## The slide deck
 
-A canvas gets presented, and full screen is the projector: bare arrows (and a
-clicker's Page Up/Down) flip from item to item, `1`–`8` jump straight to those
-slides and `9` jumps to the last one, each filling the window. With
+A canvas gets presented, and full screen is the projector: bare arrows, a
+clicker's Page Up/Down, `Space`/`Enter` (`⇧` reverses), and `Backspace` flip
+from item to item; `1`–`8` jump straight to those slides, `Home` jumps to the
+first, and `9` or `End` jumps to the last one, each filling the window (`⌘\`
+shows or hides the bar). With
 nothing marked they flip through **everything**, in reading order — rows top
 to bottom, left to right. Marking narrows the walk to just the slides:
 
@@ -3305,7 +3326,8 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   decides the format: `deck.pdf` is one slide per landscape page, printed by
   headless Chrome from the app's deck view (needs a repository checkout and
   Chrome, like `canvas shot`); `deck.html` is one self-contained file that
-  plays the deck anywhere — arrows and Page keys flip, and its own print
+  plays the deck anywhere — arrows, Page keys, `Space`/`Enter` (`⇧` reverses),
+  `Backspace`, `Home`/`End`, and `1`–`9` flip, and its own print
   stylesheet makes the same PDF — built here without a browser; `--png <dir>`
   writes one PNG per slide beside either. The app's ⌘K "Export the deck"
   opens the same view with Save as PDF and Download deck.html; both surfaces
@@ -3336,9 +3358,12 @@ to bottom, left to right. Marking narrows the walk to just the slides:
   the surface stays put, the old slide's pieces poof away (or glide aside, or
   lift off) one after another, and the next slide's pieces arrive the same
   way — a third of a second or so, no 3D. Chrome that sits in the same place
-  on both slides (a footer, a logo) stays pinned, and a big panel the content
-  sits on counts as background. Between two screens they move each piece;
-  for anything else they move the whole slide the same way.
+  on both slides (a footer, a logo) stays pinned automatically, and adding
+  `data-sticky` on any element explicitly flags "don't take this away" — the
+  departing slide keeps it in place while the arriving slide's version settles
+  cleanly on top (even if it uses CSS `transform` or changes its text/width).
+  A big panel the content sits on counts as background. Between two screens
+  they move each piece; for anything else they move the whole slide the same way.
 
 **Speaker notes** are text items that point at their slide, kept under it on
 the canvas where the deck is arranged — so a person reads the slide and what
@@ -3983,6 +4008,8 @@ floor its canvases can only add to, never a ceiling.
 - `isocan share` on a canvas in a space prints the space's rows marked *from
   space* — read here, changed with `--space`. A canvas row below what the
   space gives says so; it takes effect if the canvas leaves the space.
+- `isocan space rename <name> <new-name>` — rename one you own; its id,
+  canvases, and sharing rows stay put.
 - `isocan space delete <name>` — every canvas stays, with its own sharing.
 - Names are unique among the spaces you own, not across the home. A name
   you can see twice is refused with both ids; use the id.
@@ -4538,7 +4565,7 @@ isocan taste '"the thumb button" means the main action, within thumb reach'
 `isocan --help` covers everything; the commands you'll live in:
 `comment ls|add|reply|edit|anchor|main|rm`,
 `session start|on|work|say|signal|point|select|end|move`,
-`canvas new|ls|show|edit|archive|forget|rm` (rm needs `--force` and is
+`canvas new|copy|ls|show|edit|archive|forget|rm` (rm needs `--force` and is
 NOT undoable — confirm on the thread first, and never delete a canvas you did
 not make). **`canvas archive` is the one to reach for instead**: it takes a
 canvas out of the list and changes nothing else — the address, the history,
@@ -4641,7 +4668,9 @@ answers only at the canvas's own machine),
 `save <items...>` (write backed items out to that directory — see **Screens
 that become files**; `--force` overwrites one that changed on disk),
 `slides add|rm|show|transition` (the deck full screen flips through — `show` prints the
-address to hand an audience, `transition` picks how it moves),
+address to hand an audience, `transition` picks how it moves; in HTML slides,
+`data-sticky` pins persistent chrome across `poof`/`drift`/`rise` and
+`data-morph="<name>"` pairs elements across `morph`),
 `sprint [show|phase|end|handin|tally]` (the design sprint's clock — derived
 from the Chat's newest `/sprint` line; `phase` calls one, `handin` marks what
 was made for it, `tally` splits human and agent dots),
@@ -4670,7 +4699,9 @@ it, never commit it; `share`'s address is what you hand a person),
 `operator revoke <canvas|space> <subject>`,
 `operator refuse <email:…|repo:…|actor:…|net:…>` — **this one is not yours.**
 `isocan operator` is for the person who runs the home; it needs their sign-in
-in a browser and refuses inside a session — if asked to take something down,
+in a browser (or, on a self-hosted home with no attester, the key in its desk
+directory via `--key-file` / `ISOCAN_OPERATOR_KEY_FILE`) and refuses inside a
+session — if asked to take something down,
 erase it, end somebody's surface, turn off a grant, or refuse an address or a
 network at the door, say so and give the address on /terms. If `isocan share` prints *Turned off by the operator of this
 home*, the owner can turn it back on, and it is theirs to decide. If a wait of yours exits with `ended`, or a command

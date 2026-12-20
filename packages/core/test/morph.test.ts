@@ -30,8 +30,9 @@ const piece = (over: Partial<MorphPiece>): MorphPiece => ({
 const scene = (pieces: MorphPiece[]): MorphScene => ({ w: 1280, h: 800, pieces: pieces.map((p, i) => ({ ...p, i })) });
 
 /** Parse `matrix(s,0,0,s,e,f)`. */
-const m = (t: string) => {
-  const [s, , , , e, f] = t.slice(7, -1).split(",").map(Number);
+const m = (t: string | undefined) => {
+  expect(t).toBeDefined();
+  const [s, , , , e, f] = t!.slice(7, -1).split(",").map(Number);
   return { s: s!, e: e!, f: f! };
 };
 
@@ -112,7 +113,7 @@ describe("morphPlan", () => {
   });
 
   /** A track's page map p → s·p + t, from its CSS and its top-left origin. */
-  const pageMap = (t: string, ox: number, oy: number) => {
+  const pageMap = (t: string | undefined, ox: number, oy: number) => {
     const { s, e, f } = m(t);
     return { s, tx: e + (1 - s) * ox, ty: f + (1 - s) * oy };
   };
@@ -219,8 +220,11 @@ describe("pieceSwapPlan", () => {
       expect(leaving.every((t) => t.frames[0]!.opacity === 1 && t.frames[1]!.opacity === 0)).toBe(true);
       const arriving = plan.in.tracks.filter((t) => t.duration !== undefined);
       expect(arriving.every((t) => t.frames[0]!.opacity === 0 && t.frames[1]!.opacity === 1)).toBe(true);
-      // The arrivals start after the departures are under way.
-      expect(Math.min(...arriving.map((t) => t.delay!))).toBeGreaterThan(0);
+      // Departing pieces finish clearing before arriving pieces begin so old
+      // and new text never overlap mid-swap.
+      const maxOutEnd = Math.max(...leaving.map((t) => (t.delay ?? 0) + t.duration!));
+      const minInStart = Math.min(...arriving.map((t) => t.delay!));
+      expect(minInStart).toBeGreaterThanOrEqual(maxOutEnd);
       // And both land at rest: the last frame is the identity.
       expect(arriving.every((t) => t.frames[1]!.transform === "translate3d(0px,0px,0) scale(1)")).toBe(true);
     });
@@ -239,5 +243,100 @@ describe("pieceSwapPlan", () => {
     expect(next.out.tracks.find((t) => t.i === 1)!.frames[1]!.transform).toContain("translate3d(-32px");
     expect(prev.out.tracks.find((t) => t.i === 1)!.frames[1]!.transform).toContain("translate3d(32px");
     expect(pieceSwapPlan("rise", a, b, "next").in.tracks.find((t) => t.i === 1)!.frames[0]!.transform).toContain("22px");
+  });
+
+  it("keeps data-sticky pieces pinned on out and settles them on top on in without clobbering transform", () => {
+    const sA = scene([
+      piece({ kind: "box", tag: "nav", key: "rail", sticky: true, x: 24, y: 120, w: 64, h: 480 }),
+      piece({ kind: "box", tag: "footer", key: "bar", sticky: true, x: 400, y: 740, w: 360, h: 40 }),
+      piece({ text: "Slide 1", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const sB = scene([
+      piece({ kind: "box", tag: "nav", key: "rail", sticky: true, x: 24, y: 120, w: 64, h: 480 }),
+      // Different size & position on slide B — still stays sticky because author flagged data-sticky.
+      piece({ kind: "box", tag: "footer", key: "bar", sticky: true, x: 350, y: 740, w: 460, h: 40 }),
+      piece({ text: "Slide 2", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    for (const kind of ["poof", "drift", "rise"] as const) {
+      const plan = pieceSwapPlan(kind, sA, sB, "next", 460);
+      for (const idx of [0, 1]) {
+        const outTrack = plan.out.tracks.find((t) => t.i === idx)!;
+        expect(outTrack.delay).toBeUndefined();
+        expect(outTrack.frames).toEqual([
+          { offset: 0, opacity: 1 },
+          { offset: 1, opacity: 1 },
+        ]);
+        const inTrack = plan.in.tracks.find((t) => t.i === idx)!;
+        expect(inTrack.delay).toBeUndefined();
+        expect(inTrack.frames.map((f) => f.opacity)).toEqual(plan.in.ground.map((f) => f.opacity));
+        expect(inTrack.frames.every((f) => f.transform === undefined)).toBe(true);
+      }
+      // Regular content still moves normally.
+      const outBody = plan.out.tracks.find((t) => t.i === 2)!;
+      const inBody = plan.in.tracks.find((t) => t.i === 2)!;
+      expect(outBody.duration).toBeGreaterThan(0);
+      expect(inBody.duration).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps large (>45% viewport) data-sticky boxes sticky without clobbering transform", () => {
+    const sA = scene([
+      piece({ kind: "box", tag: "div", key: "frame", sticky: true, x: 20, y: 20, w: 1000, h: 700 }),
+      piece({ text: "Slide A", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const sB = scene([
+      piece({ kind: "box", tag: "div", key: "frame", sticky: true, x: 20, y: 20, w: 1000, h: 700 }),
+      piece({ text: "Slide B", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const plan = pieceSwapPlan("rise", sA, sB, "next", 460);
+    const outFrame = plan.out.tracks.find((t) => t.i === 0)!;
+    const inFrame = plan.in.tracks.find((t) => t.i === 0)!;
+    expect(outFrame.frames).toEqual([
+      { offset: 0, opacity: 1 },
+      { offset: 1, opacity: 1 },
+    ]);
+    expect(inFrame.frames.every((f) => f.transform === undefined)).toBe(true);
+    expect(inFrame.frames.map((f) => f.opacity)).toEqual(plan.in.ground.map((f) => f.opacity));
+  });
+
+  it("morphPlan keeps sticky pieces unpaired and transform-free, including synthetic children", () => {
+    const sA = scene([
+      piece({ kind: "box", tag: "nav", key: "rail", sticky: true, x: 24, y: 120, w: 64, h: 480 }),
+      piece({ parent: 0, text: "Badge", x: 30, y: 130, w: 40, h: 20 }),
+      piece({ text: "Title", x: 140, y: 120, w: 400, h: 60 }),
+    ]);
+    const sB = scene([
+      piece({ kind: "box", tag: "nav", key: "rail", sticky: true, x: 24, y: 120, w: 64, h: 480 }),
+      // Non-sticky box sharing the same key must not pair with slide A's sticky nav.
+      piece({ kind: "box", tag: "nav", key: "rail", x: 900, y: 120, w: 64, h: 480 }),
+      piece({ text: "Title", x: 400, y: 300, w: 400, h: 60 }),
+    ]);
+    const plan = morphPlan(sA, sB, "next");
+    const outSticky = plan.out.tracks.find((t) => t.i === 0)!;
+    const inSticky = plan.in.tracks.find((t) => t.i === 0)!;
+    expect(outSticky.frames.every((f) => f.transform === undefined)).toBe(true);
+    expect(inSticky.frames.every((f) => f.transform === undefined)).toBe(true);
+    expect(outSticky.frames.map((f) => f.opacity)).toEqual(plan.out.ground.map((f) => f.opacity));
+    expect(inSticky.frames.map((f) => f.opacity)).toEqual(plan.in.ground.map((f) => f.opacity));
+    // Unpaired non-sticky box on slide B arrives at opacity 0 rather than morphing from sticky nav.
+    const inOtherBox = plan.in.tracks.find((t) => t.i === 1)!;
+    expect(inOtherBox.frames[0]!.opacity).toBe(0);
+    // Synthetic child of a sticky parent still gets finite opacity and a valid transform.
+    const syntheticChild = plan.out.tracks.find((t) => t.i === 1)!;
+    expect(syntheticChild.frames.every((f) => Number.isFinite(f.opacity) && typeof f.transform === "string")).toBe(true);
+  });
+
+  it("sceneFromMessage preserves boolean sticky flags and drops non-boolean values", () => {
+    const parsed = sceneFromMessage({
+      type: "isocan:morph:scene",
+      w: 1280,
+      h: 800,
+      pieces: [
+        { i: 0, parent: -1, kind: "box", tag: "nav", sticky: true, x: 10, y: 10, w: 50, h: 300 },
+        { i: 1, parent: -1, kind: "box", tag: "div", sticky: "yes", x: 100, y: 10, w: 50, h: 50 },
+      ],
+    });
+    expect(parsed?.pieces[0]?.sticky).toBe(true);
+    expect(parsed?.pieces[1]?.sticky).toBeUndefined();
   });
 });

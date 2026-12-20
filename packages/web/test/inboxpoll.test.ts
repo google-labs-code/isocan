@@ -74,11 +74,11 @@ describe("the one visible-tab inbox poll", () => {
   it("offers exactly the actions home and lens can execute, even with stale canvas selection", () => {
     useUiStore.setState({ experiments: [] });
     const off = availableActions({ canvasId: null, actor: { id: "u", name: "Acme" }, selection: ["stale-item"], navigate: () => {} });
-    expect(off.map((action) => action.id)).toEqual(["switch-canvas", "open-canvases", "open-public"]);
+    expect(off.map((action) => action.id)).toEqual(["theme", "open-settings", "switch-canvas", "open-canvases", "open-public", "open-help"]);
     useUiStore.setState({ experiments: ["lens"] });
     try {
       const on = availableActions({ canvasId: null, actor: { id: "u", name: "Acme" }, selection: ["stale-item"], navigate: () => {} });
-      expect(on.map((action) => action.id)).toEqual(["open-lens", "switch-canvas", "open-canvases", "open-public"]);
+      expect(on.map((action) => action.id)).toEqual(["theme", "open-settings", "open-lens", "switch-canvas", "open-canvases", "open-public", "open-help"]);
     } finally {
       useUiStore.setState({ experiments: [] });
     }

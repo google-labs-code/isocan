@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -347,5 +347,148 @@ describe("pruned versions", () => {
     expect(await blobStatus(liveHash)).toBe(404);
     expect(await blobStatus(oldHash)).toBe(404);
     expect(await blobStatus(newHash)).toBe(200);
+  });
+});
+
+describe("stale runtime and concurrent writer safety", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function postTo(targetBase: string, url: string, body: unknown, headers: Record<string, string>) {
+    const res = await fetch(`${targetBase}${url}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  }
+
+  async function uploadTo(targetBase: string, content: string, filename: string, headers: Record<string, string>): Promise<string> {
+    const res = await fetch(`${targetBase}/api/projects/prj_1/blobs`, {
+      method: "POST",
+      headers: { "Content-Type": "text/markdown", "X-Isocan-Filename": filename, ...headers },
+      body: content,
+    });
+    const { blobHash } = (await res.json()) as { blobHash: string };
+    return blobHash;
+  }
+
+  it("reloads a stale cached runtime before sweeping so blobs written by another instance survive", async () => {
+    const { liveHash } = await seed();
+    const behind: Array<{ canvasId: string; cached: number; tip: number }> = [];
+    const off = daemon.engine.onBehind((canvasId, cached, tip) => behind.push({ canvasId, cached, tip }));
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // Simulate a second revision writing to the same backing store while
+    // `daemon` keeps its older cached runtime for `prj_1`.
+    const peer = await startDaemon({ port: 0, home });
+    try {
+      const peerBase = baseOf(peer);
+      const newerHash = await uploadTo(peerBase, "# v2 from newer revision\n", "acme.md", badge.headers);
+      const orphanHash = await uploadTo(peerBase, "# genuine orphan\n", "orphan.md", badge.headers);
+      const added = await postTo(
+        peerBase,
+        "/api/ops",
+        {
+          canvasId: "prj_1",
+          actor: alice,
+          op: {
+            type: "item.addVersion",
+            itemId: "itm_live",
+            version: { id: "ver_2", blobHash: newerHash, mimeType: "text/markdown", filename: "acme.md", size: 25 },
+          },
+        },
+        badge.headers,
+      );
+      expect(added.status).toBe(200);
+
+      // Dry run must also reload and never report the newer blob as garbage.
+      const dry = await gc({ dryRun: true, graceMs: 0 });
+      expect(dry.reachableBlobs).toBe(2);
+      expect(dry.sweptBlobs).toBe(1);
+      expect(behind).toHaveLength(1);
+      expect(behind[0]!.canvasId).toBe("prj_1");
+      expect(behind[0]!.tip).toBeGreaterThan(behind[0]!.cached);
+
+      // Real sweep keeps both live blobs and removes only the genuine orphan.
+      const swept = await gc({ graceMs: 0 });
+      expect(swept.reachableBlobs).toBe(2);
+      expect(swept.sweptBlobs).toBe(1);
+      expect(await blobStatus(liveHash)).toBe(200);
+      expect(await blobStatus(newerHash)).toBe(200);
+      expect(await blobStatus(orphanHash)).toBe(404);
+      expect(errSpy).toHaveBeenCalled();
+    } finally {
+      off();
+      await peer.close();
+    }
+  });
+
+  it("aborts sweep and compaction when another writer advances the store during listBlobs", async () => {
+    const { liveHash } = await seed();
+    // Upload an unreferenced blob first; another instance will attach it while
+    // `daemon.engine.gc` is awaiting `store.listBlobs`.
+    const racedHash = await uploadBlob("# attached mid-sweep\n", "raced.md");
+    const peer = await startDaemon({ port: 0, home });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const deleteSpy = vi.spyOn(daemon.store, "deleteBlobs");
+    const compactSpy = vi.spyOn(daemon.store, "compactOplog");
+    const origList = daemon.store.listBlobs.bind(daemon.store);
+    let injected = false;
+    vi.spyOn(daemon.store, "listBlobs").mockImplementation(async (id) => {
+      const listing = await origList(id);
+      if (!injected && id === "prj_1") {
+        injected = true;
+        const added = await postTo(
+          baseOf(peer),
+          "/api/ops",
+          {
+            canvasId: "prj_1",
+            actor: alice,
+            op: {
+              type: "item.addVersion",
+              itemId: "itm_live",
+              version: { id: "ver_raced", blobHash: racedHash, mimeType: "text/markdown", filename: "raced.md", size: 21 },
+            },
+          },
+          badge.headers,
+        );
+        expect(added.status).toBe(200);
+      }
+      return listing;
+    });
+
+    try {
+      const report = await gc({ graceMs: 0, keepOps: 0 });
+      expect(report.sweptBlobs).toBe(0);
+      expect(report.sweptBytes).toBe(0);
+      expect(report.droppedEntries).toBe(0);
+      expect(deleteSpy).not.toHaveBeenCalled();
+      expect(compactSpy).not.toHaveBeenCalled();
+      expect(await blobStatus(liveHash)).toBe(200);
+      expect(await blobStatus(racedHash)).toBe(200);
+      expect(warnSpy).toHaveBeenCalled();
+    } finally {
+      await peer.close();
+    }
+  });
+
+  it("fails closed without deleting blobs when tipSeq returns null or throws", async () => {
+    await seed();
+    const orphanHash = await uploadBlob("# orphan\n", "orphan.md");
+    const deleteSpy = vi.spyOn(daemon.store, "deleteBlobs");
+    const compactSpy = vi.spyOn(daemon.store, "compactOplog");
+
+    const tipSpy = vi.spyOn(daemon.store, "tipSeq").mockRejectedValueOnce(new Error("store unavailable"));
+    await expect(daemon.engine.gc("prj_1", { graceMs: 0, keepOps: 0 })).rejects.toThrow("store unavailable");
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(compactSpy).not.toHaveBeenCalled();
+
+    tipSpy.mockResolvedValueOnce(null);
+    await expect(daemon.engine.gc("prj_1", { graceMs: 0, keepOps: 0 })).rejects.toThrow();
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(compactSpy).not.toHaveBeenCalled();
+    expect(await blobStatus(orphanHash)).toBe(200);
   });
 });

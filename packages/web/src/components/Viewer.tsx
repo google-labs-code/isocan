@@ -14,17 +14,24 @@
  * limitations under the License.
  */
 
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { deckJump, deckTransitionOf, sourceOf, deck, deckStep, isDesignSystem, isTextItem, itemPath, isFramedItem, visualFaceOf, type Item } from "@isocan/core";
+import { deckTransitionOf, sourceOf, deck, deckForItem, deckStep, isDesignSystem, isTextItem, itemPath, isFramedItem, visualFaceOf, type Item } from "@isocan/core";
 import { connectToCanvas, disconnect, useCanvasStore } from "../stores/canvasStore.ts";
 import { VersionContent } from "./ItemView.tsx";
 import { KindIcon } from "./KindIcon.tsx";
-import { MorphStage } from "./MorphStage.tsx";
+import { LazyMorphStage } from "./LazyMorphStage.tsx";
 import { iconKindFor } from "../lib/kinds.ts";
-import { isTyping } from "../lib/keys.ts";
-import { FLIP_NEXT, FLIP_PREV, REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
-import { slideDigitFromKey } from "../lib/presenting.ts";
+import { REST_AFTER_MS, flipTo, framingOf, useTransitionsOn } from "../lib/deckflip.ts";
+import {
+  TOP_MODAL_OVERLAY_SELECTOR,
+  blurBarFocus,
+  chromeToggleFromKey,
+  deckTurnTarget,
+  hasVisibleOverlay,
+  slideKeyAction,
+  watchPresentingKeyboard,
+} from "../lib/presenting.ts";
 
 import { usePhone } from "../lib/phone.ts";
 import { useTouchNavigation } from "../lib/touchnavigation.ts";
@@ -75,6 +82,15 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   const takenDown = useCanvasStore((s) => s.takenDown);
   const ended = useCanvasStore((s) => s.ended);
   const refusedHere = useCanvasStore((s) => s.refusedHere);
+  const terminal =
+    connection === "refused" ||
+    connection === "withdrawn" ||
+    connection === "gone" ||
+    connection === "taken-down" ||
+    connection === "ended" ||
+    connection === "refused-here" ||
+    connection === "upgrade-required" ||
+    connection === "absent";
 
   // The stranger path connects here (no actor — nobody to announce); the
   // CanvasPage path arrives already connected, and reconnecting would drop a
@@ -95,6 +111,7 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   }, [canvas, itemId, canvasId, navigate]);
 
   useEffect(() => {
+    if (terminal) return;
     const turnTo = (next: Item, forward: boolean) => {
       const now = useCanvasStore.getState().canvas;
       if (!now) return;
@@ -108,58 +125,73 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
       );
     };
     function onKey(e: KeyboardEvent) {
-      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-      const digit = slideDigitFromKey(e);
-      if (digit !== null) {
-        e.preventDefault();
-        if (e.repeat) return;
-        const now = useCanvasStore.getState().canvas;
-        const jump = now ? deckJump(now, itemId, digit) : null;
-        if (jump) turnTo(jump.item, jump.forward);
-        return;
-      }
-      if (!FLIP_NEXT.has(e.key) && !FLIP_PREV.has(e.key)) return;
-      if (isTyping(e.target)) return;
+      const action = slideKeyAction(e);
+      if (!action) return;
       e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat && !action.repeatable) return;
       const now = useCanvasStore.getState().canvas;
-      if (!now || !itemId) return;
-      const forward = FLIP_NEXT.has(e.key);
-      const next = deckStep(now, itemId, forward ? 1 : -1);
-      if (!next) return; // the deck's edge: stay put rather than wrap
-      turnTo(next, forward);
+      const move = now ? deckTurnTarget(now, itemId, action) : null;
+      if (move) turnTo(move.item, move.forward);
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   });
 
+  useEffect(() => {
+    if (terminal) return;
+    return watchPresentingKeyboard(window, document);
+  }, [terminal]);
+
   // FullScreen's resting chrome, same rhythm and same honesty: pointer
   // movement is the signal somebody wants the bar; a key press is the act of
-  // presenting and must not blink it back.
+  // presenting and must not blink it back. `⌘\` toggles the bar on/off.
   const [resting, setResting] = useState(false);
+  const wakeChrome = useRef<() => void>(() => {});
   useEffect(() => {
-    let timer = window.setTimeout(() => setResting(true), REST_AFTER_MS);
+    if (terminal) return;
+    let restingNow = false;
+    let timer = 0;
+    const rest = () => {
+      clearTimeout(timer);
+      restingNow = true;
+      setResting(true);
+    };
     const wake = () => {
+      restingNow = false;
       setResting(false);
       clearTimeout(timer);
-      timer = window.setTimeout(() => setResting(true), REST_AFTER_MS);
+      timer = window.setTimeout(rest, REST_AFTER_MS);
     };
+    timer = window.setTimeout(rest, REST_AFTER_MS);
+    const toggleChrome = (event: KeyboardEvent) => {
+      if (!chromeToggleFromKey(event)) return;
+      if (hasVisibleOverlay(document, TOP_MODAL_OVERLAY_SELECTOR)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat) return;
+      if (restingNow) {
+        wake();
+        clearTimeout(timer);
+      } else {
+        blurBarFocus(document);
+        rest();
+      }
+    };
+    wakeChrome.current = wake;
     window.addEventListener("pointermove", wake, { passive: true });
+    window.addEventListener("focusin", wake);
+    window.addEventListener("keydown", toggleChrome, true);
     return () => {
+      wakeChrome.current = () => {};
       clearTimeout(timer);
       window.removeEventListener("pointermove", wake);
+      window.removeEventListener("focusin", wake);
+      window.removeEventListener("keydown", toggleChrome, true);
     };
-  }, []);
+  }, [terminal]);
 
-  if (
-    connection === "refused" ||
-    connection === "withdrawn" ||
-    connection === "gone" ||
-    connection === "taken-down" ||
-    connection === "ended" ||
-    connection === "refused-here" ||
-    connection === "upgrade-required" ||
-    connection === "absent"
-  ) {
+  if (terminal) {
     return (
       <div className="page-note">
         {connection === "upgrade-required"
@@ -194,7 +226,7 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
   const current = item
     ? (item.versions.find((v) => v.id === item.currentVersionId) ?? item.versions[0])
     : null;
-  const slides = canvas ? deck(canvas) : [];
+  const slides = canvas ? deckForItem(canvas, itemId) : [];
   const at = item ? slides.findIndex((s) => s.id === item.id) : -1;
 
   return (
@@ -227,9 +259,17 @@ export function Viewer({ canvasId, itemId }: { canvasId: string; itemId: string 
         )}
       </div>
       </>}
+      {!phone && resting && (
+        <div
+          className="fs-wake"
+          aria-hidden="true"
+          onPointerEnter={() => wakeChrome.current()}
+          onPointerMove={() => wakeChrome.current()}
+        />
+      )}
       {/* The morph's twins (MorphStage), before the stage so they paint
           beneath the live slide until a morph raises them. */}
-      {!phone && itemId && <MorphStage canvasId={canvasId} itemId={itemId} />}
+      {!phone && itemId && <LazyMorphStage canvasId={canvasId} itemId={itemId} />}
       <div className="fullscreen-stage" {...gestures}>
         {!canvas ? (
           <div className="page-note">Finding the presentation…</div>

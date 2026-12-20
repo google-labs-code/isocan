@@ -1,0 +1,148 @@
+#!/bin/sh
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+# **Stamp agent-authored commits without asking anyone to remember.**
+#
+# When `ANTIGRAVITY_AGENT` is `1` or `true`, appends missing `TAG=agy` and
+# `CONV=$ANTIGRAVITY_CONVERSATION_ID` trailers at the bottom of the commit
+# message (before trailing `#` comments and git scissors lines). Human commits
+# exit 0 immediately with zero extra forks. Merge commits, active rebases, and
+# empty/comment-only messages are left untouched.
+#
+# Installed by `node scripts/install-hooks.mjs` (`npm run hooks`).
+# Opt out per command or shell with `ISOCAN_NO_AUTO_TAG=1` or `NO_AUTO_TAG=1`.
+# Always fails open (exits 0) so attribution can never block a commit.
+set -u
+
+case "${NO_AUTO_TAG:-}" in
+  1|[Tt][Rr][Uu][Ee]) exit 0 ;;
+esac
+case "${ISOCAN_NO_AUTO_TAG:-}" in
+  1|[Tt][Rr][Uu][Ee]) exit 0 ;;
+esac
+
+case "${ANTIGRAVITY_AGENT:-}" in
+  1|[Tt][Rr][Uu][Ee]) ;;
+  *) exit 0 ;;
+esac
+
+msg_file="${1:-}"
+source="${2:-}"
+[ -n "$msg_file" ] && [ -f "$msg_file" ] || exit 0
+[ "$source" = "merge" ] && exit 0
+
+git_dir=$(git rev-parse --git-dir 2>/dev/null || true)
+if [ -n "$git_dir" ] && { [ -d "$git_dir/rebase-merge" ] || [ -d "$git_dir/rebase-apply" ]; }; then
+  exit 0
+fi
+
+command -v node >/dev/null 2>&1 || exit 0
+
+node --input-type=module - "$msg_file" <<'EOF' || exit 0
+import fs from "node:fs";
+
+try {
+  const msgFile = process.argv[2];
+  if (!msgFile) process.exit(0);
+
+  const raw = fs.readFileSync(msgFile, "utf8");
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const normalized = raw.replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+
+  const scissorsIdx = lines.findIndex((line) => /^# -+ >8 -+$/.test(line));
+  let splitIdx = scissorsIdx === -1 ? lines.length : scissorsIdx;
+  while (splitIdx > 0 && (lines[splitIdx - 1].startsWith("#") || lines[splitIdx - 1].trim() === "")) {
+    splitIdx -= 1;
+  }
+
+  const bodyLines = lines.slice(0, splitIdx);
+  if (!bodyLines.some((line) => line.trim() !== "" && !line.startsWith("#"))) {
+    process.exit(0);
+  }
+
+  const suffixLines = lines.slice(splitIdx);
+  const trailingSuffix = suffixLines.some((line) => line.startsWith("#")) ? suffixLines : [];
+
+  let fence = null;
+  let hasAgyTag = false;
+  let hasConv = false;
+  for (const line of bodyLines) {
+    const trimmed = line.trim();
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fence) {
+        if (marker[0] !== "`" || !trimmed.slice(marker.length).includes("`")) {
+          fence = { ch: marker[0], len: marker.length };
+          continue;
+        }
+      } else if (
+        marker[0] === fence.ch &&
+        marker.length >= fence.len &&
+        trimmed.slice(marker.length).trim() === ""
+      ) {
+        fence = null;
+        continue;
+      }
+    }
+    if (fence || line.startsWith("#")) continue;
+
+    const tagMatch = /^TAG\s*=\s*(.+)$/i.exec(trimmed);
+    if (tagMatch) {
+      const tokens = tagMatch[1]
+        .split(",")
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      if (tokens.includes("agy")) hasAgyTag = true;
+    }
+    if (/^CONV\s*=\s*\S+/i.test(trimmed)) {
+      hasConv = true;
+    }
+  }
+
+  const rawConv = (process.env.ANTIGRAVITY_CONVERSATION_ID ?? "").trim();
+  const convId = /^[A-Za-z0-9._-]+$/.test(rawConv) ? rawConv : "";
+  const toAppend = [];
+  if (!hasAgyTag) toAppend.push("TAG=agy");
+  if (!hasConv && convId) toAppend.push(`CONV=${convId}`);
+  if (toAppend.length === 0) process.exit(0);
+
+  let lastBlankIdx = -1;
+  for (let i = bodyLines.length - 1; i >= 0; i -= 1) {
+    if (bodyLines[i].trim() === "") {
+      lastBlankIdx = i;
+      break;
+    }
+  }
+  const trailerLinePattern =
+    /^(?:(?:BUG|FIXED|TAG|AGENT|CONV|CONVERSATION|AGENT_SESSION|ORIGINAL_AUTHOR)=\s*\S.*|(?:Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Reported-by|Tested-by|Suggested-by|Helped-by|Change-Id|Fixes|Closes|Resolves|Refs|Cc):\s*\S.*)$/i;
+  const lastParagraph =
+    lastBlankIdx === -1
+      ? []
+      : bodyLines.slice(lastBlankIdx + 1).filter((line) => !line.startsWith("#"));
+  const isTrailer =
+    !fence &&
+    lastParagraph.length > 0 &&
+    lastParagraph.every((line) => trailerLinePattern.test(line.trim()));
+
+  const nextLines = [...bodyLines, ...(isTrailer ? [] : [""]), ...toAppend, ...trailingSuffix];
+  fs.writeFileSync(msgFile, nextLines.join(eol) + eol, "utf8");
+} catch {
+  // Fail open so attribution never blocks a commit.
+}
+EOF
+exit 0

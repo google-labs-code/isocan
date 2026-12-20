@@ -21,6 +21,7 @@ import { INSTALL_SPEC } from "./address.ts";
 import type { Capability } from "./grants.ts";
 import type { ActorColors, ActorJoins, ActorNames } from "./identity.ts";
 import type { Actor, Canvas, CanvasContents } from "./model.ts";
+import type { Paper } from "./textnode.ts";
 import type { ListenEntry } from "./inbox.ts";
 import type { ModuleManifest } from "./modules.ts";
 import type { NewsDay } from "./whatsnew.ts";
@@ -1060,6 +1061,29 @@ export interface CanvasSnapshotResponse {
    * Absent means edit. */
   capability?: Capability;
 }
+
+/** One normalized 16:10 miniature block for a Home canvas card preview. */
+export interface CanvasThumbBlock {
+  id: string;
+  kind: string;
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+  title: string;
+  blobHash: string | null;
+  paper?: Paper | null;
+}
+
+/** Lightweight preview returned by `GET /api/projects/:id/thumb`. */
+export interface CanvasThumbResponse {
+  lastSeq: number;
+  blocks: CanvasThumbBlock[];
+}
+
+/** Route for a lightweight miniature preview without hydrating full canvas state. */
+export const canvasThumbRoute = (canvasId: string): string =>
+  `/api/projects/${encodeURIComponent(canvasId)}/thumb`;
 
 /**
  * Which copy of isocan is this, and how old is it?

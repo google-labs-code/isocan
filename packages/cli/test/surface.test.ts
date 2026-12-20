@@ -133,6 +133,9 @@ function registeredCommands(): string[] {
     path.join(repo, "packages/cli/src/bench.ts"),
     path.join(repo, "packages/cli/src/operator.ts"),
     path.join(repo, "packages/cli/src/tweak.ts"),
+    path.join(repo, "packages/cli/src/instructions.ts"),
+    path.join(repo, "packages/cli/src/wait-cmd.ts"),
+    path.join(repo, "packages/cli/src/rc-cmd.ts"),
     path.join(repo, "packages/cli/src/jobs.ts"),
     ...moduleDirs().map((dir) => path.join(dir, "src/cli.ts")).filter((f) => existsSync(f)),
   ];

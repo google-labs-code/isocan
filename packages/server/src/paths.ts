@@ -108,6 +108,17 @@ export const badgesLogFile = (home: string) => path.join(deskDir(home), "badges.
  * filesystem does with it. */
 export const linkGrantsMigratedFile = (home: string) =>
   path.join(deskDir(home), "link-grants.migrated");
+/**
+ * **The operator key for a self-hosted home with no attester** (operator
+ * phase 8; journey 11 step 2).
+ *
+ * Minted mode `0600` inside `desk/` at first boot whenever a file-backed home
+ * borrows no attester (`!auth && !proxyAuth`). Whoever can read this file can
+ * already read `badges.jsonl` and every canvas on disk, so the key grants
+ * nothing they lack while keeping every operator act on the running daemon's
+ * HTTP path and ledger.
+ */
+export const operatorKeyFile = (home: string) => path.join(deskDir(home), "operator.key");
 /** The CLI-era session registry (pre-#57); read only to migrate (#59). */
 export const agentsFile = (home: string) => path.join(home, "agents.json");
 /** Pre-facepile-fix single pointer; read by nobody, removed on sight. */

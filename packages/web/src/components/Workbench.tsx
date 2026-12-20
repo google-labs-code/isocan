@@ -119,7 +119,7 @@ export function Workbench({
   // The generation is read so a runtime module's inspector arrives.
   const openItem = useCanvasStore((s) => (itemId ? (s.canvas?.items[itemId] ?? null) : null));
   useUiStore((s) => s.modulesGeneration);
-  const inspectors = openItem ? moduleInspectorsFor(itemKind(openItem)) : [];
+  const inspectors = openItem ? moduleInspectorsFor(itemKind(openItem), openItem) : [];
   /* An inspector can change what it inspects now (#156) — the point of the
      slot, and the thing it could not do until there was a host. */
   const host = useWebHost(canvasId, actor);

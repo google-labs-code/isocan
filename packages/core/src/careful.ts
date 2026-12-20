@@ -556,9 +556,10 @@ export function assertRunCommandLineFits(cmd: unknown, maxLen = RUN_COMMAND_LINE
 /** Single-player Google Workspace CLIs eligible for private-create bypass (OS1 ADR 0355 `d85c3260`). */
 export const PRIVATE_CREATE_CLIS: ReadonlySet<string> = new Set(["gdocs", "gslides", "gsheets"]);
 
-const SHELL_METACHAR_RE = /[;&|><`$()\\\r\n]/;
+const SHELL_METACHAR_RE = /[;&|><`$()\\\r\n@]/;
+const UNQUOTED_SHELL_EXPANSION_RE = /[{}*?[\]~#!]/;
 const FORBIDDEN_PRIVATE_CREATE_FLAG_RE =
-  /(?:^|\s)(?:--?(?:share|shared|recipient|recipients|to|cc|bcc|folder|parent|file|id|doc|spreadsheet|presentation|impersonate|as|acl|permission|public|anyone|domain)\b|@)/i;
+  /(?:^|\s)--?(?:share|shared|recipient|recipients|to|cc|bcc|folder|parent|file|id|doc|spreadsheet|presentation|impersonate|as|acl|permission|public|anyone|domain)\b/i;
 const ALLOWED_PRIVATE_CREATE_FLAGS = new Set([
   "--title",
   "--json",
@@ -566,13 +567,56 @@ const ALLOWED_PRIVATE_CREATE_FLAGS = new Set([
   "--pageless",
 ]);
 
+function tokenizeStrictShellLine(input: string): string[] | null {
+  const tokens: string[] = [];
+  let current = "";
+  let inToken = false;
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i]!;
+    const code = ch.charCodeAt(0);
+    if ((code <= 0x1f && ch !== "\t") || code === 0x7f) return null; // control chars
+    if (quote !== null) {
+      if (ch === quote) {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      if (inToken) {
+        tokens.push(current);
+        current = "";
+        inToken = false;
+      }
+      continue;
+    }
+    if (/\s/.test(ch)) return null; // non-ASCII whitespace (e.g. U+00A0)
+    if (UNQUOTED_SHELL_EXPANSION_RE.test(ch)) return null; // brace/glob/tilde/comment/history expansion
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      inToken = true;
+    } else {
+      current += ch;
+      inToken = true;
+    }
+  }
+  if (quote !== null) return null; // unmatched quote
+  if (inToken) tokens.push(current);
+  return tokens;
+}
+
 /**
  * Strict positive allowlist for single-player private Google Workspace creates
  * under Careful Mode (OS1 ADR 0355 `d85c3260` / `db67b480`):
  * - Always returns `false` on shared canvases (fail closed).
- * - Permits only `gdocs|gslides|gsheets create` with safe title/content flags
- *   (or one `gsheets create <title>` positional), with zero shell chaining,
- *   pipes, redirects, `@` mentions/emails, or sharing/folder/file/impersonation flags.
+ * - Permits only exact bare `gdocs|gslides|gsheets create` (case-sensitive,
+ *   never path-prefixed binaries like `/tmp/evil/gdocs`) with ASCII whitespace,
+ *   balanced quotes, no unquoted shell expansion/glob characters (`{}*?[]~#!`),
+ *   and safe title/content flags (or one `gsheets create <title>` positional),
+ *   with zero shell chaining, pipes, redirects, `@` anywhere, or sharing/folder/
+ *   file/impersonation flags.
  */
 export function isPrivateCreateEligible(
   commandLine: string,
@@ -584,12 +628,13 @@ export function isPrivateCreateEligible(
   if (SHELL_METACHAR_RE.test(trimmed)) return false;
   if (FORBIDDEN_PRIVATE_CREATE_FLAG_RE.test(trimmed)) return false;
 
-  const tokens = trimmed.match(/(?:"[^"]*"|'[^']*'|\S+)/g);
+  const tokens = tokenizeStrictShellLine(trimmed);
   if (!tokens || tokens.length < 2) return false;
 
-  const bin = tokens[0]!.replace(/^.*\//, "").toLowerCase();
+  const bin = tokens[0]!;
+  if (bin.includes("/")) return false;
   if (!PRIVATE_CREATE_CLIS.has(bin)) return false;
-  if (tokens[1]!.toLowerCase() !== "create") return false;
+  if (tokens[1] !== "create") return false;
 
   let positionals = 0;
   for (let i = 2; i < tokens.length; i++) {
@@ -600,6 +645,7 @@ export function isPrivateCreateEligible(
       if (!ALLOWED_PRIVATE_CREATE_FLAGS.has(flag)) return false;
       if (eq === -1 && (flag === "--title" || flag === "--markdown")) {
         if (i + 1 >= tokens.length) return false;
+        if (tokens[i + 1]!.startsWith("-")) return false;
         i++;
       }
     } else {
@@ -608,4 +654,722 @@ export function isPrivateCreateEligible(
     }
   }
   return true;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Solo object sharing, unshareable kinds & standalone open-tab (Rel 0369)    */
+/* -------------------------------------------------------------------------- */
+
+/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`, ADR 0370). */
+export const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string> = new Set([
+  "session",
+  "terminal",
+  "memory",
+  "knowledge_graph",
+  "character",
+  "agent",
+  "gmail",
+  "admin",
+]);
+
+/**
+ * True when an item cannot be shared as a standalone object link: private
+ * kinds (`session`, `terminal`, `memory`, `agent`, etc.), unfilled placeholder
+ * frames, failed/error job cards, or multi-file agent prototypes lacking a
+ * published/live target (OS1 Release 0369 `6e5d0bc3`).
+ */
+export function isUnshareableItem(
+  item: Pick<Item, "properties"> | null | undefined,
+): boolean {
+  if (!item) return true;
+  const props = item.properties ?? {};
+  const kind = (props.kind ?? "").trim().toLowerCase();
+  if (UNSHAREABLE_ITEM_KINDS.has(kind)) return true;
+  if (props["frame.status"] === "empty") return true;
+  if (props["job.status"] === "failed" || props["job.state"] === "failed" || props["status"] === "error") {
+    return true;
+  }
+  const isMultiFile =
+    props["prototype.multiFile"] === "true" ||
+    Boolean(props["prototype.delegatedSession"]) ||
+    Boolean(props["workbench.driver"]);
+  if (isMultiFile && !props["prototype.sourcePath"] && !props["site.url"] && !props["url"]) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Decide whether the viewer can publish/share a single-object link (OS1
+ * Release 0369 `04ca6d36` / `6e5d0bc3`):
+ * - Always `false` for unshareable items or read-only viewers.
+ * - Allowed on solo editable canvases (`!isSharedCanvas && canEdit`) without
+ *   overloading `isOwner` (which stays `false` on solo access).
+ * - On shared canvases, gated to canvas owners (`isOwner`).
+ */
+export function canPublishObjectLink(opts: {
+  readonly canEdit: boolean;
+  readonly isSharedCanvas: boolean;
+  readonly isOwner: boolean;
+  readonly item: Pick<Item, "properties"> | null | undefined;
+}): boolean {
+  if (!opts.canEdit || isUnshareableItem(opts.item)) return false;
+  return opts.isSharedCanvas ? opts.isOwner : true;
+}
+
+/** Resolved standalone tab target for an interactive prototype or live embed item. */
+export interface StandalonePrototypeTarget {
+  readonly kind: "live-embed" | "prototype-site" | "prototype-html";
+  readonly url: string;
+}
+
+function isSafeHttpOrRelativeUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) {
+    if (trimmed.startsWith("//") || trimmed.includes("\\") || /^\/%(?:2f|5c)/i.test(trimmed)) {
+      return false;
+    }
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Restrict "Open in new tab" strictly to ready standalone prototypes and live
+ * embeds (OS1 Release 0369 `04ca6d36` / `6e5d0bc3`):
+ * - Returns `null` for non-prototypes, building/failed prototypes, or private
+ *   local/workstation live embeds on shared canvases.
+ * - Validates `http:` / `https:` (or same-origin `/...`) URLs cleanly.
+ */
+export function resolveStandalonePrototypeTarget(
+  item: Pick<Item, "id" | "properties" | "versions" | "currentVersionId"> | null | undefined,
+  opts: { readonly isSharedCanvas?: boolean; readonly canvasId?: string } = {},
+): StandalonePrototypeTarget | null {
+  if (!item || isUnshareableItem(item)) return null;
+  const props = item.properties ?? {};
+  const status = (props["job.status"] ?? props["status"] ?? "ready").toLowerCase();
+  if (status === "building" || status === "pending" || status === "generating" || status === "failed" || status === "error") {
+    return null;
+  }
+
+  const liveUrl = (props["site.url"] ?? props["liveSrc"] ?? props["url"] ?? "").trim();
+  const isSiteOrLive = props.kind === "site" || Boolean(props["liveSrc"]) || Boolean(props["site.url"]);
+  if (isSiteOrLive && liveUrl) {
+    if (!isSafeHttpOrRelativeUrl(liveUrl)) return null;
+    let liveHost = "";
+    try {
+      liveHost = new URL(liveUrl).hostname;
+    } catch {
+      // Relative `/...` URL has no external hostname.
+    }
+    if (opts.isSharedCanvas && ((liveHost && isDisallowedOutboundHost(liveHost)) || Boolean(props["workbench.driver"]))) {
+      return null;
+    }
+    return { kind: "live-embed", url: liveUrl };
+  }
+
+  const siteId = (props["prototype.siteId"] ?? props["siteId"] ?? "").trim();
+  if (siteId && /^[A-Za-z0-9_-]{4,120}$/.test(siteId)) {
+    if (opts.isSharedCanvas && Boolean(props["workbench.driver"])) return null;
+    return { kind: "prototype-site", url: `/site/${encodeURIComponent(siteId)}` };
+  }
+
+  const isProto = Boolean(props["prototype.tier"]) || props.kind === "screen";
+  const current = item.versions?.find((v) => v.id === item.currentVersionId);
+  if (isProto && current && current.mimeType === "text/html" && opts.canvasId) {
+    return {
+      kind: "prototype-html",
+      url: `/api/canvases/${encodeURIComponent(opts.canvasId)}/blobs/${encodeURIComponent(current.blobHash)}`,
+    };
+  }
+
+  return null;
+}
+
+/* -------------------------------------------------------------------------- */
+/* SVG/XML attachment headers, Search grounding & Suggestions CSP (ADR 0371)  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Sandbox CSP for SVG/XML attachment responses (OS1 ADR 0371 P1-1 `83c234b3`):
+ * blocks script, frames, and every network fetch while allowing inline styles
+ * and raster `data:` images so a saved SVG still renders when opened locally.
+ */
+export const ASSET_ATTACHMENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
+const ATTACHMENT_ASSET_EXT: Readonly<Record<string, string>> = {
+  "image/svg+xml": "svg",
+  "application/xhtml+xml": "xhtml",
+  "application/xml": "xml",
+  "text/xml": "xml",
+};
+
+/**
+ * True when a blob MIME type can execute active script if opened directly as a
+ * top-level document and must therefore be served as an attachment under
+ * `ASSET_ATTACHMENT_CSP` (`<img>` and `fetch()` ignore `Content-Disposition`).
+ */
+export function isAttachmentAssetMime(contentType: string | null | undefined): boolean {
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return Object.prototype.hasOwnProperty.call(ATTACHMENT_ASSET_EXT, mime);
+}
+
+/**
+ * Build attachment response headers for active-document asset MIME types
+ * (`image/svg+xml`, XML, XHTML), or `null` for passive/HTML content whose
+ * route manages its own headers (OS1 ADR 0371 `83c234b3`).
+ */
+export function attachmentAssetHeaders(
+  contentType: string | null | undefined,
+  id: string,
+): Readonly<Record<string, string>> | null {
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const ext = Object.prototype.hasOwnProperty.call(ATTACHMENT_ASSET_EXT, mime)
+    ? ATTACHMENT_ASSET_EXT[mime]
+    : undefined;
+  if (!ext) return null;
+  const safeId = /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "asset";
+  return {
+    "content-security-policy": ASSET_ATTACHMENT_CSP,
+    "x-content-type-options": "nosniff",
+    "content-disposition": `attachment; filename="${safeId}.${ext}"`,
+  };
+}
+
+/**
+ * Decide whether `google_search` grounding may be attached alongside function
+ * tools on a chat turn (OS1 ADR 0371 G1 `32dbb998` & `8a07de32`):
+ * - **Never** attached inside a Careful Mode request (fail closed).
+ * - Permitted on Gemini 3.8+ / Gemini 4 models (retiring the older assumption
+ *   that `google_search` had to be the sole tool).
+ */
+export function canAttachChatSearchGrounding(opts: {
+  readonly modelId: string;
+  readonly enabled?: boolean | undefined;
+  readonly carefulMode?: boolean | undefined;
+}): boolean {
+  if (opts.carefulMode) return false;
+  if (opts.enabled === false) return false;
+  const bare = opts.modelId.trim().replace(/^(?:gemini|google):/, "").replace(/^models\//, "").toLowerCase();
+  if (!bare) return false;
+  if (/(?:image|tts|transcribe|embedding|nano-banana|omni|decision|live)/.test(bare)) return false;
+  return /^gemini-4(?:-|\b)/.test(bare) || /^gemini-3\.[89](?:-|\b)/.test(bare);
+}
+
+/** Sandbox attribute for isolated Google Search suggestion chips (OS1 ADR 0371 P3-2 `83c234b3`). */
+export const SEARCH_SUGGESTIONS_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
+
+/** Host-pinned `gstatic` allowlist so shared-canvas editors cannot plant tracking pixels. */
+const SEARCH_SUGGESTIONS_IMAGE_HOSTS = ["https://www.gstatic.com", "https://ssl.gstatic.com"] as const;
+const SEARCH_SUGGESTIONS_FONT_HOSTS = ["https://fonts.gstatic.com", "https://www.gstatic.com"] as const;
+
+/** Strict CSP for Google Search suggestion chip `srcDoc` iframes (OS1 `83c234b3`). */
+export const SEARCH_SUGGESTIONS_CSP =
+  `default-src 'none'; style-src 'unsafe-inline'; img-src ${SEARCH_SUGGESTIONS_IMAGE_HOSTS.join(" ")} data:; font-src ${SEARCH_SUGGESTIONS_FONT_HOSTS.join(" ")}`;
+
+const SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
+const SEARCH_SUGGESTIONS_BLOCKED_TAGS: ReadonlySet<string> = new Set([
+  "script", "iframe", "object", "embed", "form", "svg", "math", "meta", "base", "link",
+]);
+
+function isAsciiWs(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+}
+
+function isAttrNameChar(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x2d ||
+    code === 0x5f ||
+    code === 0x3a
+  );
+}
+
+function escapeAttrVal(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function sanitizeInlineCssLinear(css: string): string {
+  const lower = css.toLowerCase();
+  if (
+    lower.includes("expression(") ||
+    lower.includes("javascript:") ||
+    lower.includes("@import") ||
+    lower.includes("url(") ||
+    lower.includes("-moz-binding") ||
+    lower.includes("behavior:")
+  ) {
+    return "";
+  }
+  return css;
+}
+
+/**
+ * Single-pass, zero-backtracking HTML tag/attribute sanitizer:
+ * strips blocked element subtrees, drops all `on*` event attributes,
+ * enforces a strict URL predicate on `href`/`src`/`action`/`formaction`,
+ * and scrubs `style` attributes in O(n) time.
+ */
+function sanitizeHtmlLinear(
+  raw: string,
+  blockedTags: ReadonlySet<string>,
+  isSafeUrl: (val: string) => boolean,
+  scrubStyleBlocks: boolean,
+): string {
+  const out: string[] = [];
+  const len = raw.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = raw.indexOf("<", i);
+    if (lt === -1) {
+      out.push(raw.slice(i));
+      break;
+    }
+    if (lt > i) out.push(raw.slice(i, lt));
+
+    // Skip HTML comments (`<!-- ... -->`) outright so split-tag comments cannot survive.
+    if (raw.startsWith("<!--", lt)) {
+      const endComment = raw.indexOf("-->", lt + 4);
+      i = endComment === -1 ? len : endComment + 3;
+      continue;
+    }
+
+    const gt = raw.indexOf(">", lt + 1);
+    if (gt === -1) break;
+
+    let pos = lt + 1;
+    while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+    const isClose = pos < gt && raw.charCodeAt(pos) === 0x2f; // '/'
+    if (isClose) pos++;
+
+    const nameStart = pos;
+    while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
+    const tagName = raw.slice(nameStart, pos).toLowerCase();
+    if (!tagName) {
+      i = gt + 1;
+      continue;
+    }
+
+    if (blockedTags.has(tagName)) {
+      if (isClose) {
+        i = gt + 1;
+        continue;
+      }
+      // Advance past matching closing tag if present.
+      const closeNeedle = `</${tagName}`;
+      const lowerRest = raw.slice(gt + 1).toLowerCase();
+      const relClose = lowerRest.indexOf(closeNeedle);
+      if (relClose !== -1) {
+        const closeEnd = raw.indexOf(">", gt + 1 + relClose + closeNeedle.length);
+        i = closeEnd === -1 ? len : closeEnd + 1;
+      } else {
+        i = gt + 1;
+      }
+      continue;
+    }
+
+    if (isClose) {
+      out.push(`</${tagName}>`);
+      i = gt + 1;
+      continue;
+    }
+
+    // Parse attributes cleanly without regexes.
+    const keptAttrs: string[] = [];
+    let selfClosing = false;
+    while (pos < gt) {
+      while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+      if (pos >= gt) break;
+      if (raw.charCodeAt(pos) === 0x2f) {
+        selfClosing = true;
+        pos++;
+        continue;
+      }
+      const attrStart = pos;
+      while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
+      const attrName = raw.slice(attrStart, pos).toLowerCase();
+      if (!attrName) {
+        pos++;
+        continue;
+      }
+      while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+      let hasVal = false;
+      let attrVal = "";
+      if (pos < gt && raw.charCodeAt(pos) === 0x3d) {
+        hasVal = true;
+        pos++;
+        while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+        if (pos < gt) {
+          const q = raw.charCodeAt(pos);
+          if (q === 0x22 || q === 0x27) {
+            const closeQ = raw.indexOf(raw[pos]!, pos + 1);
+            if (closeQ !== -1 && closeQ < gt) {
+              attrVal = raw.slice(pos + 1, closeQ);
+              pos = closeQ + 1;
+            } else {
+              attrVal = raw.slice(pos + 1, gt);
+              pos = gt;
+            }
+          } else {
+            const valStart = pos;
+            while (pos < gt && !isAsciiWs(raw.charCodeAt(pos))) pos++;
+            attrVal = raw.slice(valStart, pos);
+          }
+        }
+      }
+
+      // Drop every event handler (`on*`) and `srcdoc`.
+      if (attrName.startsWith("on") || attrName === "srcdoc") continue;
+
+      if (attrName === "href" || attrName === "src" || attrName === "action" || attrName === "formaction") {
+        const safe = isSafeUrl(attrVal.trim()) ? attrVal.trim() : "";
+        keptAttrs.push(`${attrName}="${escapeAttrVal(safe)}"`);
+      } else if (attrName === "style") {
+        const cleanStyle = sanitizeInlineCssLinear(attrVal);
+        if (cleanStyle) keptAttrs.push(`style="${escapeAttrVal(cleanStyle)}"`);
+      } else if (hasVal) {
+        keptAttrs.push(`${attrName}="${escapeAttrVal(attrVal)}"`);
+      } else {
+        keptAttrs.push(attrName);
+      }
+    }
+
+    const attrStr = keptAttrs.length > 0 ? ` ${keptAttrs.join(" ")}` : "";
+    out.push(`<${tagName}${attrStr}${selfClosing ? " /" : ""}>`);
+    i = gt + 1;
+
+    // For `<style>` blocks in suggestion chips, scrub CSS text in linear time.
+    if (scrubStyleBlocks && tagName === "style" && !selfClosing) {
+      const lowerRest = raw.slice(i).toLowerCase();
+      const closeIdx = lowerRest.indexOf("</style");
+      const cssEnd = closeIdx === -1 ? len : i + closeIdx;
+      out.push(sanitizeInlineCssLinear(raw.slice(i, cssEnd)));
+      i = cssEnd;
+    }
+  }
+
+  return out.join("");
+}
+
+/**
+ * Validate that a URL inside provider-returned Google Search suggestion chips
+ * targets an approved Google Search / Vertex grounding host over strict HTTPS
+ * with no userinfo (OS1 WKL-30).
+ */
+export function isAllowedSearchSuggestionHref(raw: string | null | undefined): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  return (
+    host === "google.com" ||
+    host.endsWith(".google.com") ||
+    host === "gstatic.com" ||
+    host.endsWith(".gstatic.com") ||
+    host === "vertexaisearch.cloud.google.com"
+  );
+}
+
+/**
+ * Strip active content, event handlers, script URLs, non-Google phishing links,
+ * and remote CSS loads from provider-returned Google Search suggestion HTML
+ * (OS1 ADR 0371 P3-2 `83c234b3` + WKL-30 host allowlist).
+ */
+export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string {
+  if (typeof raw !== "string" || !raw) return "";
+  if (raw.length > SEARCH_SUGGESTIONS_MAX_CHARS) return "";
+  return sanitizeHtmlLinear(
+    raw,
+    SEARCH_SUGGESTIONS_BLOCKED_TAGS,
+    isAllowedSearchSuggestionHref,
+    true,
+  ).trim();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Careful Mode pflag short-cluster parser & Workspace read vetting (Rel 0381)*/
+/* -------------------------------------------------------------------------- */
+
+/** Per-flag arity metadata for pflag-style CLI vetting (OS1 Release 0381 `9134d575`). */
+interface PflagSpec {
+  readonly long: string;
+  readonly short?: string;
+  readonly takesValue: boolean;
+}
+
+/** Parsed canonical flag entry emitted by `parsePflagTokens`. */
+interface ParsedPflagOccurrence {
+  readonly long: string;
+  readonly value: string | true;
+}
+
+/** Result of parsing CLI arguments with strict pflag short-cluster rules. */
+type PflagParseResult =
+  | {
+      readonly ok: true;
+      readonly flags: readonly ParsedPflagOccurrence[];
+      readonly lastValues: Readonly<Record<string, string | true>>;
+      readonly positionals: readonly string[];
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Parse pflag-style arguments (`--flag`, `--flag=v`, `-oV`, `-o=V`, `-o V`,
+ * `-hoV`) against a known flag snapshot (OS1 Release 0381 `9134d575`).
+ *
+ * - Rejects unknown long flags, unknown shorthands, and malformed single-dash
+ *   long flags (`-mark-read`) so they route to approval instead of falling
+ *   through as inert tokens.
+ * - Tracks `lastValues` under pflag last-value-wins semantics so an earlier
+ *   safe flag value cannot mask a later unsafe override.
+ */
+export function parsePflagTokens(
+  args: readonly string[],
+  specs: readonly PflagSpec[],
+): PflagParseResult {
+  const byLong = new Map<string, PflagSpec>();
+  const byShort = new Map<string, PflagSpec>();
+  for (const spec of specs) {
+    byLong.set(spec.long, spec);
+    if (spec.short) byShort.set(spec.short, spec);
+  }
+
+  const flags: ParsedPflagOccurrence[] = [];
+  const lastValues: Record<string, string | true> = Object.create(null);
+  const positionals: string[] = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (afterDoubleDash) {
+      positionals.push(tok);
+      continue;
+    }
+    if (tok === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      const eq = tok.indexOf("=");
+      const name = eq === -1 ? tok : tok.slice(0, eq);
+      const spec = byLong.get(name);
+      if (!spec) return { ok: false, reason: `unknown flag "${name}"` };
+      if (spec.takesValue) {
+        let val: string;
+        if (eq !== -1) {
+          val = tok.slice(eq + 1);
+        } else {
+          if (i + 1 >= args.length) return { ok: false, reason: `missing value for "${name}"` };
+          val = args[++i]!;
+        }
+        flags.push({ long: spec.long, value: val });
+        lastValues[spec.long] = val;
+      } else {
+        if (eq !== -1) {
+          const rawBool = tok.slice(eq + 1).toLowerCase();
+          if (rawBool !== "true" && rawBool !== "false") {
+            return { ok: false, reason: `unexpected value on boolean flag "${name}"` };
+          }
+          flags.push({ long: spec.long, value: rawBool });
+          lastValues[spec.long] = rawBool;
+        } else {
+          flags.push({ long: spec.long, value: true });
+          lastValues[spec.long] = true;
+        }
+      }
+      continue;
+    }
+    if (tok.startsWith("-") && tok.length > 1) {
+      const cluster = tok.slice(1);
+      for (let j = 0; j < cluster.length; j++) {
+        const ch = cluster[j]!;
+        const spec = byShort.get(ch);
+        if (!spec) {
+          return { ok: false, reason: `unknown shorthand "-${ch}" in "${tok}"` };
+        }
+        if (spec.takesValue) {
+          const rest = cluster.slice(j + 1);
+          let val: string;
+          if (rest.startsWith("=")) {
+            val = rest.slice(1);
+          } else if (rest.length > 0) {
+            val = rest;
+          } else {
+            if (i + 1 >= args.length) return { ok: false, reason: `missing value for "-${ch}"` };
+            val = args[++i]!;
+          }
+          flags.push({ long: spec.long, value: val });
+          lastValues[spec.long] = val;
+          break; // rest of short cluster consumed as flag value
+        }
+        flags.push({ long: spec.long, value: true });
+        lastValues[spec.long] = true;
+      }
+      continue;
+    }
+    positionals.push(tok);
+  }
+
+  return { ok: true, flags, lastValues, positionals };
+}
+
+/** Decision returned by `classifyWorkspaceReadonlyCommand` (OS1 Release 0381). */
+type CarefulCommandVerdict = "allow" | "approve" | "block";
+
+const WORKSPACE_READONLY_SUBVERBS: Readonly<Record<string, ReadonlySet<string>>> = {
+  gdrive: new Set(["list", "ls", "search", "get", "info", "stat", "export", "download", "get-context", "cat"]),
+  gdocs: new Set(["get", "read", "cat", "export", "list", "info"]),
+  gsheets: new Set(["get", "read", "list", "info", "export"]),
+  gslides: new Set(["get", "read", "list", "info", "export"]),
+  gcalendar: new Set(["list", "get", "search", "events"]),
+  gmail: new Set(["list", "search", "get", "read", "threads"]),
+  gchat: new Set(["list", "spaces", "messages", "get", "read"]),
+  mfs: new Set(["search", "similar", "status"]),
+};
+
+const DENIED_CAREFUL_FLAGS: ReadonlySet<string> = new Set([
+  "--mark-read",
+  "--forward",
+  "--add-labels",
+  "--remove-labels",
+  "--ignore-sharing-checks",
+  "--kopi-target",
+  "--quota_project_id",
+  "--quota-project-id",
+  "--enable_local_proxy",
+  "--enable-local-proxy",
+  "--target_user",
+  "--target-user",
+  "--impersonate",
+  "--config",
+]);
+
+const GENERIC_READONLY_FLAGS: readonly PflagSpec[] = [
+  { long: "--limit", short: "n", takesValue: true },
+  { long: "--max", takesValue: true },
+  { long: "--format", short: "f", takesValue: true },
+  { long: "--query", short: "q", takesValue: true },
+  { long: "--sort-by-date", takesValue: false },
+  { long: "--json", takesValue: false },
+  { long: "--markdown", takesValue: false },
+  { long: "--help", short: "h", takesValue: false },
+  { long: "--id", takesValue: true },
+  { long: "--output", short: "o", takesValue: true },
+  { long: "--out", takesValue: true },
+  { long: "--input", short: "i", takesValue: true },
+  { long: "--input-dir", takesValue: true },
+  { long: "--content-format", takesValue: true },
+];
+
+const PATH_CHECKED_FLAGS: ReadonlySet<string> = new Set([
+  "--output",
+  "--out",
+  "--input",
+  "--input-dir",
+]);
+
+const PROTECTED_PATH_RE =
+  /(?:^|\/)(?:\.env(?:\.|$)|\.ssh(?:\/|$)|\.git\/hooks(?:\/|$)|pinned(?:\/|$)|memory(?:\/|$))|\.\.(?:\/|$)/i;
+
+function isSafeWorkspaceReadPath(rawPath: string, workspaceDir?: string): boolean {
+  const p = rawPath.trim();
+  if (!p || PROTECTED_PATH_RE.test(p)) return false;
+  if (p.startsWith("~")) return false;
+  if (p.startsWith("/")) {
+    if (p === "/tmp" || p.startsWith("/tmp/")) return true;
+    if (workspaceDir) {
+      let end = workspaceDir.length;
+      while (end > 0 && workspaceDir.charCodeAt(end - 1) === 0x2f) end--;
+      const normWs = workspaceDir.slice(0, end);
+      if (normWs && (p === normWs || p.startsWith(`${normWs}/`))) return true;
+    }
+    return false;
+  }
+  return true; // relative path without `..` or protected segments
+}
+
+/**
+ * Vet own-account read-only Google Workspace CLIs and `mfs search|similar|status`
+ * under Careful Mode using strict pflag short-cluster parsing (OS1 Release 0381
+ * `29515d82` + `9134d575`):
+ * - Hard `"block"` on protected paths (`.env*`, `~/.ssh`, `~/memory`, hooks,
+ *   traversal, or absolute paths outside `workspaceDir` and `/tmp`).
+ * - `"approve"` on shell chaining, unknown CLIs/subverbs/flags, denied side-effect
+ *   or bypass flags (`--mark-read`, `--forward`, `--add-labels`, `--ignore-sharing-checks`,
+ *   `--kopi-target`, `--target_user`, `--quota_project_id`, `--config`), or
+ *   non-`TEXT` final `--content-format` (last-value-wins).
+ * - `"allow"` only for vetted own-account read-only invocations.
+ */
+export function classifyWorkspaceReadonlyCommand(
+  commandLine: string,
+  opts: {
+    readonly workspaceDir?: string;
+    readonly extraFlags?: readonly PflagSpec[];
+    readonly requiredFlagValues?: Readonly<Record<string, string>>;
+  } = {},
+): CarefulCommandVerdict {
+  const trimmed = commandLine.trim();
+  if (!trimmed || trimmed.length > RUN_COMMAND_LINE_MAX) return "approve";
+  if (SHELL_METACHAR_RE.test(trimmed)) return "approve";
+
+  const tokens = tokenizeStrictShellLine(trimmed);
+  if (!tokens || tokens.length < 2) return "approve";
+
+  const bin = tokens[0]!;
+  if (bin.includes("/")) return "approve";
+  const allowedSubverbs = Object.prototype.hasOwnProperty.call(WORKSPACE_READONLY_SUBVERBS, bin)
+    ? WORKSPACE_READONLY_SUBVERBS[bin]
+    : undefined;
+  if (!allowedSubverbs) return "approve";
+
+  const subverb = tokens[1]!;
+  if (!allowedSubverbs.has(subverb)) return "approve";
+
+  // Check raw tokens for explicitly denied long flags before pflag parsing.
+  for (const tok of tokens.slice(2)) {
+    const bare = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
+    if (DENIED_CAREFUL_FLAGS.has(bare.toLowerCase())) return "approve";
+  }
+
+  const specs = opts.extraFlags ? [...GENERIC_READONLY_FLAGS, ...opts.extraFlags] : GENERIC_READONLY_FLAGS;
+  const parsed = parsePflagTokens(tokens.slice(2), specs);
+  if (!parsed.ok) return "approve";
+
+  for (const occ of parsed.flags) {
+    if (DENIED_CAREFUL_FLAGS.has(occ.long.toLowerCase())) return "approve";
+    if (PATH_CHECKED_FLAGS.has(occ.long) && typeof occ.value === "string") {
+      if (!isSafeWorkspaceReadPath(occ.value, opts.workspaceDir)) {
+        return "block";
+      }
+    }
+  }
+
+  if (opts.requiredFlagValues) {
+    for (const [flag, expected] of Object.entries(opts.requiredFlagValues)) {
+      const finalVal = parsed.lastValues[flag];
+      if (typeof finalVal !== "string" || finalVal.toUpperCase() !== expected.toUpperCase()) {
+        return "approve";
+      }
+    }
+  }
+
+  return "allow";
 }

@@ -1,5 +1,6 @@
-/* Stitch PromptPill composer (Open Stitch Phase 1A, OS1 ADR 0214).
-   Uses :root tokens & --z-float scale; zero stacking context on .canvas-page. */
+/* OS1 compact hover-to-expand PromptPill composer (ADR 0214).
+   Uses :root tokens & var(--pill-inset) / var(--radius) / var(--edge) to stay
+   lean under scale.test.ts; zero stacking context on .canvas-page. */
 
 .shell-prompt-wrap {
   position: fixed;
@@ -29,13 +30,18 @@
 
 .shell-prompt-pill {
   pointer-events: auto;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  justify-content: flex-end;
+  gap: 0;
   width: 480px;
   max-width: calc(100vw - var(--edge) * 2);
-  padding: 10px 12px;
-  border-radius: var(--stitch-radius, 16px);
+  padding: var(--pill-inset);
+  /* Constant corner radius matches half the 40px folded height (`--pill-h / 2`),
+     preventing the classic 999px -> 18px oval bulge and keeping the bottom-left
+     / bottom-right 30px circular buttons mathematically concentric in both states. */
+  border-radius: var(--r-float);
   background: var(--glass);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
@@ -43,10 +49,8 @@
   box-shadow: var(--shadow-glass);
   color: var(--ink);
   transition:
-    width 200ms cubic-bezier(0.2, 0, 0, 1),
-    height 200ms cubic-bezier(0.2, 0, 0, 1),
-    border-radius 200ms cubic-bezier(0.2, 0, 0, 1),
-    padding 200ms cubic-bezier(0.2, 0, 0, 1);
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .shell-prompt-pill[data-size="wide"] {
@@ -54,21 +58,10 @@
 }
 
 .shell-prompt-pill[data-folded="true"] {
-  min-width: 302px;
   width: max-content;
   max-width: calc(100vw - var(--edge) * 2);
-  height: 42px;
-  padding: 0 6px 0 12px;
-  border-radius: 999px;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
+  min-height: var(--pill-h);
   cursor: pointer;
-}
-
-.shell-prompt-pill[data-folded="true"] .shell-prompt-row {
-  width: 100%;
-  height: 100%;
 }
 
 .shell-prompt-pill[data-voice-active="true"] .shell-prompt-actions {
@@ -77,48 +70,31 @@
   min-width: 0;
 }
 
-.shell-prompt-folded-btn {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  height: 100%;
-  border: none;
-  background: transparent;
-  color: var(--ink-muted);
-  font-size: 13px;
-  cursor: pointer;
-  text-align: left;
-  padding: 0;
-}
-
-.shell-prompt-folded-btn:hover {
-  color: var(--ink);
-}
-
 .shell-prompt-folded-count {
   font-size: 11px;
-  padding: 1px 6px;
+  padding: 0 var(--pill-inset);
+  height: 20px;
+  border: 1px solid var(--glass-border);
   border-radius: 999px;
   background: var(--glass-chip);
   color: var(--ink);
+  cursor: pointer;
 }
 
 .shell-prompt-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--pill-inset);
+  padding: var(--pill-inset) var(--radius) 0;
 }
 
 .shell-prompt-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--pill-inset);
   max-width: 180px;
   height: 24px;
-  padding: 0 8px;
+  padding: 0 var(--radius);
   border-radius: 999px;
   background: var(--glass-chip);
   border: 1px solid var(--glass-border);
@@ -139,7 +115,7 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
-  padding: 0 2px;
+  padding: 0;
 }
 
 .shell-prompt-chip-remove:hover {
@@ -149,7 +125,20 @@
 .shell-prompt-form {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--pill-inset);
+  padding: var(--space-md) var(--space-md) var(--radius);
+  animation: shell-prompt-reveal 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes shell-prompt-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .shell-prompt-input {
@@ -170,23 +159,122 @@
   color: var(--ink-soft);
 }
 
+.shell-prompt-notice {
+  font-size: 11px;
+  color: var(--warn);
+}
+
 .shell-prompt-row {
+  width: 100%;
+  min-height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  flex: none;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: var(--pill-inset);
 }
 
 .shell-prompt-controls {
+  margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--pill-inset);
 }
 
-.shell-prompt-dock-btn,
+.shell-prompt-mode-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.shell-prompt-mode-btn {
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0 var(--space-md);
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--glass-chip);
+  color: var(--ink);
+  font-size: var(--chrome-text);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.shell-prompt-mode-btn:hover,
+.shell-prompt-mode-btn.active {
+  background: var(--glass-chip-hover);
+  border-color: var(--glass-border);
+}
+
+.shell-prompt-mode-menu {
+  position: absolute;
+  bottom: calc(100% + var(--radius));
+  left: 0;
+  z-index: var(--z-popover);
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--pill-inset);
+  padding: var(--pill-inset);
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+}
+
+.shell-prompt-mode-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: var(--pill-inset) var(--radius);
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shell-prompt-mode-row:hover,
+.shell-prompt-mode-row.active {
+  background: var(--chip);
+}
+
+.shell-prompt-mode-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--ink-soft);
+}
+
+.shell-prompt-icon-btn {
+  width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  border-radius: 999px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  flex: none;
+}
+
+.shell-prompt-icon-btn:hover {
+  background: var(--glass-chip);
+  color: var(--ink);
+}
+
+.shell-prompt-icon-btn.active {
+  background: var(--accent-wash);
+  color: var(--accent-text);
+}
+
 .shell-prompt-size-btn {
   height: 26px;
-  padding: 0 8px;
+  padding: 0 var(--radius);
   border-radius: 999px;
   border: 1px solid transparent;
   background: transparent;
@@ -195,8 +283,6 @@
   cursor: pointer;
 }
 
-.shell-prompt-dock-btn:hover,
-.shell-prompt-dock-btn[aria-pressed="true"],
 .shell-prompt-size-btn:hover {
   background: var(--glass-chip);
   color: var(--ink);
@@ -205,26 +291,28 @@
 .shell-prompt-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--pill-inset);
   flex: none;
 }
 
 .shell-prompt-voice-btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
+  width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  border-radius: 999px;
   padding: 0;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
   cursor: pointer;
   flex: none;
 }
 
 .shell-prompt-voice-btn:hover {
-  background: var(--chip-hover);
+  background: var(--glass-chip);
+  color: var(--ink);
 }
 
 .shell-prompt-voice-btn:focus-visible {
@@ -242,19 +330,27 @@
 }
 
 .shell-prompt-send {
-  height: 28px;
-  padding: 0 12px;
+  width: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  height: calc(var(--pill-h) - 2px - var(--pill-inset) * 2);
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 999px;
   border: none;
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 12px;
-  font-weight: 600;
+  background: var(--ink);
+  color: var(--card);
   cursor: pointer;
+  flex: none;
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.shell-prompt-send.is-idle {
+  background: var(--glass-chip-hover);
+  color: var(--ink-soft);
 }
 
 .shell-prompt-send:disabled {
-  opacity: 0.45;
   cursor: default;
 }
 
@@ -264,16 +360,13 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell-prompt-pill {
+  .shell-prompt-pill,
+  .shell-prompt-send {
     transition: none;
   }
-}
-
-.shell-auth-wrap {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  .shell-prompt-form {
+    animation: none;
+  }
 }
 
 .shell-auth-pill {
@@ -284,7 +377,7 @@
   color: var(--warn);
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 10px;
+  padding: 0 var(--radius);
   cursor: pointer;
 }
 
@@ -293,7 +386,7 @@
 }
 
 .shell-auth-popover {
-  padding: 8px 10px;
+  padding: var(--radius);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   background: var(--card);
@@ -301,7 +394,7 @@
   font-size: 12px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--pill-inset);
 }
 
 .shell-auth-detail {
@@ -312,12 +405,12 @@
 .shell-auth-cmd-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--radius);
   flex-wrap: wrap;
 }
 
 .shell-auth-cmd-row code {
-  padding: 2px 6px;
+  padding: 0 var(--pill-inset);
   border-radius: 4px;
   background: var(--chip);
   color: var(--ink);

@@ -75,8 +75,15 @@ describe("a speaker note", () => {
     expect(noteFor(canvas([a, b]), "a")).toBeNull();
   });
 
-  it("lands under its slide, the slide's width", () => {
+  it("lands under its slide, the slide's width, and grows vertically for long speaker notes", () => {
     expect(noteSpot(a)).toEqual({ x: 0, y: 450 + 24, width: 800, height: 160 });
+    expect(noteSpot(a, "One short talking point.")).toEqual({ x: 0, y: 450 + 24, width: 800, height: 160 });
+    const longNotes = Array.from({ length: 12 }, (_, i) => `- Talking point ${i + 1} with detail`).join("\n");
+    const grown = noteSpot(a, longNotes);
+    expect(grown.x).toBe(0);
+    expect(grown.y).toBe(450 + 24);
+    expect(grown.width).toBe(800);
+    expect(grown.height).toBeGreaterThan(160);
   });
 
   it("rides the deck's pages by blob, and the handout says which slides have none", () => {
