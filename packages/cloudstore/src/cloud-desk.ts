@@ -265,6 +265,11 @@ export class CloudDesk implements Desk {
    * drift against. Purely an optimization cache: losing it costs one extra
    * write, never a wrong answer. */
   private readonly lastWrittenSeen = new Map<string, number>();
+  /** In-flight single-flight deduplication for `badge(id)`. Collapses
+   * concurrent HTTP/2 request bursts (e.g. parallel blob loads on canvas open)
+   * into one Firestore read without introducing a stale-TTL window across
+   * instances or after a kill; cleared immediately on every local write. */
+  private readonly inflightBadge = new Map<string, Promise<BadgeRecord | null>>();
   /** This home's content-signing key, once read. It cannot change while the
    * process is up — see `contentKey`. */
   private cachedContentKey: string | null = null;
@@ -389,10 +394,24 @@ export class CloudDesk implements Desk {
    * the desk seam's contract, and what turns a kill into `bad-badge` at the
    * killed holder's very next request. */
   async badge(badgeId: string): Promise<BadgeRecord | null> {
-    const doc = await this.db.collection(BADGES).doc(badgeId).get();
-    if (!doc.exists) return null;
-    const record = toRecord(doc.data()!);
-    return record.killedAt === undefined ? record : null;
+    const existing = this.inflightBadge.get(badgeId);
+    if (existing) return existing;
+    const pending = this.db
+      .collection(BADGES)
+      .doc(badgeId)
+      .get()
+      .then((doc) => {
+        if (!doc.exists) return null;
+        const record = toRecord(doc.data()!);
+        return record.killedAt === undefined ? record : null;
+      })
+      .finally(() => {
+        if (this.inflightBadge.get(badgeId) === pending) {
+          this.inflightBadge.delete(badgeId);
+        }
+      });
+    this.inflightBadge.set(badgeId, pending);
+    return pending;
   }
 
   async touch(badgeId: string, at: string): Promise<void> {
@@ -585,16 +604,21 @@ export class CloudDesk implements Desk {
     end?: OperatorEnd,
   ): Promise<BadgeRecord | null> {
     const ref = this.db.collection(BADGES).doc(badgeId);
-    return this.db.runTransaction(async (tx) => {
-      const doc = await tx.get(ref);
-      if (!doc.exists) return null;
-      const badge = toRecord(doc.data()!);
-      if (badge.killedAt !== undefined) return null;
-      tx.set(ref, denormalize({ ...badge, killedAt: at, killedBy: by, ...(end ? { end } : {}) }));
-      // The record as it was ALIVE: the caller sweeps these admissions and
-      // names these actors. Ending the badge is not forgetting where it was.
-      return badge;
-    });
+    this.inflightBadge.delete(badgeId);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        if (!doc.exists) return null;
+        const badge = toRecord(doc.data()!);
+        if (badge.killedAt !== undefined) return null;
+        tx.set(ref, denormalize({ ...badge, killedAt: at, killedBy: by, ...(end ? { end } : {}) }));
+        // The record as it was ALIVE: the caller sweeps these admissions and
+        // names these actors. Ending the badge is not forgetting where it was.
+        return badge;
+      });
+    } finally {
+      this.inflightBadge.delete(badgeId);
+    }
   }
 
   /**
@@ -902,18 +926,23 @@ export class CloudDesk implements Desk {
   async adopt(sessionKey: string, badgeId: string): Promise<ActorClaim | null> {
     const shelfRef = this.db.doc(SHELF_DOC);
     const badgeRef = this.db.collection(BADGES).doc(badgeId);
-    return this.db.runTransaction(async (tx) => {
-      const [shelfDoc, badgeDoc] = await Promise.all([tx.get(shelfRef), tx.get(badgeRef)]);
-      const rows = (shelfDoc.data() ?? {}) as Record<string, ActorClaim>;
-      const row = rows[sessionKey];
-      if (!row || !badgeDoc.exists) return null;
-      const badge = toRecord(badgeDoc.data()!);
-      const claims = [...badge.claims.filter((c) => c.actorId !== row.actorId), row];
-      const { [sessionKey]: _adopted, ...remaining } = rows;
-      tx.set(shelfRef, jsonSafe(remaining));
-      tx.set(badgeRef, denormalize({ ...badge, claims }));
-      return { ...row };
-    });
+    this.inflightBadge.delete(badgeId);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const [shelfDoc, badgeDoc] = await Promise.all([tx.get(shelfRef), tx.get(badgeRef)]);
+        const rows = (shelfDoc.data() ?? {}) as Record<string, ActorClaim>;
+        const row = rows[sessionKey];
+        if (!row || !badgeDoc.exists) return null;
+        const badge = toRecord(badgeDoc.data()!);
+        const claims = [...badge.claims.filter((c) => c.actorId !== row.actorId), row];
+        const { [sessionKey]: _adopted, ...remaining } = rows;
+        tx.set(shelfRef, jsonSafe(remaining));
+        tx.set(badgeRef, denormalize({ ...badge, claims }));
+        return { ...row };
+      });
+    } finally {
+      this.inflightBadge.delete(badgeId);
+    }
   }
 
   async shelve(rows: Record<string, ActorClaim>): Promise<void> {
@@ -1168,8 +1197,13 @@ export class CloudDesk implements Desk {
    * a question anybody has to ask at any of the four.
    */
   private async writeBadge(badge: BadgeRecord): Promise<void> {
-    await this.db.collection(BADGES).doc(badge.badgeId).set(denormalize(badge));
-    this.lastWrittenSeen.set(badge.badgeId, Date.parse(badge.lastSeen));
+    this.inflightBadge.delete(badge.badgeId);
+    try {
+      await this.db.collection(BADGES).doc(badge.badgeId).set(denormalize(badge));
+      this.lastWrittenSeen.set(badge.badgeId, Date.parse(badge.lastSeen));
+    } finally {
+      this.inflightBadge.delete(badge.badgeId);
+    }
   }
 
   /**
@@ -1193,15 +1227,20 @@ export class CloudDesk implements Desk {
     change: (badge: BadgeRecord) => BadgeRecord | null,
   ): Promise<void> {
     const ref = this.db.collection(BADGES).doc(badgeId);
-    await this.db.runTransaction(async (tx) => {
-      const doc = await tx.get(ref);
-      if (!doc.exists) return;
-      const current = toRecord(doc.data()!);
-      if (current.killedAt !== undefined) return;
-      const next = change(current);
-      if (!next) return;
-      tx.set(ref, denormalize(next));
-    });
+    this.inflightBadge.delete(badgeId);
+    try {
+      await this.db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        if (!doc.exists) return;
+        const current = toRecord(doc.data()!);
+        if (current.killedAt !== undefined) return;
+        const next = change(current);
+        if (!next) return;
+        tx.set(ref, denormalize(next));
+      });
+    } finally {
+      this.inflightBadge.delete(badgeId);
+    }
   }
 }
 
