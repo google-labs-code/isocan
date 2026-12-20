@@ -215,4 +215,46 @@ export declare function shouldSendImmediatePing(opts: {
     readonly sendNow: boolean;
     readonly reason: "deliver" | "batched_to_brief" | "deferred_quiet_hours" | "presence_muted";
 };
+/** Hard token budget for the compact Global Atlas injected into the Chief orchestrator (ADR 0378 D1). */
+export declare const GLOBAL_ATLAS_TOKEN_BUDGET = 1500;
+/** Input descriptor for one canvas inside {@link buildGlobalAtlas}. */
+interface GlobalAtlasCanvasInput {
+    readonly id: string;
+    readonly title: string;
+    readonly spaceId?: string | null;
+    readonly spaceTitle?: string | null;
+    readonly updatedAt: string;
+    readonly running?: boolean;
+    readonly needsYouCount?: number;
+    readonly prepared?: boolean;
+    readonly shared?: boolean;
+}
+/** Result of packing the bounded Global Atlas (ADR 0378 D1/D6A). */
+interface GlobalAtlasResult {
+    readonly text: string;
+    readonly tokensEstimate: number;
+    readonly includedCanvasIds: readonly string[];
+    readonly truncated: boolean;
+}
+/**
+ * Filter canvases to those with active/running background agent work for the
+ * existing Workspace/Session switcher (zero new top-bar pills; ADR 0378 D7).
+ */
+export declare function filterActiveRunningCanvases<T extends {
+    readonly id: string;
+    readonly running?: boolean;
+    readonly activeAgents?: number;
+}>(canvases: readonly T[]): T[];
+/**
+ * Build a bounded (`<= GLOBAL_ATLAS_TOKEN_BUDGET` tokens) Global Atlas of
+ * private canvases for cross-canvas orchestration (OS1 ADR 0378 D1/D6A):
+ * - Ranks the active workspace first, then running / needs-you / recent canvases.
+ * - Excludes shared canvases from private cross-workspace synthesis by default.
+ */
+export declare function buildGlobalAtlas(opts: {
+    readonly canvases: readonly GlobalAtlasCanvasInput[];
+    readonly activeSpaceId?: string | null;
+    readonly activeCanvasId?: string | null;
+    readonly tokenBudget?: number;
+}): GlobalAtlasResult;
 export {};

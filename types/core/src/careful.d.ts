@@ -212,6 +212,11 @@ export declare const SEARCH_SUGGESTIONS_SANDBOX = "allow-popups allow-popups-to-
 /** Strict CSP for Google Search suggestion chip `srcDoc` iframes (OS1 `83c234b3`). */
 export declare const SEARCH_SUGGESTIONS_CSP: string;
 /**
+ * Validate `src` on `<img>` elements inside Google Search suggestion chips:
+ * restricted strictly to `gstatic.com` over HTTPS or raster base64 data URLs (OS1 `24301758`).
+ */
+export declare function isAllowedSearchSuggestionImgSrc(raw: string | null | undefined): boolean;
+/**
  * Validate that a URL inside provider-returned Google Search suggestion chips
  * targets an approved Google Search / Vertex grounding host over strict HTTPS
  * with no userinfo (OS1 WKL-30).
@@ -274,4 +279,17 @@ export declare function classifyWorkspaceReadonlyCommand(commandLine: string, op
     readonly extraFlags?: readonly PflagSpec[];
     readonly requiredFlagValues?: Readonly<Record<string, string>>;
 }): CarefulCommandVerdict;
+/**
+ * Strip `<os1_canvas_context>...</os1_canvas_context>` and
+ * `<isocan_canvas_context>...</isocan_canvas_context>` blocks (plus any
+ * residual or nested smuggled opening/closing tags) in O(n) linear time with
+ * ASCII-safe indexing and zero quadratic rescan (OS1 `e37a6af0` P2-1 + `3daee720`).
+ */
+export declare function stripResidualCanvasContextTags(raw: string): string;
+/**
+ * Cycle-safe recursive scrubber for shared canvas groups and nested child
+ * snapshots so semantic collapse summaries and private fields never leak on
+ * `/share` snapshots (OS1 `080cbf23` WKL-10 + `1b2cf771`).
+ */
+export declare function scrubSharedGroupSummaries<T extends Record<string, unknown>>(root: T): T;
 export {};

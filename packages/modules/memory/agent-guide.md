@@ -9,8 +9,9 @@ Project reflections, private personal observations ("About you"), pointer items
 - `isocan memory learn "<text>" [--personal] [--facet <facet>] [--personal-canvas <id>] [--json]` —
   append explicit guidance to the project reflection or record a faceted
   observation on your private `"About you"` canvas.
-- `isocan memory search "<query>" [--limit <n>] [--json]` — 3-way RRF (`k=60`)
-  search across admitted canvases, packed within `CONTEXT_BUDGETS.history`.
+- `isocan memory search "<query>" [--limit <n>] [--kind project|personal|all] [--json]` — 3-way RRF (`k=60`)
+  search across admitted canvases (or private `"About you"` personal observations
+  with `--kind personal`), packed within `CONTEXT_BUDGETS.history`.
 - `isocan memory place <ref> [--label <text>] [--facet <facet>] [--json]` —
   place a `pointer` item on the canvas containing only `{ ref, ownerId, facet?, label? }`
   with zero private observation text.

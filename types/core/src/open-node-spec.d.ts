@@ -77,6 +77,24 @@ export interface OpenNodeEnvelope {
     upsertBySourceRef?: boolean;
     group?: OpenNodeGroupSpec;
 }
+/**
+ * Validate an untrusted OpenNode envelope payload from a raw string
+ * (OS1 `8d11b231` WKL-11).
+ *
+ * Checks `!opts?.allowText` **before** attempting whole-JSON parsing so
+ * untrusted document bodies cannot smuggle live OpenNode specs unless the
+ * caller explicitly opted in (`allowText: true`).
+ */
+export declare function parseOpenNodeSpecFromString(raw: string, opts?: {
+    trustedProducer?: string;
+    allowText?: boolean;
+}): {
+    ok: true;
+    spec: OpenNodeEnvelope;
+} | {
+    ok: false;
+    error: string;
+};
 /** Validate and normalize an untrusted OpenNode envelope payload. */
 export declare function parseOpenNodeSpec(raw: unknown, opts?: {
     trustedProducer?: string;

@@ -28,10 +28,60 @@ export declare const CONTEXT_BUDGETS: {
     readonly history: 1200;
 };
 type MemoryTier = keyof typeof CONTEXT_BUDGETS;
-/** Five facets for personal observations on a person's private "About you" canvas. */
-export declare const MEMORY_FACETS: readonly ["identity_and_domains", "problem_solving_and_cognition", "quality_and_taste_bar", "workflow_and_modality_patterns", "collaboration_intuition"];
-/** Union of the five personal memory facet keys. */
+/** Six facets for the Living User Model on a person's private "About you" canvas (OS1 ADR 0377 P2). */
+export declare const MEMORY_FACETS: readonly ["identity_and_domains", "goals_and_active_bets", "problem_solving_and_cognition", "social_and_communication", "quality_and_taste_bar", "skills_and_growth_edges"];
+/** Union of the six personal memory facet keys. */
 export type MemoryFacet = (typeof MEMORY_FACETS)[number];
+/**
+ * Normalize a personal memory facet key to the 6-facet Living User Model
+ * (OS1 ADR 0377 P2), remapping legacy 5-facet keys cleanly.
+ */
+export declare function normalizeMemoryFacet(raw: string | null | undefined): MemoryFacet | undefined;
+/** Minimum distinct sessions before a style habit may enter automatically (OS1 ADR 0377 P7). */
+export declare const AUTO_HABIT_MIN_SESSIONS = 3;
+/** Opt-in candid coaching intensity levels (OS1 ADR 0377 P6). */
+export declare const COACHING_INTENSITIES: readonly ["off", "gentle", "candid"];
+type CoachingIntensity = (typeof COACHING_INTENSITIES)[number];
+/** Two-tier consent status for learned personalization rules (OS1 ADR 0377 P7). */
+type PreferenceTrustTier = "auto_habit" | "pending_confirmation" | "confirmed";
+/** Category of a candidate learned preference (OS1 ADR 0377 P7). */
+type PreferenceCategory = "style_habit" | "goal" | "hard_constraint" | "growth_edge" | "character_dial";
+/** One situational `"when X -> do Y"` collaboration rule inside Tier-0 `<working_agreement>` (OS1 ADR 0377 P3). */
+interface WorkingAgreementRule {
+    readonly id?: string;
+    readonly when: string;
+    readonly then: string;
+    readonly trustTier: PreferenceTrustTier;
+    readonly sessionCount?: number;
+}
+/**
+ * Classify a learned preference under ADR 0377 P7 two-tier trust & consent:
+ * - Core goals, hard constraints, growth edges, and character dial changes
+ *   ALWAYS land as `"pending_confirmation"` unless explicitly confirmed.
+ * - Style habits become `"auto_habit"` only after corroboration across
+ *   `>= AUTO_HABIT_MIN_SESSIONS` (3) distinct sessions.
+ */
+export declare function classifyPreferenceTrustTier(opts: {
+    readonly category: PreferenceCategory;
+    readonly sessionCount: number;
+    readonly confirmedByUser?: boolean;
+}): PreferenceTrustTier;
+/**
+ * Filter implicit preference capture so casual voice chatter (`"No worries..."`,
+ * bare `"no"`, `"please"`, `"use"`) is never saved as a learned preference
+ * (OS1 ADR 0377 Phase 0 `cb6dec13`).
+ */
+export declare function shouldSaveImplicitPreference(utterance: string | null | undefined): boolean;
+/**
+ * Render active Tier-0 `<working_agreement>` guidance for Chat/Live prompts
+ * (OS1 ADR 0377 P3/P6/P7). Excludes `"pending_confirmation"` rules until
+ * explicitly accepted by the user.
+ */
+export declare function formatWorkingAgreementPrompt(opts: {
+    readonly rules: readonly WorkingAgreementRule[];
+    readonly coachingIntensity?: CoachingIntensity;
+    readonly userRole?: string;
+}): string;
 /** Structured working-profile entry kind (OS1 Chief-of-Staff Stage 1). */
 type WorkingProfileKind = "objective" | "constraint" | "decision";
 /** One structured entry in a person's working profile ("About you"). */

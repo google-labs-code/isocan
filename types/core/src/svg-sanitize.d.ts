@@ -19,6 +19,8 @@ export declare const SVG_MAX_BYTES: number;
 export declare const SVG_MAX_ATTRIBUTE_CHARS: number;
 /** Maximum expanded `<use>` instances permitted before rejecting a billion-laughs SVG bomb (OS1 WKL-29). */
 export declare const SVG_MAX_USE_EXPANSIONS = 256;
+/** Maximum expanded SVG element nodes across all `<use>` clones (OS1 `e37a6af0` P2-3). */
+export declare const SVG_MAX_USE_EXPANDED_NODES = 200000;
 /** Canonical SVG elements permitted in sanitized output. */
 export declare const SVG_ALLOWED_ELEMENTS: ReadonlySet<string>;
 /** Canonical SVG attributes permitted in sanitized output. */

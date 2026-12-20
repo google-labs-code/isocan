@@ -433,6 +433,30 @@ export declare function evaluateVoiceBellAction(item: {
     readonly reason: "click_only" | "not_voice_safe";
 };
 /**
+ * HTTP status codes from memory recall endpoints that are **non-fatal** for an
+ * active Live Voice call (OS1 ADR 0377 Phase 0 `cb6dec13`): a declined scope or
+ * empty personal profile must return a graceful tool response rather than
+ * calling `stop()` and disconnecting Live mid-sentence.
+ */
+export declare function isNonFatalVoiceRecallStatus(status: number): boolean;
+/** Private Whisper Mode policy when persistent Live Voice crosses onto a shared canvas (OS1 ADR 0378 D6B). */
+interface WhisperModeState {
+    readonly keepConnected: boolean;
+    readonly whisperMode: boolean;
+    readonly broadcastToCollaborators: boolean;
+    readonly writeCanvasReceipts: boolean;
+}
+/**
+ * Evaluate ADR 0378 D6B Private Whisper Mode: entering a shared canvas while
+ * Live Voice is active keeps the owner's Live call connected in private whisper
+ * mode without broadcasting speech or leaking private receipts into the shared
+ * canvas.
+ */
+export declare function evaluateWhisperMode(opts: {
+    readonly liveActive: boolean;
+    readonly isSharedCanvas: boolean;
+}): WhisperModeState;
+/**
  * Guard BOTH `bell_act` and `bell_dismiss` voice controls (OS1 WKL-06):
  * permission, Careful Mode draft, and approval Bell cards may never be acted on
  * OR dismissed/suppressed by voice. Non-approval cards may be dismissed by voice

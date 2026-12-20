@@ -17,6 +17,7 @@ import type { CanvasState, Item } from "./model.js";
 import type { LogEntry } from "./ops.js";
 import type { NodeLease, PresenceSession, PresenceViewport } from "./protocol.js";
 import { type OutputRole } from "./output-mode.js";
+import { type ComposeFocusHint, type ComposerCaretRecord } from "./compose-caret.js";
 /** Serialization detail level: full context graph or compact navigation index. */
 type ContextGraphMode = "full" | "nav";
 /** Options accepted by {@link buildContextGraph}. */
@@ -35,6 +36,10 @@ interface ContextGraphOptions {
     selection?: readonly string[] | undefined;
     /** Optional decoded Markdown content of the canvas's `INSTRUCTIONS.md` item. */
     instructionsText?: string | undefined;
+    /** Optional recent composer caret record for IDs-only `COMPOSE CURSOR` hints (OS1 ADR 0382 D10). */
+    composeCaret?: ComposerCaretRecord | null | undefined;
+    /** Clock override for deterministic caret freshness evaluation. */
+    nowMs?: number | undefined;
 }
 /** One typed item node inside a {@link ContextGraph}. */
 interface ContextGraphItem {
@@ -141,6 +146,8 @@ export interface ContextGraph {
     suggestedFreeRegions: FreeRegion[];
     /** Formatted CANON reference lines for pinned items (OS1 ADR 0366). */
     canon?: string[] | undefined;
+    /** IDs-only recent composer cursor hint (never contains draft text; OS1 ADR 0382 D10). */
+    composeFocus?: ComposeFocusHint | undefined;
     /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
     instructions?: {
         itemId: string;
