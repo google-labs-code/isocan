@@ -4689,8 +4689,10 @@ export default async function act({ prompt, cli, cwd }) {
         // And the keyboard's way there and back: the header buttons.
         await rig.click('.main-panel > .panel-head button[aria-label="Move the Chat to the bottom"]', "Move to bottom");
         await until(b, `!!document.querySelector(".chat-bar") && ![...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar"))`, "Move to bottom to move it");
-        await rig.click('.chat-bar-controls button[aria-label="Dock the Chat on the left"]', "Dock on the left");
-        await until(b, `[...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar")) && !document.querySelector(".chat-bar")`, "Dock on the left to bring it home");
+        // The bar has no Dock button since 896f99daf: its grip docks on Enter.
+        await b.ev(`(() => { const g = document.querySelector(".chat-bar-grip"); if (!g) throw new Error("no grip on the bar"); g.focus(); return true; })()`);
+        await rig.press("Enter");
+        await until(b, `[...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar")) && !document.querySelector(".chat-bar")`, "Enter on the grip to bring it home");
         const errors = b.takeErrors();
         if (errors.length > 0) throw new Error(`the Chat threw while moving: ${errors[0]}`);
       } finally {
