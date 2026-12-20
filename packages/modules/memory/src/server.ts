@@ -31,7 +31,7 @@ import {
 } from "@isocan/core";
 import {
   CONTEXT_BUDGETS,
-  MEMORY_FACETS,
+  normalizeMemoryFacet,
   packMemoryContext,
   parseReflectionDoc,
   renderReflectionDoc,
@@ -592,10 +592,7 @@ async function handleLearn(req: ModuleRequest, host: ServerHost): Promise<Module
   }
 
   // Personal observation on "About you" canvas
-  const facet: MemoryFacet =
-    body.facet && (MEMORY_FACETS as readonly string[]).includes(body.facet)
-      ? body.facet
-      : "workflow_and_modality_patterns";
+  const facet: MemoryFacet = normalizeMemoryFacet(body.facet) ?? "quality_and_taste_bar";
   const confidence = typeof body.confidence === "number" && Number.isFinite(body.confidence)
     ? Math.max(0, Math.min(1, body.confidence))
     : 0.8;
@@ -696,22 +693,24 @@ async function handleSearch(req: ModuleRequest, host: ServerHost): Promise<Modul
     ? await host.listCanvases()
     : [(await host.canvas(req.canvasId)).project];
 
+  const kind = body.kind === "personal" || body.kind === "project" ? body.kind : "all";
   const scope = body.scope ?? (Array.isArray(body.canvasIds) && body.canvasIds.length > 0 ? "workspace" : "all");
   const allowlist =
-    scope === "canvas"
-      ? new Set([req.canvasId])
-      : scope === "workspace"
-        ? new Set([req.canvasId, ...(Array.isArray(body.canvasIds) ? body.canvasIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [])])
-        : null;
-  const includeShared = body.includeShared === true;
+    kind === "personal"
+      ? null
+      : scope === "canvas"
+        ? new Set([req.canvasId])
+        : scope === "workspace"
+          ? new Set([req.canvasId, ...(Array.isArray(body.canvasIds) ? body.canvasIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [])])
+          : null;
+  const includeShared = kind === "personal" ? false : body.includeShared === true;
   const canvases = allCanvases.filter((c) => {
     if (allowlist && !allowlist.has(c.id)) return false;
-    if (c.id !== req.canvasId && !includeShared) {
-      const maybeShared = (c as { shared?: boolean; visibility?: string }).shared === true ||
-        (c as { visibility?: string }).visibility === "shared" ||
-        (c as { visibility?: string }).visibility === "public";
-      if (maybeShared) return false;
-    }
+    const maybeShared = (c as { shared?: boolean; visibility?: string }).shared === true ||
+      (c as { visibility?: string }).visibility === "shared" ||
+      (c as { visibility?: string }).visibility === "public";
+    if (kind === "personal" && maybeShared) return false;
+    if (c.id !== req.canvasId && !includeShared && maybeShared) return false;
     return true;
   });
 
@@ -738,6 +737,12 @@ async function handleSearch(req: ModuleRequest, host: ServerHost): Promise<Modul
     for (const item of Object.values(snap.canvas.items)) {
       const ver = currentVersionOf(item);
       if (ver?.mimeType === POINTER_MIME) continue;
+      const isPersonalObs =
+        item.properties?.[MEMORY_PROPS.role] === "observation" ||
+        Boolean(item.properties?.[MEMORY_PROPS.facet]) ||
+        snap.project.title.trim().toLowerCase() === "about you";
+      if (kind === "personal" && !isPersonalObs) continue;
+      if (kind === "project" && isPersonalObs) continue;
       if (await isItemExcluded(ledger, host, c.id, item)) continue;
       const blobText = await readItemText(host, c.id, item);
       const haystack = `${item.title}\n${item.description ?? ""}\n${item.properties?.["agentDescription"] ?? ""}\n${blobText}`.trim();

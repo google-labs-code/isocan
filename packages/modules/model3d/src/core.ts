@@ -565,6 +565,32 @@ export function buildReliefGlb(input: ReliefGlbInput): Uint8Array {
   return glb;
 }
 
+/* -------------------------------------------------------------------------- */
+/* Procedural 3D mode routing (`relief` | `diorama` | `full`, ADR 0320 A4/B1) */
+/* -------------------------------------------------------------------------- */
+
+/** Supported procedural 3D generation modes (OS1 ADR 0320 Amendment `61f00537`). */
+export const MODEL3D_MODES = ["relief", "diorama", "full"] as const;
+/** Union of procedural 3D generation modes routing between `make3d` and headless `server` (ADR 0320). */
+export type Model3dMode = (typeof MODEL3D_MODES)[number];
+const MODEL3D_MODE_SET: ReadonlySet<string> = new Set(MODEL3D_MODES);
+
+/**
+ * Route procedural 3D generation between deterministic depth/layer `make3d`
+ * (`relief` / `diorama`) and headless `server` mesh generation (`full`, default)
+ * per OS1 ADR 0320 Wave 2A (`61f00537`).
+ */
+export function resolveModel3dMode(
+  rawMode?: string | null,
+): { readonly mode: Model3dMode; readonly driver: "make3d" | "server" } {
+  const normalized = (rawMode ?? "full").trim().toLowerCase();
+  const mode: Model3dMode = MODEL3D_MODE_SET.has(normalized) ? (normalized as Model3dMode) : "full";
+  return {
+    mode,
+    driver: mode === "relief" || mode === "diorama" ? "make3d" : "server",
+  };
+}
+
 /**
  * **The record both surfaces register** (Open Stitch phase 3).
  *

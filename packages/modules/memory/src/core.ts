@@ -132,6 +132,13 @@ export interface MemorySearchRequest {
   query: string;
   limit?: number;
   /**
+   * Optional memory partition filter (OS1 ADR 0377 P1 `cb6dec13`):
+   * - `"personal"`: search private `"About you"` observations/profile items only (never shared canvases).
+   * - `"project"`: search project canvas items excluding private personal observations.
+   * - `"all"` (default): search both project and owned personal items.
+   */
+  kind?: "project" | "personal" | "all";
+  /**
    * Optional cross-canvas reach boundary (OS1 ADR 0333 `85b0af65` / `d456b579`):
    * - `"canvas"`: search only the active canvas.
    * - `"workspace"`: search `canvasIds` allowlist (or active canvas if omitted).

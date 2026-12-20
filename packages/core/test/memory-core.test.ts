@@ -37,7 +37,7 @@ describe("core/context-budget", () => {
     expect(estimateTokens("")).toBe(0);
     expect(estimateTokens("abcd")).toBe(1);
     expect(estimateTokens("abcde")).toBe(2);
-    expect(MEMORY_FACETS).toHaveLength(5);
+    expect(MEMORY_FACETS).toHaveLength(6);
     expect(REFLECTION_SECTIONS[0]).toBe("Your project guidance");
     expect(REFLECTION_SECTIONS).toHaveLength(8);
   });
@@ -74,7 +74,7 @@ describe("core/context-budget", () => {
       personalObservations: [
         { facet: "quality_and_taste_bar", text: "Prefers crisp 1px borders.", confidence: 0.9, proofs: 3 },
         { facet: "identity_and_domains", text: "Low confidence note.", confidence: 0.3, proofs: 1 },
-        { facet: "workflow_and_modality_patterns", text: longBody, confidence: 0.5, proofs: 1 },
+        { facet: "social_and_communication", text: longBody, confidence: 0.5, proofs: 1 },
       ],
       historyPassages: [
         { canvasId: "c1", itemId: "i1", title: "Acme Spec", text: "Relevant passage." },

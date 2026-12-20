@@ -151,4 +151,81 @@ export const workbenchModule: CoreModule = {
   kinds: [SESSION_KIND, TERMINAL_KIND],
 };
 
+/* -------------------------------------------------------------------------- */
+/* Session work-loop liveness, stale-card filtering, & safe deep links        */
+/* (OS1 ADR 0383 Wave 1: `494741df`, `1b2cf771`, `cda2f4a7`)                  */
+/* -------------------------------------------------------------------------- */
+
+/** Idle session cards untouched for >24h are excluded from automatic live-watch subscriptions (ADR 0383 D26). */
+export const STALE_SESSION_CARD_IDLE_MS = 24 * 60 * 60 * 1000;
+/** Reconnect grace window before surfacing an offline flash on brief WS recycles (ADR 0383 D25). */
+export const CLOUDTOP_OFFLINE_GRACE_MS = 7_000;
+/** Consecutive SSE/hub errors before flipping `liveViewPaused: true` (ADR 0383 D3). */
+export const LIVE_VIEW_FAILURE_THRESHOLD = 2;
+/** Active-turn silence window (ms) before flipping `liveViewPaused: true` (ADR 0383 D3). */
+export const LIVE_VIEW_SILENCE_MS = 20_000;
+
+/**
+ * True when an idle session card has not been updated within
+ * {@link STALE_SESSION_CARD_IDLE_MS} (24h) or has a missing/unparseable
+ * `updatedAt` timestamp, so background watchers skip it (ADR 0383 D26).
+ */
+export function isStaleSessionCard(opts: {
+  readonly status?: string | null | undefined;
+  readonly updatedAt?: string | null | undefined;
+  readonly nowMs?: number | undefined;
+}): boolean {
+  const status = (opts.status ?? "").trim().toLowerCase();
+  if (status === "running" || status === "active" || status === "working") {
+    return false;
+  }
+  const ts = opts.updatedAt ? Date.parse(opts.updatedAt) : Number.NaN;
+  if (!Number.isFinite(ts)) return true;
+  const now = opts.nowMs ?? Date.now();
+  return now - ts > STALE_SESSION_CARD_IDLE_MS;
+}
+
+/** Ephemeral live-view liveness state for an active session turn (ADR 0383 D3). */
+export interface LiveViewStatusState {
+  readonly consecutiveErrors: number;
+  readonly lastFrameAt: number;
+  readonly liveViewPaused: boolean;
+}
+
+/**
+ * Transition live-view liveness state cleanly on frames, SSE/hub errors, or
+ * silence ticks so transient disconnects never prematurely fail an active turn
+ * (ADR 0383 D3 + `9d01e61e`).
+ */
+export function stepLiveViewStatus(
+  state: LiveViewStatusState,
+  event:
+    | { readonly kind: "frame"; readonly nowMs: number }
+    | { readonly kind: "error"; readonly nowMs: number; readonly relayOriginMismatch?: boolean }
+    | { readonly kind: "tick"; readonly nowMs: number; readonly turnActive: boolean },
+): LiveViewStatusState {
+  if (event.kind === "frame") {
+    return {
+      consecutiveErrors: 0,
+      lastFrameAt: event.nowMs,
+      liveViewPaused: false,
+    };
+  }
+  if (event.kind === "error") {
+    // Rejected `relay_origin_mismatch` on an unrelated ID never pauses active turns (ADR 0383 D3).
+    if (event.relayOriginMismatch) return state;
+    const nextErrors = state.consecutiveErrors + 1;
+    return {
+      consecutiveErrors: nextErrors,
+      lastFrameAt: state.lastFrameAt,
+      liveViewPaused: state.liveViewPaused || nextErrors >= LIVE_VIEW_FAILURE_THRESHOLD,
+    };
+  }
+  if (!event.turnActive || state.lastFrameAt <= 0) return state;
+  if (event.nowMs - state.lastFrameAt >= LIVE_VIEW_SILENCE_MS) {
+    return { ...state, liveViewPaused: true };
+  }
+  return state;
+}
+
 export default workbenchModule;
