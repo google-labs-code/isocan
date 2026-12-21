@@ -17,6 +17,7 @@
 import { FIDELITY_PROP, designSurface, parseDesign, type CanvasContents, type DesignDoc, type Item } from "@isocan/core";
 import { currentVersionOf } from "./port.ts";
 import { PROTOTYPE_PROP } from "./prototype.ts";
+import { readWire } from "./render.ts";
 import { governingSystem } from "./restyle.ts";
 import type { WireSpec } from "./spec.ts";
 import { ROLES, candidatesOf, surfaceOf, type WireStyle } from "./theme.ts";
@@ -197,7 +198,6 @@ export function systemsToRead(canvas: CanvasContents, specOf: (hash: string) => 
  * the gather the marks and `wire style --check` do from their caches.
  */
 export async function readWiresBehind(canvas: CanvasContents, readText: (blobHash: string) => Promise<string>): Promise<{ title: string; system: string }[]> {
-  const { readWire } = await import("./render.ts");
   const specs = new Map<string, WireSpec | null>();
   await Promise.all(Object.values(canvas.items).filter(isWire).map(async (item) => {
     const key = specKey(item);

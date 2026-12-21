@@ -63,6 +63,12 @@ function judgeLab(): Plugin {
 
 export default defineConfig({
   plugins: [react(), judgeLab()],
+  build: {
+    // Keep small markdown assets (e.g., design-competition pack DESIGN.md /
+    // SOUL.md files fetched via `new URL(..., import.meta.url)`) as separate
+    // hashed files rather than inlining ~92 KB of `data:` URIs into JS chunks.
+    assetsInlineLimit: (filePath) => (filePath.endsWith(".md") ? false : undefined),
+  },
   server: {
     port: 5173,
     // /ws is deliberately NOT proxied: the client connects its WebSocket

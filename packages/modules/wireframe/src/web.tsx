@@ -15,21 +15,79 @@
  */
 
 import "../assets/styles.css";
-import type { ComponentType } from "react";
-import type { DialogFacts, FocusFacts, UnderlayFacts, WebModule } from "@isocan/core";
+import { Suspense, lazy, type ComponentType } from "react";
+import type { DialogFacts, FocusFacts, ModuleFocus, UnderlayFacts, WebModule } from "@isocan/core";
 import { WireArrows } from "./arrows.tsx";
 import { WireBehind } from "./behind-marks.tsx";
+import { isWire } from "./behind.ts";
 import { offersFlowVoice } from "./flow-voice-offers.ts";
-import { wireframeFocusFacet } from "./focus.tsx";
 import { cachedSpec } from "./spec-cache.ts";
 import { PrototypeLight } from "./prototype-light.tsx";
 import { wireframeCore } from "./command.ts";
-import { WireDialog } from "./dialog.tsx";
 import { WireLayersBar } from "./layers-bar.tsx";
 import { WireMaybes } from "./maybe-marks.tsx";
 import { PROTOTYPE_PROP } from "./prototype.ts";
 import { styleMenu } from "./style-menu.ts";
 import { wireWebCopy } from "./web-copy.ts";
+
+const LazyWireDialog = lazy(() =>
+  import("./dialog.tsx").then((m) => ({ default: m.WireDialog })),
+);
+const LazyWireframeFocusView = lazy(() =>
+  import("./focus.tsx").then((m) => ({ default: m.WireframeFocusView })),
+);
+const LazyWireframeFocusEdit = lazy(() =>
+  import("./focus.tsx").then((m) => ({ default: m.WireframeFocusEdit })),
+);
+
+function WireDialogShell(facts: DialogFacts) {
+  return (
+    <Suspense fallback={<div className="page-note">Loading wireframes…</div>}>
+      <LazyWireDialog {...facts} />
+    </Suspense>
+  );
+}
+
+function WireframeFocusViewShell(facts: FocusFacts) {
+  return (
+    <Suspense fallback={<div className="page-note">Loading wireframe studio…</div>}>
+      <LazyWireframeFocusView {...facts} />
+    </Suspense>
+  );
+}
+
+function WireframeFocusEditShell(facts: FocusFacts) {
+  return (
+    <Suspense fallback={<div className="page-note">Loading wireframe studio…</div>}>
+      <LazyWireframeFocusEdit {...facts} />
+    </Suspense>
+  );
+}
+
+const wireframeFocusFacet: ModuleFocus<
+  ComponentType<FocusFacts>,
+  ComponentType<FocusFacts>
+> = {
+  id: "module.wireframe",
+  priority: 20,
+  matches: (item, version) => isWire(item) && version.mimeType === "text/html",
+  view: WireframeFocusViewShell,
+  edit: WireframeFocusEditShell,
+  agentPrompts: [
+    {
+      label: "Swap section",
+      prompt: "Replace the selected wireframe slot with a clearer catalog block.",
+    },
+    {
+      label: "Tighten copy",
+      prompt: "Rewrite the wireframe copy so every CTA and heading is specific.",
+    },
+    {
+      label: "Polish hierarchy",
+      prompt: "Apply visual polish tokens to emphasize the primary call-to-action.",
+    },
+  ],
+};
 
 /**
  * **The web half** (phase 5) — fetched, never bundled into first paint: the
@@ -54,7 +112,7 @@ function WireUnderlay(facts: UnderlayFacts) {
 export const wireframeWeb: WebModule<ComponentType<UnderlayFacts>, never, never, never, never, ComponentType<DialogFacts>, never, never, ComponentType<FocusFacts>> = {
   core: wireframeCore,
   underlays: [WireUnderlay],
-  dialogs: [{ id: "wire", title: "Wireframes", component: WireDialog }],
+  dialogs: [{ id: "wire", title: "Wireframes", component: WireDialogShell }],
   focus: [wireframeFocusFacet],
   // ⌘K: find the prototypes on a busy canvas (phase 8) — a door, not a write: it opens `/wire prototypes`.
   actions: [{
@@ -82,21 +140,5 @@ export const wireframeWeb: WebModule<ComponentType<UnderlayFacts>, never, never,
     },
   },
 };
-
-export {
-  WireframeFocusEdit,
-  WireframeFocusView,
-  applyWireStudioLayoutChange,
-  applyWireStudioSlotCopy,
-  applyWireStudioSlotIntent,
-  applyWireStudioSlotPolish,
-  applyWireStudioSlotRemove,
-  applyWireStudioSlotSwap,
-  isWireframeFocusMatch,
-  saveWireStudioSpec,
-  slotSubtargetFor,
-  wireVariationsFor,
-  wireframeFocusFacet,
-} from "./focus.tsx";
 
 export default wireframeWeb;
