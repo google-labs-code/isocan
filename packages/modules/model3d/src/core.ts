@@ -382,8 +382,8 @@ function pad4(n: number): number {
 export function buildReliefGlb(input: ReliefGlbInput): Uint8Array {
   const cols = Math.trunc(input.width);
   const rows = Math.trunc(input.height);
-  if (cols < 2 || rows < 2 || cols > 256 || rows > 256) {
-    throw new Error(`relief grid dimensions must be between 2x2 and 256x256 (got ${cols}x${rows})`);
+  if (!(cols >= 2 && cols <= 256 && rows >= 2 && rows <= 256)) {
+    throw new Error(`relief grid dimensions must be between 2x2 and 256x256 (got ${input.width}x${input.height})`);
   }
   const vertexCount = cols * rows;
   if (input.heights.length < vertexCount) {
@@ -419,12 +419,16 @@ export function buildReliefGlb(input: ReliefGlbInput): Uint8Array {
       uvs[idx * 2] = u;
       uvs[idx * 2 + 1] = v;
 
-      if (x < minX) minX = x;
-      if (y < minY) minY = y;
-      if (z < minZ) minZ = z;
-      if (x > maxX) maxX = x;
-      if (y > maxY) maxY = y;
-      if (z > maxZ) maxZ = z;
+      // Track accessor bounds from stored Float32Array values to satisfy glTF 2.0 ACCESSOR_MAX_MISMATCH.
+      const fx = positions[idx * 3]!;
+      const fy = positions[idx * 3 + 1]!;
+      const fz = positions[idx * 3 + 2]!;
+      if (fx < minX) minX = fx;
+      if (fy < minY) minY = fy;
+      if (fz < minZ) minZ = fz;
+      if (fx > maxX) maxX = fx;
+      if (fy > maxY) maxY = fy;
+      if (fz > maxZ) maxZ = fz;
     }
   }
 

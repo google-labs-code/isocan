@@ -547,6 +547,28 @@ describe("OS1 Dec 11 sync — Model3D Relief GLB writer & Prototype frame-first 
     expect(parsed.meshCount).toBe(1);
     expect(parsed.nodeCount).toBe(1);
     expect(parsed.hasExternalRefs).toBe(false);
+    expect(() => buildReliefGlb({ width: Number.NaN, height: 3, heights: [0, 0, 0, 0, 0, 0] })).toThrow(
+      /dimensions must be between/,
+    );
+    expect(() => buildReliefGlb({ width: 3, height: Number.POSITIVE_INFINITY, heights: [0, 0, 0, 0, 0, 0] })).toThrow(
+      /dimensions must be between/,
+    );
+    // Accessor min/max match quantized Float32Array positions (prevents glTF 2.0 ACCESSOR_MAX_MISMATCH).
+    const f32Glb = buildReliefGlb({
+      width: 2,
+      height: 2,
+      heights: [0, 0.2, 0.3, 1],
+      depthScale: 0.3,
+    });
+    const view = new DataView(f32Glb.buffer, f32Glb.byteOffset, f32Glb.byteLength);
+    const jsonLen = view.getUint32(12, true);
+    const gltf = JSON.parse(new TextDecoder().decode(f32Glb.subarray(20, 20 + jsonLen))) as {
+      accessors: Array<{ min?: number[]; max?: number[] }>;
+    };
+    const posAccessor = gltf.accessors[0]!;
+    expect(posAccessor.min).toEqual([Math.fround(-0.5), Math.fround(-0.5), Math.fround(0)]);
+    expect(posAccessor.max).toEqual([Math.fround(0.5), Math.fround(0.5), Math.fround(0.3)]);
+    expect(posAccessor.max?.[2]).not.toBe(0.3);
   });
 
   it("infers faithful prototype adherence from frame-first image input notes", () => {
