@@ -294,6 +294,8 @@ export interface ImageGenerateRequest {
   editItem?: string;
   /** Optional canvas-scoped reference items (supports `itemId@vN`; OS1 ADR 0335). */
   inputs?: string[];
+  /** Optional requested aspect ratio (e.g. `16:9`, `9:16`, `4:3`, `1:1`; OS1 ADR 0367). */
+  aspectRatio?: string;
   /** Optional NB3 image studio op (OS1 ADR 0371 E2). */
   op?: ImageOp;
   /** Optional output resolution tier (`1K`..`8K`; OS1 ADR 0371 M3). */

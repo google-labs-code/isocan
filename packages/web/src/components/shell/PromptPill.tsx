@@ -35,6 +35,7 @@ import { LOCAL_SLASH_HINTS, runLocalCommand } from "../../lib/localcommands.ts";
 import { postToMain } from "../../lib/mainthread.ts";
 import { chatHiddenNow, openPanel } from "../../lib/panels.ts";
 import { stageRect } from "../../lib/stage.ts";
+import { FOLLOW_WORK_PROMPT_SUBMIT_EVENT } from "../../lib/useFollowWork.ts";
 import { loadExperiments, modules } from "../../modules.ts";
 import { useShallow } from "zustand/react/shallow";
 import { useCanvasStore } from "../../stores/canvasStore.ts";
@@ -241,6 +242,15 @@ export function PromptPill({
   const autoStartVoiceRef = useRef(false);
   const foldTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const submitNonceRef = useRef(0);
+  const liveBodyRef = useRef(body);
+  const liveSlashRef = useRef(activeSlash);
+  const liveCanvasIdRef = useRef(canvasId);
+  const liveSharedRef = useRef(sharedCanvas);
+  liveBodyRef.current = body;
+  liveSlashRef.current = activeSlash;
+  liveCanvasIdRef.current = canvasId;
+  liveSharedRef.current = sharedCanvas;
   const modeRef = useDismissOnOutside<HTMLDivElement>(modeOpen, () => setModeOpen(false));
 
   const capturePillBox = useCallback(() => {
@@ -303,6 +313,7 @@ export function PromptPill({
   }, [selectionKey]);
 
   useEffect(() => {
+    submitNonceRef.current += 1;
     setActiveSlash(null);
     setSlashNotice(null);
     setModeOpen(false);
@@ -508,9 +519,36 @@ export function PromptPill({
       scheduleFold();
       return;
     }
+    const capturedBody = body;
+    const capturedSlash = activeSlash;
+    const submitCanvasId = canvasId;
+    const submitNonce = ++submitNonceRef.current;
+
+    const restoreIfStillEmpty = (): void => {
+      if (submitNonceRef.current !== submitNonce) return;
+      if (liveCanvasIdRef.current !== submitCanvasId) return;
+      if (liveBodyRef.current !== "" || liveSlashRef.current !== null) return;
+      const safeSlash =
+        capturedSlash && liveSharedRef.current && LOCAL_ONLY_COMMANDS.has(capturedSlash)
+          ? null
+          : capturedSlash;
+      setBody(capturedBody);
+      setActiveSlash(safeSlash);
+      liveBodyRef.current = capturedBody;
+      liveSlashRef.current = safeSlash;
+    };
+
+    // Optimistic synchronous clear before first await (OS1 ADR 0367 Wave 1).
+    setBody("");
+    setActiveSlash(null);
+    liveBodyRef.current = "";
+    liveSlashRef.current = null;
     setSending(true);
     setSlashNotice(null);
     clearTimers();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(FOLLOW_WORK_PROMPT_SUBMIT_EVENT));
+    }
     try {
       let accepted: unknown = true;
       if (onSubmit) {
@@ -523,16 +561,16 @@ export function PromptPill({
         await postToMain(canvasId, actor, baseBody, attachedIds);
       }
       if (accepted === false) {
+        restoreIfStillEmpty();
         return;
       }
-      setBody("");
-      setActiveSlash(null);
       setSlashNotice(overflow > 0 ? `+${overflow} more not attached` : null);
       setFocused(false);
       setHovered(false);
       inputRef.current?.blur();
       scheduleFold();
     } catch (err) {
+      restoreIfStillEmpty();
       setSlashNotice(err instanceof Error ? err.message : "Could not send message.");
     } finally {
       setSending(false);

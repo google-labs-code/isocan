@@ -185,6 +185,7 @@ export const audioCli: CliModule = {
     {
       name: "transcribe",
       title: "Transcribe an audio item",
+      eager: false,
       description:
         "Transcribe an audio item on the canvas and save audio.transcript and agentDescription onto its properties. The same act as `isocan audio transcribe`.",
       inputSchema: {

@@ -168,9 +168,15 @@ describe("@isocan/describe core", () => {
   it("recognizes describable kinds and builds caption-first prompts", () => {
     expect(isDescribableKind("image")).toBe(true);
     expect(isDescribableKind("video")).toBe(true);
+    expect(isDescribableKind("drawing")).toBe(true);
     expect(isDescribableKind("document")).toBe(true);
     expect(isDescribableKind("screen")).toBe(true);
     expect(isDescribableKind("area")).toBe(false);
+
+    const drawPrompt = buildDescribePrompt("drawing", "Acme Wireframe Sketch");
+    expect(drawPrompt).toContain("Begin with a caption");
+    expect(drawPrompt).toContain("sketch");
+    expect(drawPrompt).toContain("Acme Wireframe Sketch");
 
     const imgPrompt = buildDescribePrompt("image", "Acme Hero");
     expect(imgPrompt).toContain("Begin with a caption");

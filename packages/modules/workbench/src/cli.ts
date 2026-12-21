@@ -247,6 +247,7 @@ export const workbenchCli: CliModule = {
     {
       name: "drivers",
       title: "List workbench drivers",
+      eager: false,
       description: "List available session drivers (antigravity, gemini-cli, claude-code, pty) and their models.",
       inputSchema: {},
       run: async (_args, host) => {
@@ -262,6 +263,7 @@ export const workbenchCli: CliModule = {
     {
       name: "sessions",
       title: "List workbench sessions",
+      eager: false,
       description: "List active and recent workbench agent or terminal sessions, optionally filtered by driver or workspace.",
       inputSchema: {
         driver: z.string().trim().min(1).optional().describe("Optional driver id filter."),
@@ -283,6 +285,7 @@ export const workbenchCli: CliModule = {
     {
       name: "start",
       title: "Start a workbench session",
+      eager: false,
       description: "Start a local agent or terminal session on this canvas and tail dev-server URLs into live site items.",
       inputSchema: {
         driver: z.string().trim().min(1).describe("Session driver id (antigravity, gemini-cli, claude-code, pty)."),
@@ -312,6 +315,7 @@ export const workbenchCli: CliModule = {
     {
       name: "emit",
       title: "Emit OpenNode envelope",
+      eager: false,
       description: "Validate and materialize an OpenNode (openstitch.node.v1/v2) batch of nodes, edges, and patches onto the canvas.",
       inputSchema: {
         spec: z.record(z.string(), z.unknown()).describe("OpenNode envelope object with $schema, nodes, edges, and patches."),

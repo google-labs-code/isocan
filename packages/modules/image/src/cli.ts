@@ -49,6 +49,7 @@ function resolveItemRef(canvas: CanvasContents, rawRef: string): Item {
 interface ImageGenerateOpts {
   edit?: string;
   input?: string[];
+  aspect?: string;
   op?: ImageOp;
   size?: ImageSize;
   background?: ImageBackground;
@@ -80,6 +81,7 @@ function register(host: CliHost): void {
     .description("Generate a new image or edit an existing item in place")
     .option("--edit <item>", "existing image item to edit (stacks a new version)")
     .option("--input <item>", "reference item on this canvas (repeatable; supports item@vN)", collectInput, [])
+    .option("--aspect <ratio>", "aspect ratio (e.g. 1:1, 16:9, 9:16, 4:3)")
     .option("--op <op>", "studio image op (generate, edit, restyle, reframe, upscale, layers, depth, svg, ...)")
     .option("--size <tier>", "output resolution tier (1K, 2K, 4K, 8K)")
     .option("--background <mode>", "background mode (auto, opaque, transparent)")
@@ -110,6 +112,7 @@ function register(host: CliHost): void {
           prompt: promptCheck.prompt,
           ...(editItem ? { editItem } : {}),
           ...(inputs ? { inputs } : {}),
+          ...(opts.aspect?.trim() ? { aspectRatio: opts.aspect.trim() } : {}),
           ...(opts.op ? { op: opts.op } : {}),
           ...(opts.size ? { size: opts.size } : {}),
           ...(opts.background ? { background: opts.background } : {}),
@@ -138,6 +141,7 @@ export const imageCli: CliModule = {
         prompt: z.string().trim().min(1).describe("Prompt describing the image to generate or edit."),
         editItem: z.string().trim().min(1).optional().describe("Item id or title to edit."),
         inputs: z.array(z.string().trim().min(1)).max(6).optional().describe("Reference items (item@vN)."),
+        aspectRatio: z.string().trim().min(1).optional().describe("Aspect ratio (e.g. 1:1, 16:9)."),
         op: z.enum(IMAGE_OPS).optional().describe("NB3 studio op (version vs stack placement)."),
         size: z.enum(IMAGE_SIZES).optional().describe("Resolution tier (1K..8K)."),
         background: z.enum(IMAGE_BACKGROUNDS).optional().describe("Background mode."),
@@ -149,6 +153,7 @@ export const imageCli: CliModule = {
           prompt,
           editItem,
           inputs,
+          aspectRatio,
           op,
           size,
           background,
@@ -158,6 +163,7 @@ export const imageCli: CliModule = {
           prompt: string;
           editItem?: string;
           inputs?: string[];
+          aspectRatio?: string;
           op?: ImageOp;
           size?: ImageSize;
           background?: ImageBackground;
@@ -188,6 +194,7 @@ export const imageCli: CliModule = {
             prompt: promptCheck.prompt,
             ...(resolvedEdit ? { editItem: resolvedEdit } : {}),
             ...(resolvedInputs ? { inputs: resolvedInputs } : {}),
+            ...(aspectRatio ? { aspectRatio } : {}),
             ...(op ? { op } : {}),
             ...(size ? { size } : {}),
             ...(background ? { background } : {}),

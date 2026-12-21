@@ -18,7 +18,7 @@ import "./share-dialog.css";
 import { useEffect, useState } from "react";
 import type { Actor, AttestOffer, Canvas, Capability, Grant, GrantSubject, GroupView, Space, SpaceLinkResponse, SweepReport } from "@isocan/core";
 import { atLeast, canListGrant, isListedGrant, canvasUrl, capabilityOf, capabilityWord, ownsCanvas, ownsSpace, collectCanvasActors, grantSubjectOf, groupIdOf, groupSubject, isBar, LINK, revokedSentence, roster, faceMark, RUNGS, sameGroupName } from "@isocan/core";
-import { hasLocalWorkbenchContent } from "@isocan/core/careful";
+import { countFigmaSnapshots, formatFigmaSnapshotNotice, hasLocalWorkbenchContent } from "@isocan/core/careful";
 import type { PresenceSession, RowState } from "@isocan/core";
 import { useCanEdit } from "../lib/capability.ts";
 import { useAnswerable } from "../lib/answerable.ts";
@@ -528,6 +528,18 @@ export function ShareDialog({
           turning on sharing.
         </div>
       )}
+      {(() => {
+        const figmaNotice = formatFigmaSnapshotNotice(countFigmaSnapshots(canvas?.items));
+        return figmaNotice ? (
+          <div
+            className="identity-warning share-figma-warning"
+            role="status"
+            data-testid="share-figma-snapshot-warning"
+          >
+            {figmaNotice}. Shared viewers see stored snapshots annotated from Figma.
+          </div>
+        ) : null;
+      })()}
 
       {/* The whole invitation. */}
       <div className="share-address">

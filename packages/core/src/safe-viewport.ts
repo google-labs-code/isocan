@@ -336,16 +336,20 @@ export function shouldFollowCanvasActor(
   return true;
 }
 
-/** Pure coalescing & pause state for Follow the work (OS1 ADR 0321 JG1-D). */
+/** Why Follow the work is currently paused (OS1 ADR 0367 Wave 2). */
+export type FollowWorkPauseReason = "typing" | "pan" | "selection";
+
+/** Pure coalescing & pause state for Follow the work (OS1 ADR 0321 JG1-D, ADR 0367 Wave 2). */
 export interface FollowWorkState {
   readonly burstBoxes: readonly WorldBox[];
   readonly lastPlacementAt: number | null;
   readonly pausedUntil: number | null;
+  readonly pauseReason?: FollowWorkPauseReason | null | undefined;
 }
 
 /** Initial idle state for Follow the work. */
 export function createFollowWorkState(): FollowWorkState {
-  return { burstBoxes: [], lastPlacementAt: null, pausedUntil: null };
+  return { burstBoxes: [], lastPlacementAt: null, pausedUntil: null, pauseReason: null };
 }
 
 /** Pause following for `resumeMs` (default 8s) after user pan, keystroke, or selection. */
@@ -353,11 +357,32 @@ export function pauseFollowWork(
   state: FollowWorkState,
   nowMs: number,
   resumeMs = FOLLOW_WORK_RESUME_MS,
+  reason: FollowWorkPauseReason = "pan",
 ): FollowWorkState {
   const until = nowMs + Math.max(0, resumeMs);
+  const existingActive = state.pausedUntil !== null && state.pausedUntil > nowMs;
+  const keepStrongerReason =
+    existingActive &&
+    reason === "typing" &&
+    (state.pauseReason === "pan" || state.pauseReason === "selection");
   return {
     ...state,
     pausedUntil: state.pausedUntil !== null ? Math.max(state.pausedUntil, until) : until,
+    pauseReason: keepStrongerReason ? state.pauseReason : reason,
+  };
+}
+
+/**
+ * Resume Follow the work immediately after a prompt submit ONLY when the active
+ * pause came from `"typing"`, never discarding a user's recent pan or selection
+ * pause (OS1 ADR 0367 Wave 2 `resumeFollowFromPromptSubmit`).
+ */
+export function resumeFollowFromPromptSubmit(state: FollowWorkState): FollowWorkState {
+  if (state.pauseReason !== "typing") return state;
+  return {
+    ...state,
+    pausedUntil: null,
+    pauseReason: null,
   };
 }
 
@@ -414,7 +439,7 @@ export function consumeFollowWorkTarget(
   const target = unionWorldBoxes(state.burstBoxes);
   return {
     target,
-    state: { burstBoxes: [], lastPlacementAt: state.lastPlacementAt, pausedUntil: null },
+    state: { burstBoxes: [], lastPlacementAt: state.lastPlacementAt, pausedUntil: null, pauseReason: null },
   };
 }
 

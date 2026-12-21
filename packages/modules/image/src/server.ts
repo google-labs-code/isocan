@@ -15,8 +15,10 @@
  */
 
 import {
+  itemKind,
   newItemId,
   newVersionId,
+  parseImageMetadata,
   type Actor,
   type CanvasContents,
   type ModuleRequest,
@@ -27,6 +29,13 @@ import {
 import { CREDENTIAL_REF_PROP } from "@isocan/core/keys";
 import { bareModelId, modelFor } from "@isocan/core/models";
 import { sanitizeSvgBytes } from "@isocan/core/svg-sanitize";
+import {
+  calibratedSizeFor,
+  hiDpiScaleFor,
+  resolveInheritedMediaAspect,
+  sizeForMediaAspect,
+  type MediaAspectSourceNode,
+} from "@isocan/core/sizing";
 import {
   IMAGE_BACKGROUNDS,
   IMAGE_MAX_IDEMPOTENCY_KEY_LENGTH,
@@ -61,7 +70,6 @@ import {
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 const IMAGE_GENERATES_PER_MINUTE = 20;
-const IMAGE_CARD_SIZE = { width: 512, height: 512 } as const;
 const MAX_IDEMPOTENCY_ENTRIES = 512;
 
 const IMAGE_BAD_REQUEST = "image-bad-request";
@@ -275,6 +283,7 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
   const snapshot = await host.canvas(canvasId);
   const editItemId = body.editItem?.trim() || undefined;
   const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+  const aspectSources: MediaAspectSourceNode[] = [];
 
   if (editItemId) {
     const source = snapshot.canvas.items[editItemId];
@@ -289,6 +298,15 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
       return {
         status: 400,
         body: { error: `item ${editItemId} has no version to edit`, code: IMAGE_BAD_REQUEST },
+      };
+    }
+    if ((ver.mimeType || "").toLowerCase().startsWith("image/svg")) {
+      return {
+        status: 400,
+        body: {
+          error: `item ${editItemId} is an SVG drawing (${ver.mimeType}) — rasterize it to PNG/JPEG before passing it to image generation, or run \`isocan describe ${editItemId}\` first`,
+          code: IMAGE_BAD_REQUEST,
+        },
       };
     }
     if (typeof ver.size === "number" && ver.size > IMAGE_MAX_INPUT_BYTES) {
@@ -316,6 +334,12 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         },
       };
     }
+    aspectSources.push({
+      id: source.id,
+      kind: itemKind(source),
+      width: source.width,
+      height: source.height,
+    });
     parts.push({
       inlineData: {
         mimeType: ver.mimeType || "image/png",
@@ -345,6 +369,15 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           body: { error: `input item ${rawRef} has no matching version on ${canvasId}`, code: IMAGE_BAD_REQUEST },
         };
       }
+      if ((ver.mimeType || "").toLowerCase().startsWith("image/svg")) {
+        return {
+          status: 400,
+          body: {
+            error: `input item ${rawRef} is an SVG drawing (${ver.mimeType}) — rasterize it to PNG/JPEG before passing it as an image reference, or run \`isocan describe ${refItem.id}\` first`,
+            code: IMAGE_BAD_REQUEST,
+          },
+        };
+      }
       if (typeof ver.size === "number" && ver.size > IMAGE_MAX_INPUT_BYTES) {
         return {
           status: 413,
@@ -370,6 +403,12 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           },
         };
       }
+      aspectSources.push({
+        id: refItem.id,
+        kind: itemKind(refItem),
+        width: refItem.width,
+        height: refItem.height,
+      });
       parts.push({
         inlineData: {
           mimeType: ver.mimeType || "image/png",
@@ -379,6 +418,13 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
       resolvedInputs.push(parsed.versionNumber !== undefined ? `${refItem.id}@v${parsed.versionNumber}` : refItem.id);
     }
   }
+
+  const resolvedAspect = resolveInheritedMediaAspect({
+    aspectRatio: body.aspectRatio,
+    prompt,
+    sources: aspectSources,
+    defaultAspect: "1:1",
+  });
 
   const model = await defaultModelOf(host, body.model);
   const op: ImageOp = body.op ?? (editItemId ? "edit" : "generate");
@@ -410,7 +456,16 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
       },
       body: JSON.stringify({
         contents: [{ role: "user", parts }],
-        generationConfig: configResult.generationConfig,
+        generationConfig:
+          resolvedAspect.source !== "default"
+            ? {
+                ...configResult.generationConfig,
+                imageConfig: {
+                  ...((configResult.generationConfig.imageConfig as Record<string, unknown> | undefined) ?? {}),
+                  aspectRatio: resolvedAspect.aspectRatio,
+                },
+              }
+            : configResult.generationConfig,
       }),
     });
     const text = await res.text();
@@ -453,6 +508,15 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
     ...(dataSourcesSummary ? { [IMAGE_PROPS.dataSources]: dataSourcesSummary } : {}),
   };
 
+  const boxFor = (bytes: Uint8Array, mimeType: string, name: string) => {
+    const meta = parseImageMetadata(bytes, mimeType);
+    const natural = meta.width && meta.height ? { width: meta.width, height: meta.height } : undefined;
+    const nativeScale = hiDpiScaleFor({ filename: name, dpiX: meta.dpiX, dpiY: meta.dpiY });
+    return natural
+      ? calibratedSizeFor("image", natural, { nativeScale })
+      : sizeForMediaAspect("image", resolvedAspect.aspectRatio);
+  };
+  let primaryWidth = sizeForMediaAspect("image", resolvedAspect.aspectRatio).width;
   let itemId: string;
   if (editItemId && placementClass === "version") {
     itemId = editItemId;
@@ -497,6 +561,8 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
   } else {
     itemId = newItemId();
     const title = prompt.length > 64 ? `${prompt.slice(0, 61)}…` : prompt;
+    const box = boxFor(primary.bytes, primary.mimeType, filename);
+    primaryWidth = box.width;
     const derivedFrom = editItemId ?? (resolvedInputs.length > 0 ? parseVersionedItemRef(resolvedInputs[0]!).itemId : undefined);
     await host.submit({
       canvasId,
@@ -511,8 +577,8 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           filename,
           size: put.size,
         },
-        width: IMAGE_CARD_SIZE.width,
-        height: IMAGE_CARD_SIZE.height,
+        width: box.width,
+        height: box.height,
         placement: baseOrigin,
         title,
         properties: {
@@ -530,10 +596,12 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
 
   // Multi-image responses (layers, cutouts, SVG + preview) land every output beside the primary.
   const extraOutputs: ImageGenerateOutputItem[] = [];
+  let cursorX = baseOrigin.x + primaryWidth + 24;
   for (let i = 1; i < images.length; i++) {
     const extra = images[i]!;
     const extraFilename = imageFilename(`${prompt}-${i + 1}`, extra.mimeType);
     const extraPut = await host.putBlob(canvasId, extra.bytes, { mimeType: extra.mimeType, filename: extraFilename });
+    const extraBox = boxFor(extra.bytes, extra.mimeType, extraFilename);
     const extraItemId = newItemId();
     const extraVersionId = newVersionId();
     const title = prompt.length > 58 ? `${prompt.slice(0, 55)}… (${i + 1})` : `${prompt} (${i + 1})`;
@@ -550,9 +618,9 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           filename: extraFilename,
           size: extraPut.size,
         },
-        width: IMAGE_CARD_SIZE.width,
-        height: IMAGE_CARD_SIZE.height,
-        placement: { x: baseOrigin.x + i * (IMAGE_CARD_SIZE.width + 24), y: baseOrigin.y },
+        width: extraBox.width,
+        height: extraBox.height,
+        placement: { x: cursorX, y: baseOrigin.y },
         title,
         properties: {
           [IMAGE_PROPS.prompt]: prompt,
@@ -563,6 +631,7 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         },
       },
     });
+    cursorX += extraBox.width + 24;
     extraOutputs.push({
       itemId: extraItemId,
       versionId: extraVersionId,

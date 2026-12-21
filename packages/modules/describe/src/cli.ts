@@ -71,8 +71,9 @@ export const describeCli: CliModule = {
     {
       name: "item",
       title: "Describe an item for agents",
+      eager: false,
       description:
-        "Generate a caption-first agentDescription for an image, video, document, or screen item on the canvas and save it on the item's properties. The same act as `isocan describe <item>`.",
+        "Generate a caption-first agentDescription for an image, video, drawing, document, or screen item on the canvas and save it on the item's properties. The same act as `isocan describe <item>`.",
       inputSchema: {
         item: z.string().trim().min(1).describe("Item id or unique title to describe."),
       },

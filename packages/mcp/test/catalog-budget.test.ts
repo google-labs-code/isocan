@@ -29,9 +29,10 @@ import {
 /**
  * Guard the built-in MCP tool catalog against schema bloat and duplicate tool
  * aliases using UTF-8 byte measurements (matching Antigravity's `truncateItemsToFit`
- * customization token budget accounting; OS1 ADR 0332/0335 `b44234a8`, `496607e6`, `9ab79c4e`).
+ * customization token budget accounting; OS1 ADR 0332/0335 `b44234a8`, `496607e6`,
+ * `9ab79c4e`, tightened in ADR 0367 Wave 4 `9d8f3eb7`).
  */
-const BUILTIN_CATALOG_TOKEN_CEILING = 12_000;
+const BUILTIN_CATALOG_TOKEN_CEILING = 7_600;
 const BUILTIN_SINGLE_TOOL_BYTE_CEILING = 4_096;
 
 describe("MCP catalog budget guard and media/thread receipts (OS1 ADR 0332/0335)", () => {

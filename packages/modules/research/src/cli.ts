@@ -73,6 +73,7 @@ export const researchCli: CliModule = {
     {
       name: "run",
       title: "Run a grounded research job",
+      eager: false,
       description:
         "Start a home-polled grounded research job on this canvas. Immediately creates a placeholder item and returns `{ job, itemId }`; the home polls in the background and lands a cited Markdown report as a new version. The same act as `isocan research`.",
       inputSchema: {

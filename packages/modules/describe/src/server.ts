@@ -171,7 +171,7 @@ async function describeItem(req: ModuleRequest, host: ServerHost): Promise<Modul
     return {
       status: 400,
       body: {
-        error: `item ${itemId} is kind "${kind}" — describe supports image, video, document, and screen items`,
+        error: `item ${itemId} is kind "${kind}" — describe supports image, video, drawing, document, and screen items`,
         code: DESCRIBE_BAD_REQUEST,
       },
     };

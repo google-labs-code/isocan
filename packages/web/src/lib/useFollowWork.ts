@@ -22,8 +22,10 @@ import {
   createFollowWorkState,
   pauseFollowWork,
   recordAgentPlacement,
+  resumeFollowFromPromptSubmit,
   shouldFollowCanvasActor,
   shouldPreserveZoomOnFrame,
+  type FollowWorkPauseReason,
   type FollowWorkState,
 } from "@isocan/core/safe-viewport";
 import { useCanvasStore } from "../stores/canvasStore.ts";
@@ -35,6 +37,9 @@ import { glideToBox } from "./zoomactions.ts";
 
 /** Local storage key for the OS1 "Follow the work" toggle (default ON). */
 export const FOLLOW_WORK_STORAGE_KEY = "isocan.followWork.v1";
+
+/** Window custom event fired on prompt submit to clear typing-only pauses (OS1 ADR 0367 Wave 2). */
+export const FOLLOW_WORK_PROMPT_SUBMIT_EVENT = "isocan:prompt-submitted";
 
 /** Read persisted Follow-the-work preference, defaulting to `true` (OS1 parity). */
 export function readFollowWorkPref(): boolean {
@@ -328,28 +333,44 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       flushTimerRef.current = setTimeout(tryFlush, 160);
     });
 
-    const pauseNow = () => {
-      stateRef.current = pauseFollowWork(stateRef.current, Date.now(), FOLLOW_WORK_RESUME_MS);
+    const pauseNow = (reason: FollowWorkPauseReason) => {
+      stateRef.current = pauseFollowWork(stateRef.current, Date.now(), FOLLOW_WORK_RESUME_MS, reason);
+    };
+
+    const onPromptSubmitted = () => {
+      const next = resumeFollowFromPromptSubmit(stateRef.current);
+      if (next !== stateRef.current) {
+        stateRef.current = next;
+        if (next.burstBoxes.length > 0) {
+          clearFlush();
+          flushTimerRef.current = setTimeout(tryFlush, 0);
+        }
+      }
     };
 
     let stagePointerDown = false;
     const onWheel = (e: WheelEvent) => {
-      if (isStageTarget(e.target)) pauseNow();
+      if (isStageTarget(e.target)) pauseNow("pan");
     };
     const onPointerDown = (e: PointerEvent) => {
       if (!isStageTarget(e.target)) return;
       stagePointerDown = true;
-      pauseNow();
+      pauseNow("pan");
     };
     const onPointerEnd = () => {
       if (!stagePointerDown) return;
       stagePointerDown = false;
-      pauseNow();
+      pauseNow("pan");
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (MODIFIER_KEYS.has(e.key)) return;
-      if (isEditableOrZoomTarget(e.target)) return;
-      pauseNow();
+      if (isEditableOrZoomTarget(e.target)) {
+        if (e.target instanceof Element && e.target.closest(".prompt-pill") !== null) {
+          pauseNow("typing");
+        }
+        return;
+      }
+      pauseNow("typing");
     };
 
     if (typeof document !== "undefined") {
@@ -360,10 +381,11 @@ export function useFollowWork(canvasId: string, actor: Actor): {
       window.addEventListener("pointerup", onPointerEnd, { capture: true, passive: true });
       window.addEventListener("pointercancel", onPointerEnd, { capture: true, passive: true });
       window.addEventListener("keydown", onKeyDown, true);
+      window.addEventListener(FOLLOW_WORK_PROMPT_SUBMIT_EVENT, onPromptSubmitted);
     }
 
     const unsubUi = useUiStore.subscribe((cur, prev) => {
-      if (!sameIds(cur.selectedItemIds, prev.selectedItemIds)) pauseNow();
+      if (!sameIds(cur.selectedItemIds, prev.selectedItemIds)) pauseNow("selection");
     });
 
     return () => {
@@ -379,6 +401,7 @@ export function useFollowWork(canvasId: string, actor: Actor): {
         window.removeEventListener("pointerup", onPointerEnd, true);
         window.removeEventListener("pointercancel", onPointerEnd, true);
         window.removeEventListener("keydown", onKeyDown, true);
+        window.removeEventListener(FOLLOW_WORK_PROMPT_SUBMIT_EVENT, onPromptSubmitted);
       }
     };
   }, [canvasId, actor.id, enabled]);

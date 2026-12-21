@@ -130,10 +130,17 @@ function isModuleToolEager(tool: Pick<McpTool, "eager">): boolean {
   return tool.eager !== false;
 }
 
-/** Built-in tools left lazy on hosts that support per-tool `toolConfig` (OS1 `9ab79c4e`). */
+/**
+ * Built-in tools left lazy on hosts that support per-tool `toolConfig`
+ * (OS1 ADR 0332/0335 `9ab79c4e`, tightened in ADR 0367 Wave 4 `4669cec6` / `9d8f3eb7`).
+ */
 const LAZY_BUILT_IN_TOOLS: readonly string[] = Object.freeze([
+  "list_canvases",
   "read_activity",
+  "read_context_content",
+  "read_context_summary",
   "read_personal_context",
+  "who",
 ]);
 
 /**
