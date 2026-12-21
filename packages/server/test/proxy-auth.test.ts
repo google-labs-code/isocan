@@ -178,7 +178,7 @@ describe("Reverse-proxy identity attestation + per-home transport gateway", () =
     if (existsSync(distIndex)) {
       const pageRes = await fetch(`${gw.url}/`);
       expect(pageRes.status).toBe(200);
-      expect(await pageRes.text()).toContain('<html lang="en" data-sso="true">');
+      expect(await pageRes.text()).toMatch(/<html lang="en"[^>]* data-sso="true"[^>]*>/);
     }
 
     // 1. Alice configures gateway mapping for canonical https://canvas.acme.example

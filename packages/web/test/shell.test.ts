@@ -62,6 +62,8 @@ interface Harness {
   /** Flip the network off. */
   offline: () => void;
   online: () => void;
+  /** Replace the HTML served for `/index.html` and navigations to simulate a deploy. */
+  setShellHtml: (html: string) => void;
   /** Simulate an auth-proxy redirect on subsequent network fetches. */
   setNetworkMode: (mode: "ok" | "offline" | "opaqueredirect" | "cross-origin-redirect") => void;
   /** What the (fake) network was asked for. */
@@ -82,8 +84,9 @@ const SHELL_HTML = `<!doctype html><html><head>
   <link rel="stylesheet" crossorigin href="/assets/index-D2wqCYKm.css">
 </head><body><div id="root"></div></body></html>`;
 
-function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
+function load(startOffline = false, initialShellHtml: string = SHELL_HTML): Harness {
   const source = readFileSync(SW, "utf8");
+  let shellHtml = initialShellHtml;
   const handlers = new Map<string, (event: any) => void>();
   const cache = new Map<string, { body: string; from: string }>();
   const requests: string[] = [];
@@ -221,6 +224,7 @@ function load(startOffline = false, shellHtml: string = SHELL_HTML): Harness {
     open: (name: string) => cacheApi.open(name),
     offline: () => void (networkMode = "offline"),
     online: () => void (networkMode = "ok"),
+    setShellHtml: (html: string) => void (shellHtml = html),
     setNetworkMode: (mode) => void (networkMode = mode),
     requests,
     fetchInits,
@@ -380,6 +384,22 @@ describe("the cache is bounded by one build", () => {
     // cache: they delete it on their next visit, with nothing to do by hand.
     expect(source).toContain('const CACHE = "isocan-shell-v2"');
     expect(source).not.toContain('"isocan-shell-v1"');
+  });
+
+  it("sweeps stale hashed assets when a navigation delivers a new shell manifest without changing sw.js", async () => {
+    await sw.fetch(`${origin}/assets/StageEditor-OLD9999.js`);
+    expect(sw.cached()).toContain(`${origin}/assets/StageEditor-OLD9999.js`);
+
+    const nextHtml = SHELL_HTML.replace("index-_NQH5FWZ.js", "index-DEPLOY2.js");
+    sw.setShellHtml(nextHtml);
+    await sw.fetch(`${origin}/index.html`, { mode: "navigate" });
+    // Allow the async post-navigation sweep microtasks to finish.
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(sw.cached()).not.toContain(`${origin}/assets/index-_NQH5FWZ.js`);
+    expect(sw.cached()).not.toContain(`${origin}/assets/StageEditor-OLD9999.js`);
+    expect(sw.cached()).toContain(`${origin}/assets/index-D2wqCYKm.css`);
+    expect(sw.cached()).toContain(`${origin}/index.html`);
   });
 });
 

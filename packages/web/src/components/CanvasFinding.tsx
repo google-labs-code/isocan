@@ -14,37 +14,17 @@
  * limitations under the License.
  */
 
-import { Suspense, lazy, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { readRecents } from "../lib/recents.ts";
 import { useCanvasStore } from "../stores/canvasStore.ts";
 
-/**
- * **The arrival screen's ground answers the pointer** (19 Oct 2026).
- *
- * Dion: "can we also have it so the cursor effect works on top as though on
- * the canvas itself?" So the veil wears the living ground itself — Snow takes
- * footprints and swirls its flakes, Night's cursor is a firefly — through the
- * same `LivingGround` and chunk a canvas wearing that ground uses, pinned to
- * the window. It never takes the presence feed (`cursors={false}`): that
- * belongs to the board underneath.
- *
- * The painted still stays the screen's own background, so it shows while the
- * chunk arrives, under reduced motion, without WebGL2 and if the host gives
- * up; in all of those the CSS motes drift over it instead, which is also what
- * `Suspense` shows while the living layer loads.
- */
-const Living = lazy(() =>
-  import("./themes/LivingGround.tsx").then((m) => ({ default: m.LivingGround })),
-);
+/** Wait briefly before revealing the veil so IndexedDB-cached revisits open straight onto the board. */
+const VEIL_DELAY_MS = 150;
+/** Match `.canvas-finding`'s 160ms exit transition plus one frame. */
+const VEIL_FADE_MS = 180;
 
 function Motes() {
   return <div className="canvas-finding-motes" aria-hidden="true" />;
-}
-
-/** Whether this browser should get the living layer at all: motion allowed,
- *  and WebGL2 present (jsdom and old browsers have neither). */
-function canLive(): boolean {
-  return typeof window !== "undefined" && typeof window.WebGL2RenderingContext === "function" && !reducedMotion();
 }
 
 /**
@@ -63,10 +43,6 @@ export function CanvasFinding({
   fadingOut?: boolean;
 }) {
   const recentTitle = readRecents().find((entry) => entry.id === canvasId)?.title ?? null;
-  // Read once: the veil is up for seconds, and the stylesheet follows a
-  // mid-arrival flip on its own; only the living layer's choice is frozen.
-  const [dark] = useState(() => typeof document !== "undefined" && document.documentElement.dataset.theme === "dark");
-  const [live] = useState(canLive);
 
   return (
     <div
@@ -75,13 +51,7 @@ export function CanvasFinding({
       aria-live="polite"
       aria-hidden={fadingOut || undefined}
     >
-      {live ? (
-        <Suspense fallback={<Motes />}>
-          <Living theme={dark ? "night" : "snow"} anchor="window" still={<Motes />} cursors={false} />
-        </Suspense>
-      ) : (
-        <Motes />
-      )}
+      <Motes />
       <div className="canvas-finding-wash" aria-hidden="true" />
       <div className="canvas-finding-inner">
         <svg
@@ -171,15 +141,20 @@ export function CanvasArrivalVeil({
       s.connection === "upgrade-required",
   );
   const settled = !asking && storeReady;
-  const [visible, setVisible] = useState(() => !settled);
+  const [visible, setVisible] = useState(false);
 
   useEffect(() => {
-    if (!settled || !visible) return;
-    if (reducedMotion()) {
-      setVisible(false);
-      return;
+    if (settled) {
+      if (!visible) return;
+      if (reducedMotion()) {
+        setVisible(false);
+        return;
+      }
+      const timer = window.setTimeout(() => setVisible(false), VEIL_FADE_MS);
+      return () => window.clearTimeout(timer);
     }
-    const timer = window.setTimeout(() => setVisible(false), 380);
+    if (visible) return;
+    const timer = window.setTimeout(() => setVisible(true), VEIL_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [settled, visible]);
 

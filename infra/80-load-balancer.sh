@@ -145,8 +145,9 @@ else
     --global \
     --load-balancing-scheme=EXTERNAL_MANAGED \
     --enable-cdn \
-    --cache-mode=USE_ORIGIN_HEADERS >/dev/null
-  made "${BACKEND_NAME} (CDN on, cache-mode=USE_ORIGIN_HEADERS)"
+    --cache-mode=USE_ORIGIN_HEADERS \
+    --compression-mode=AUTOMATIC >/dev/null
+  made "${BACKEND_NAME} (CDN on, cache-mode=USE_ORIGIN_HEADERS, compression-mode=AUTOMATIC)"
   note "the WebSocket lifetime is Cloud Run's --timeout=${REQUEST_TIMEOUT}s — the backend"
   note "service carries no timeout of its own, because a serverless NEG refuses one."
 fi

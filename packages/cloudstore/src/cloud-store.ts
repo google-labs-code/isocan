@@ -620,15 +620,21 @@ export class CloudStore implements Store {
    */
   async tipSeq(id: string): Promise<number | null> {
     const canvas = await this.db.doc(canvasDoc(id)).get();
-    if (!canvas.exists || canvas.data()?.["deleted"] === true) return null;
+    const data = canvas.data();
+    if (!canvas.exists || data?.["deleted"] === true) return null;
     const newest = await this.db
       .collection(opsCollection(id))
       .orderBy("seq", "desc")
       .limit(1)
       .get();
     const fromLog = newest.empty ? 0 : ((newest.docs[0]!.data()["seq"] as number | undefined) ?? 0);
+    // Compacted marks keep their seq in `opsCollection`, so any non-empty log
+    // already reflects the tip without downloading and parsing the GCS snapshot
+    // (or writing to `canvases/{id}` on snapshot flushes).
+    if (fromLog > 0) return fromLog;
+    if (typeof data?.["purgedAt"] === "string") return 0;
     const snapshot = await this.readSnapshot(id);
-    return Math.max(fromLog, snapshot?.lastSeq ?? 0);
+    return snapshot?.lastSeq ?? 0;
   }
 
   async appendLog(id: string, entry: LogEntry): Promise<void> {

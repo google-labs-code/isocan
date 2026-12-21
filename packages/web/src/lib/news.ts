@@ -15,7 +15,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { unseen } from "@isocan/core";
+import { unseen, type NewsDay } from "@isocan/core";
 import { fetchNews } from "./api.ts";
 
 const SEEN_KEY = "isocan.news.seen";
@@ -43,17 +43,36 @@ export function markSeen(day: string | null): void {
   }
 }
 
+let cachedNewsDays: NewsDay[] | null = null;
+let newsInFlight: Promise<NewsDay[]> | null = null;
+
+function loadNewsSummary(): Promise<NewsDay[]> {
+  if (cachedNewsDays !== null) return Promise.resolve(cachedNewsDays);
+  if (!newsInFlight) {
+    newsInFlight = fetchNews(true)
+      .then((r) => {
+        cachedNewsDays = r.days;
+        return r.days;
+      })
+      .finally(() => {
+        newsInFlight = null;
+      });
+  }
+  return newsInFlight;
+}
+
 /**
  * How many days this reader has not seen. Zero for a first visit on purpose —
  * meeting somebody with fifty unread notices is a chore, not a welcome, and a
  * dot is a claim about their attention rather than about the list.
  */
 export function useUnreadNews(): number {
-  const [count, setCount] = useState(0);
+  const [count, setCount] = useState(() => (cachedNewsDays ? unseen(cachedNewsDays, lastSeen()).length : 0));
   useEffect(() => {
+    if (lastSeen() === null) return;
     let live = true;
-    fetchNews()
-      .then((r) => live && setCount(unseen(r.days, lastSeen()).length))
+    loadNewsSummary()
+      .then((days) => live && setCount(unseen(days, lastSeen()).length))
       .catch(() => {
         /* a home that will not answer has no news; the dot stays off */
       });

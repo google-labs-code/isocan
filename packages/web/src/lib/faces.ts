@@ -103,6 +103,20 @@ export function isSsoHome(): boolean {
 }
 
 /**
+ * True when the serving home stamped `data-single-home="true"` (authoritative
+ * hosted home with no `workstation.homes` or `birthHome`), so every canvas on
+ * this origin lives here and `useCanvasHome` does not need a blocking `/api/homes`
+ * round trip before connecting.
+ */
+export function isSingleHome(): boolean {
+  try {
+    return typeof document !== "undefined" && document.documentElement.dataset.singleHome === "true";
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Operator-supplied plain-text notice banner stamped onto `<html>` as
  * `data-notice` whenever `ISOCAN_NOTICE_BANNER` is configured on the server.
  * Returns `null` when unset so unconfigured homes render no extra bar.

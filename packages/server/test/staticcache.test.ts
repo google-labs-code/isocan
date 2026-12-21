@@ -76,4 +76,29 @@ describe("what the app server lets a browser keep", () => {
     // the filename carries a content hash, so new bytes get a new name.
     expect(asset).toMatch(/-[A-Za-z0-9_-]{8,}\.(?:js|css)$/);
   });
+
+  it("compresses compressible entry assets and advertises Vary: Accept-Encoding", async () => {
+    const html = await (await fetch(`${base}/`)).text();
+    const asset = html.match(/\/?assets\/[A-Za-z0-9._-]+\.js/)?.[0];
+    expect(asset).toBeTruthy();
+    const res = await fetch(`${base}/${asset!.replace(/^\//, "")}`, {
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(res.status).toBe(200);
+    expect(["br", "gzip"]).toContain(res.headers.get("content-encoding"));
+    expect((res.headers.get("vary") ?? "").toLowerCase()).toContain("accept-encoding");
+    expect((await res.text()).length).toBeGreaterThan(1024);
+  });
+
+  it("caches static ground images for a day and answers conditional requests with 304", async () => {
+    const first = await fetch(`${base}/grounds/snow.jpg`);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("public, max-age=86400");
+    const etag = first.headers.get("etag");
+    expect(etag).toBeTruthy();
+    const again = await fetch(`${base}/grounds/snow.jpg`, {
+      headers: { "if-none-match": etag! },
+    });
+    expect(again.status).toBe(304);
+  });
 });

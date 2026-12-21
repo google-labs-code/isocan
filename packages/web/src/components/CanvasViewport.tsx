@@ -44,7 +44,7 @@ import { useGestureStore } from "../stores/gestureStore.ts";
 import { useViewportStore } from "../stores/viewportStore.ts";
 import { pan, pinch, pinchFactor, screenToWorld, zoomAt, type TwoPoints, type Viewport } from "../lib/viewport.ts";
 import { GuideLines, MarqueeRect, useViewportVirtualization } from "./ViewportOverlays.tsx";
-import { moduleDropFor } from "../modules.ts";
+import { loadExperiments, moduleDropFor } from "../modules.ts";
 import { creationDestination, selectCreatedItems } from "../lib/groupplacement.ts";
 import { newGroupId } from "@isocan/core";
 import { type Sample, coastFrame, flickVelocity } from "../lib/inertia.ts";
@@ -104,6 +104,11 @@ import { openContextMenu } from "../lib/contextmenu.ts";
 const menuView = () => import("./ContextMenu.tsx");
 const menus = () => {
   void menuView();
+  if (useUiStore.getState().experiments.length > 0) {
+    return Promise.all([import("../lib/menuentries.tsx"), loadExperiments({ full: true })]).then(
+      ([entries]) => entries,
+    );
+  }
   return import("../lib/menuentries.tsx");
 };
 const ContextMenu = lazy(() => menuView().then((m) => ({ default: m.ContextMenu })));

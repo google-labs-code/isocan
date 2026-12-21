@@ -76,11 +76,48 @@ describe("CanvasFinding arrival screen", () => {
     expect(host.querySelector(".canvas-finding-wash")).toBeTruthy();
   });
 
-  it("holds the veil across asking and store load, then fades out once the canvas arrives", () => {
+  it("skips mounting the veil when the canvas settles within the 150ms delay", () => {
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        root.render(h(CanvasArrivalVeil, { canvasId: "prj_fast", asking: false }));
+      });
+      expect(host.querySelector(".canvas-finding")).toBeNull();
+
+      act(() => {
+        vi.advanceTimersByTime(100);
+        useCanvasStore.setState({
+          record: {
+            id: "prj_fast",
+            title: "Acme Fast",
+            description: "",
+            properties: {},
+            createdAt: "",
+            createdBy: { id: "usr_a", name: "Ada" },
+            updatedAt: "",
+            updatedBy: { id: "usr_a", name: "Ada" },
+          },
+          connection: "live",
+        });
+      });
+      act(() => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(host.querySelector(".canvas-finding")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("holds the veil after 150ms across asking and store load, then fades out once the canvas arrives", () => {
     vi.useFakeTimers();
     try {
       act(() => {
         root.render(h(CanvasArrivalVeil, { canvasId: "prj_acme", asking: true }));
+      });
+      expect(host.querySelector(".canvas-finding")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(160);
       });
       expect(host.querySelector(".canvas-finding")).toBeTruthy();
       expect(host.querySelector(".canvas-finding")?.classList.contains("fading-out")).toBe(false);
@@ -112,9 +149,9 @@ describe("CanvasFinding arrival screen", () => {
       expect(veil?.classList.contains("fading-out")).toBe(true);
       expect(veil?.getAttribute("aria-hidden")).toBe("true");
 
-      // After the 380ms cross-fade, the veil unmounts completely.
+      // After the 180ms cross-fade, the veil unmounts completely.
       act(() => {
-        vi.advanceTimersByTime(400);
+        vi.advanceTimersByTime(200);
       });
       expect(host.querySelector(".canvas-finding")).toBeNull();
     } finally {

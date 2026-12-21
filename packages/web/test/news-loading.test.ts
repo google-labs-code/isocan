@@ -84,10 +84,18 @@ it("still shows release notes when browser storage refuses writes", async () => 
   expect(localStorage.getItem(seenKey)).toBeNull();
 });
 
-it("keeps the unread indicator available without opening the dialog", async () => {
+it("skips fetching news on a first visit when nothing has been marked seen", async () => {
+  function Count() { return h("output", null, useUnreadNews()); }
+  await act(async () => root.render(h(Count)));
+  expect(host.textContent).toBe("0");
+  expect(fetchNews).not.toHaveBeenCalled();
+});
+
+it("keeps the unread indicator available without opening the dialog, requesting summary only", async () => {
   function Count() { return h("output", null, useUnreadNews()); }
   localStorage.setItem(seenKey, "2026-11-17");
   await act(async () => root.render(h(Count)));
   expect(host.textContent).toBe("1");
+  expect(fetchNews).toHaveBeenCalledWith(true);
   expect(localStorage.getItem(seenKey)).toBe("2026-11-17");
 });

@@ -213,7 +213,16 @@ export function attachWebSockets(
   rc?: RcHolds,
   options: WebSocketOptions = {},
 ): () => void {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: {
+      threshold: 1024,
+      zlibDeflateOptions: { level: 3 },
+      zlibInflateOptions: { chunkSize: 16 * 1024 },
+      clientNoContextTakeover: true,
+      serverNoContextTakeover: true,
+    },
+  });
   const rooms = new Map<string, Map<WebSocket, Member>>();
   // The one reader of the room map from outside this closure, and it can only
   // count — see `SocketCensus`.
@@ -288,19 +297,25 @@ export function attachWebSockets(
    */
   const beat = async (): Promise<void> => {
     const beaten = new Set<WebSocket>();
+    const activeRooms: Array<{ canvasId: string; open: WebSocket[] }> = [];
     for (const [canvasId, room] of rooms) {
       const open = [...room.keys()].filter((s) => s.readyState === WebSocket.OPEN);
-      if (open.length === 0) continue;
-      const tip = await engine.tipSeq(canvasId);
-      const payload =
-        tip === null
-          ? bareBeat
-          : JSON.stringify({ type: "heartbeat", canvasId, tip, ...revision } satisfies ServerMessage);
-      for (const socket of open) {
-        socket.send(payload);
-        beaten.add(socket);
-      }
+      if (open.length > 0) activeRooms.push({ canvasId, open });
     }
+    await Promise.all(
+      activeRooms.map(async ({ canvasId, open }) => {
+        const tip = await engine.tipSeq(canvasId);
+        const payload =
+          tip === null
+            ? bareBeat
+            : JSON.stringify({ type: "heartbeat", canvasId, tip, ...revision } satisfies ServerMessage);
+        for (const socket of open) {
+          if (socket.readyState !== WebSocket.OPEN) continue;
+          socket.send(payload);
+          beaten.add(socket);
+        }
+      }),
+    );
     // A socket that has not joined a room yet still needs proof of life; it
     // has no canvas to be behind on, so it gets the beat without a tip.
     for (const socket of wss.clients) {
@@ -454,12 +469,10 @@ export function attachWebSockets(
       setTimeout(() => {
         pendingRoster.delete(canvasId);
         void Promise.all([
-          engine.actorColors(),
-          engine.actorNames(),
-          engine.actorJoins(),
+          engine.actorRosterSummary(),
           engine.resolveSessions(presence.roster(canvasId)),
         ]).then(
-          ([colors, names, joined, sessions]) => {
+          ([{ colors, names, joined }, sessions]) => {
             rosterFailing = false;
             broadcast(canvasId, {
               type: "presence-roster",
@@ -685,9 +698,8 @@ export function attachWebSockets(
       // A replica dialling a canvas its home has deleted takes this path,
       // and 4404 is what makes it stop dialling.
       const snapshot = await engine.getSnapshot(canvasId).catch(() => null);
-      const [joined, kinds] = snapshot
-        ? await Promise.all([engine.actorJoins(), engine.actorKinds()])
-        : [undefined, undefined];
+      const joined = snapshot?.joined;
+      const kinds = snapshot ? await engine.actorKinds(false) : undefined;
       const ownership = snapshot ? { joined, kinds } : undefined;
       if (!admissionIn(badge, canvasId)) {
         const answer = snapshot
@@ -745,7 +757,9 @@ export function attachWebSockets(
       return;
     }
     try {
-      const snapshot = await engine.getSnapshot(canvasId);
+      // `admitted` already refreshed the actor registry seconds/ms earlier;
+      // keep `runtime` fresh while reusing the 1s actor-registry window.
+      const snapshot = await engine.getSnapshot(canvasId, { freshActors: false });
       requireGroupClient(features, snapshot.project);
       requireQuestionnaireClient(features, snapshot.canvas);
       /**

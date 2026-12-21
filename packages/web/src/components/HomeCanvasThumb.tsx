@@ -261,6 +261,7 @@ export function HomeCanvasThumb({
       setPreviewChecked(true);
       return;
     }
+    if (!visible) return;
     const immediate = peekCanvasPreview(canvasId, updatedAt, theme);
     if (immediate) {
       setPreviewUrl(immediate);
@@ -289,7 +290,7 @@ export function HomeCanvasThumb({
     return () => {
       alive = false;
     };
-  }, [canvasId, updatedAt, theme, disabled]);
+  }, [canvasId, updatedAt, theme, disabled, visible]);
 
   const prevCanvasIdRef = useRef(canvasId);
   useEffect(() => {

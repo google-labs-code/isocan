@@ -3803,8 +3803,8 @@ img { height: auto; }
   opacity: 1;
   transform: none;
   transition:
-    opacity 360ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    transform 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
+    opacity 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 :root[data-theme="dark"] .canvas-finding {
   /* Night: the sky's stars and the horizon's lanterns sit above the name, the
