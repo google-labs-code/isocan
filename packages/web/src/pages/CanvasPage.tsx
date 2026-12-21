@@ -103,7 +103,7 @@ import {
   FilesPanel,
   OfflineBar,
   PersonasPanel,
-  ReactionBar,
+  ReactionBar, ColorLensBar,
   SprintChip,
   TrashPanel,
   Viewer,
@@ -1330,7 +1330,7 @@ function CanvasSurface({
       <Minimap />
       {canEdit && <TrashPanel key={canvasId} canvasId={canvasId} actor={actor} />}
       <RailStrip canvasId={canvasId} actor={actor} />
-      <ReactionBar canvasId={canvasId} />
+      <ReactionBar canvasId={canvasId} /><ColorLensBar canvasId={canvasId} actor={actor} />
       {!phone && canEdit && !mainPanelOpen && chatAt !== "bottom" && !chatFullScreen && (
         <Suspense fallback={null}>
           <PromptPill canvasId={canvasId!} actor={actor} initialFolded />

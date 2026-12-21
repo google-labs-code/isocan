@@ -36,8 +36,10 @@ a `credit` line saying who it is after and that it is not affiliated, its
   wake does the rest. `@Inevitable what do you make of #Checkout?` in the Chat
   wakes an enrolled critic the same way.
 - The critic is bounded per run (the thread that asked) by its card's
-  `budget`: turns, counted by the rc, and dollars where the harness reports
-  them. At a cap the rc stops it and says so in the thread in one line.
+  `budget`: turns, counted by the rc, and dollars. A harness that sends a
+  cost is taken as sent. One that sends tokens and no dollars is priced
+  from those tokens at standard list, and the rc says so. At a cap the rc
+  stops it and says so in the thread in one line.
 - `isocan critique notes <item>` — the critics' notes on a screen, read back:
   who, kind, question, where (fractions of the screen) and the move.
 

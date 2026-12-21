@@ -35,11 +35,27 @@ export function ChatHandle({ canvasId }: { canvasId: string }) {
   const [head, setHead] = useState<HTMLElement | null>(null);
 
   // After the commit that drew (or removed) the dock — and again for each
-  // canvas, whose panel is a fresh one.
-  useLayoutEffect(
-    () => setHead(open && loaded ? document.querySelector<HTMLElement>(".main-panel > .panel-head") : null),
-    [open, loaded, canvasId],
-  );
+  // canvas, whose panel is a fresh one. The panel is lazy: a Chat opened after
+  // load draws its header a beat later, so watch for it until it arrives
+  // (#2887), then stop watching.
+  useLayoutEffect(() => {
+    if (!open || !loaded) {
+      setHead(null);
+      return;
+    }
+    const find = () => document.querySelector<HTMLElement>(".main-panel > .panel-head");
+    const now = find();
+    setHead(now);
+    if (now) return;
+    const watch = new MutationObserver(() => {
+      const found = find();
+      if (!found) return;
+      watch.disconnect();
+      setHead(found);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [open, loaded, canvasId]);
 
   // Pick the Chat up by its header — anywhere but its buttons, which stay
   // buttons. A press that never travels is still just a press.

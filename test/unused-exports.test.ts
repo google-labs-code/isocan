@@ -82,12 +82,21 @@ const repo = fileURLToPath(new URL("..", import.meta.url));
  * `models` `LIVE_VISION_TRANSPORT`, `sizing` `hiDpiScaleFor`, `safe-viewport`
  * `shouldPreserveZoomOnFrame`, and `canvas-groups` `isAutoLayoutPulledOut`).
  *
- * Raised 126 -> 137 on 10 Dec 2026 for the deliberate public `@isocan/core` rule
- * helpers ported in the 10 Dec Wave 2 Open Stitch sync (ADRs 0367 & 0368:
- * `careful` Figma URL/embed/sandbox/postMessage rules, `sizing` media aspect
- * inheritance & fitted-box guard, and `context-graph` `MAX_DISTANT_UNSELECTED_NODES`).
+ * Raised 126 -> 135 on 12 Dec 2026 for the deliberate public `@isocan/core` rule
+ * helpers ported in the 11 Dec Open Stitch sync (ADR 0371 & Release 0381:
+ * `careful` SVG attachment CSP/MIME check, Search suggestions sandbox/CSP/sanitizer,
+ * pflag short-cluster parser & Workspace read-only classifier; `models`
+ * per-model Vertex image locations).
+ *
+ * Raised 135 -> 146 on 13 Dec 2026 for the deliberate public `@isocan/core` rule
+ * helpers ported in the 12 Dec Open Stitch sync (ADRs 0372–0374 & Weekly Audit:
+ * `output-mode` share filter & semantic zoom detent, `home-activity` Chief
+ * Prepared shelf / deliverable-link resolver / autonomy & quiet-hours rules,
+ * `context-budget` onboarding Working Profile seed & starter lineup,
+ * `svg-sanitize` `<use>` bomb cap, `careful` suggestion host allowlist, and
+ * `voice-choreography` `evaluateVoiceBellControl`).
  */
-const CEILING = 137;
+const CEILING = 146;
 
 describe("exports that promise something to nobody", () => {
   it("is no more than the last number somebody agreed to", () => {

@@ -1,13 +1,14 @@
 ## Image
 
-Generate or edit a single image on the canvas with your Gemini key.
+Generate or edit images on the canvas with Nano Banana 3 (`gemini-nano-banana-3` default, OS1 ADR 0371).
 
-- `isocan image "<prompt>" [--edit <item>] [--input <item>] [--aspect <ratio>] [--model <id>] [--json]` — generate
+- `isocan image "<prompt>" [--edit <item>] [--input <item[@vN]>] [--aspect <ratio>] [--op <op>] [--size <1K|2K|4K|8K>] [--background <auto|opaque|transparent>] [--model <id>] [--json]` — generate
   a new image item (inheriting aspect from `--aspect`, prompt cues, or a single
-  visual source and sizing from decoded natural pixels), or pass `--edit <item>`
-  to stack an edited version onto an existing item (`parent`, `derived-from`,
-  `credentialRef`).
-- `isocan image generate "<prompt>" [--edit <item>] [--input <item>] [--aspect <ratio>] [--model <id>] [--json]` —
-  explicit subcommand form of the same act.
+  visual source and sizing from decoded natural pixels), stack a new version on
+  same-picture ops (`edit`, `reframe`, `upscale`, `erase`, `part_edit`, `move`),
+  or place new stacked item(s) beside the source on different-picture ops
+  (`restyle`, `layers`, `depth`, `cut_out`, `svg`). Multi-image responses land
+  every output; `svg` outputs are sanitized through the allowlist SVG sanitizer.
+- `isocan image generate "<prompt>" [...]` — explicit subcommand form of the same act.
 
-MCP agents receive the same verb as `image_generate` (`{ prompt, editItem?, inputs?, aspectRatio?, model?, idempotencyKey? }`).
+MCP agents receive the same verb as `image_generate` (`{ prompt, editItem?, inputs?, aspectRatio?, op?, size?, background?, model?, idempotencyKey? }`).

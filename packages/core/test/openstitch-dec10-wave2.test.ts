@@ -240,6 +240,10 @@ describe("OpenStitch Dec 10 Wave 2 — Live-embed-first Figma URL & sandbox safe
       detectPastedFigmaUrl("", '<a href="https://www.figma.com/slides/SlideKey123456?node-id=1:2&amp;t=abc">Deck</a>')
         ?.nodeId,
     ).toBe("1-2");
+    // Single-pass entity decoding: do not double-unescape `&amp;quot;` into `"`.
+    expect(
+      detectPastedFigmaUrl("", '<a href="https://www.figma.com/slides/SlideKey123456/Deck&amp;quot;A">Deck</a>')?.slug,
+    ).toBe("Deck&quot;A");
     expect(
       detectPastedFigmaUrl(
         "",

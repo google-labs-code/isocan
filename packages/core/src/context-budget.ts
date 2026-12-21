@@ -32,17 +32,125 @@ export const CONTEXT_BUDGETS = {
 
 type MemoryTier = keyof typeof CONTEXT_BUDGETS;
 
-/** Five facets for personal observations on a person's private "About you" canvas. */
+/** Six facets for the Living User Model on a person's private "About you" canvas (OS1 ADR 0377 P2). */
 export const MEMORY_FACETS = [
   "identity_and_domains",
+  "goals_and_active_bets",
   "problem_solving_and_cognition",
+  "social_and_communication",
   "quality_and_taste_bar",
-  "workflow_and_modality_patterns",
-  "collaboration_intuition",
+  "skills_and_growth_edges",
 ] as const;
 
-/** Union of the five personal memory facet keys. */
+/** Union of the six personal memory facet keys. */
 export type MemoryFacet = (typeof MEMORY_FACETS)[number];
+
+const MEMORY_FACET_SET: ReadonlySet<string> = new Set(MEMORY_FACETS);
+const LEGACY_FACET_MAP: ReadonlyMap<string, MemoryFacet> = new Map([
+  ["workflow_and_modality_patterns", "quality_and_taste_bar"],
+  ["collaboration_intuition", "social_and_communication"],
+]);
+
+/**
+ * Normalize a personal memory facet key to the 6-facet Living User Model
+ * (OS1 ADR 0377 P2), remapping legacy 5-facet keys cleanly.
+ */
+export function normalizeMemoryFacet(raw: string | null | undefined): MemoryFacet | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim().toLowerCase();
+  if (MEMORY_FACET_SET.has(trimmed)) return trimmed as MemoryFacet;
+  return LEGACY_FACET_MAP.get(trimmed);
+}
+
+/** Minimum distinct sessions before a style habit may enter automatically (OS1 ADR 0377 P7). */
+export const AUTO_HABIT_MIN_SESSIONS = 3;
+
+/** Opt-in candid coaching intensity levels (OS1 ADR 0377 P6). */
+export const COACHING_INTENSITIES = ["off", "gentle", "candid"] as const;
+type CoachingIntensity = (typeof COACHING_INTENSITIES)[number];
+
+/** Two-tier consent status for learned personalization rules (OS1 ADR 0377 P7). */
+type PreferenceTrustTier = "auto_habit" | "pending_confirmation" | "confirmed";
+
+/** Category of a candidate learned preference (OS1 ADR 0377 P7). */
+type PreferenceCategory =
+  | "style_habit"
+  | "goal"
+  | "hard_constraint"
+  | "growth_edge"
+  | "character_dial";
+
+/** One situational `"when X -> do Y"` collaboration rule inside Tier-0 `<working_agreement>` (OS1 ADR 0377 P3). */
+interface WorkingAgreementRule {
+  readonly id?: string;
+  readonly when: string;
+  readonly then: string;
+  readonly trustTier: PreferenceTrustTier;
+  readonly sessionCount?: number;
+}
+
+/**
+ * Classify a learned preference under ADR 0377 P7 two-tier trust & consent:
+ * - Core goals, hard constraints, growth edges, and character dial changes
+ *   ALWAYS land as `"pending_confirmation"` unless explicitly confirmed.
+ * - Style habits become `"auto_habit"` only after corroboration across
+ *   `>= AUTO_HABIT_MIN_SESSIONS` (3) distinct sessions.
+ */
+export function classifyPreferenceTrustTier(opts: {
+  readonly category: PreferenceCategory;
+  readonly sessionCount: number;
+  readonly confirmedByUser?: boolean;
+}): PreferenceTrustTier {
+  if (opts.confirmedByUser) return "confirmed";
+  if (opts.category !== "style_habit") return "pending_confirmation";
+  return opts.sessionCount >= AUTO_HABIT_MIN_SESSIONS ? "auto_habit" : "pending_confirmation";
+}
+
+const VOICE_CHATTER_EXACT_RE =
+  /^(?:no|nope|nah|yes|yeah|yep|ok|okay|sure|thanks|thank you|got it|sounds good|no worries|never mind|nevermind|all good|cool|great|nice|please|use it|make it|do it)[.!?, ]*$/i;
+const DURABLE_PREFERENCE_SIGNAL_RE =
+  /\b(?:prefer|always|never|avoid|default to|don't ever|do not ever|keep .* concise|keep .* brief|format as|write in|speak in|push back|call out)\b/i;
+
+/**
+ * Filter implicit preference capture so casual voice chatter (`"No worries..."`,
+ * bare `"no"`, `"please"`, `"use"`) is never saved as a learned preference
+ * (OS1 ADR 0377 Phase 0 `cb6dec13`).
+ */
+export function shouldSaveImplicitPreference(utterance: string | null | undefined): boolean {
+  if (typeof utterance !== "string") return false;
+  const trimmed = utterance.trim().replace(/\s+/g, " ");
+  if (trimmed.length < 14 || trimmed.length > 280) return false;
+  if (VOICE_CHATTER_EXACT_RE.test(trimmed)) return false;
+  if (/^(?:no worries|all good|sounds good|yeah no|oh no)\b/i.test(trimmed)) return false;
+  return DURABLE_PREFERENCE_SIGNAL_RE.test(trimmed);
+}
+
+/**
+ * Render active Tier-0 `<working_agreement>` guidance for Chat/Live prompts
+ * (OS1 ADR 0377 P3/P6/P7). Excludes `"pending_confirmation"` rules until
+ * explicitly accepted by the user.
+ */
+export function formatWorkingAgreementPrompt(opts: {
+  readonly rules: readonly WorkingAgreementRule[];
+  readonly coachingIntensity?: CoachingIntensity;
+  readonly userRole?: string;
+}): string {
+  const active = opts.rules.filter(
+    (r) => (r.trustTier === "confirmed" || r.trustTier === "auto_habit") && r.when.trim() && r.then.trim(),
+  );
+  const lines: string[] = [];
+  if (opts.userRole?.trim()) {
+    lines.push(`Role: ${opts.userRole.trim()}`);
+  }
+  if (opts.coachingIntensity && opts.coachingIntensity !== "off") {
+    lines.push(`Coaching: ${opts.coachingIntensity}`);
+  }
+  for (const rule of active) {
+    lines.push(`- When ${rule.when.trim()} -> ${rule.then.trim()}`);
+  }
+  if (lines.length === 0) return "";
+  return `<working_agreement>\n${lines.join("\n")}\n</working_agreement>`;
+}
 
 /** Structured working-profile entry kind (OS1 Chief-of-Staff Stage 1). */
 type WorkingProfileKind = "objective" | "constraint" | "decision";
@@ -63,6 +171,10 @@ interface WorkingProfileEntry {
 
 /** Collection of active and expired working-profile entries for a person. */
 export interface WorkingProfile {
+  /** Self-described role captured during onboarding or profile settings (OS1 ADR 0372 D4). */
+  readonly userRole?: string;
+  /** Compact communication/working style defaults (OS1 ADR 0372 D4). */
+  readonly communicationPreferences?: readonly string[];
   readonly entries: readonly WorkingProfileEntry[];
 }
 
@@ -99,7 +211,7 @@ export function expireWorkingProfileEntry(
     changed = true;
     return { ...entry, expiredAt: nowIso };
   });
-  return { profile: { entries }, changed };
+  return { profile: { ...profile, entries }, changed };
 }
 
 /** Cascading erasure: remove all working-profile entries tied to a deleted or forgotten canvas. */
@@ -108,12 +220,164 @@ export function eraseCanvasFromWorkingProfile(
   canvasId: string,
 ): { profile: WorkingProfile; removedCount: number } {
   const kept = profile.entries.filter((e) => e.canvasId !== canvasId);
-  return { profile: { entries: kept }, removedCount: profile.entries.length - kept.length };
+  return { profile: { ...profile, entries: kept }, removedCount: profile.entries.length - kept.length };
 }
 
 /** Clear all entries from a working profile. */
 export function clearWorkingProfile(): WorkingProfile {
   return { entries: [] };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Onboarding Working Profile seeding & starter canvas lineup (OS1 ADR 0372)  */
+/* -------------------------------------------------------------------------- */
+
+/** Default number of starter canvases generated by onboarding (ADR 0372 D6). */
+export const ONBOARDING_DEFAULT_CANVASES = 2;
+/** Hard cap on total starter canvases generated in one onboarding run (ADR 0372 D6). */
+export const ONBOARDING_MAX_CANVASES = 3;
+/** Maximum read-only Workspace discovery lookback window in days (ADR 0372 D8). */
+export const ONBOARDING_DISCOVERY_MAX_DAYS = 14;
+
+const ONBOARDING_MAX_ITEMS_PER_KIND = 8;
+const ONBOARDING_MAX_FIELD_CHARS = 240;
+
+function cleanOnboardingText(raw: string | null | undefined, maxChars = ONBOARDING_MAX_FIELD_CHARS): string {
+  if (typeof raw !== "string") return "";
+  // Strip C0/C1 control chars (including NUL) and collapse runs of whitespace.
+  let out = "";
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+      out += " ";
+    } else {
+      out += raw[i]!;
+    }
+  }
+  const collapsed = out.replace(/\s+/g, " ").trim();
+  return collapsed.length > maxChars ? collapsed.slice(0, maxChars).trimEnd() : collapsed;
+}
+
+/**
+ * Seed a person's {@link WorkingProfile} from conversational onboarding answers
+ * (OS1 ADR 0372 D4): validates/strips control chars, caps entry count and byte
+ * size, and preserves prior non-conflicting entries.
+ */
+export function seedWorkingProfileFromOnboarding(
+  profile: WorkingProfile,
+  seed: {
+    readonly userRole?: string;
+    readonly activeObjectives?: readonly string[];
+    readonly hardConstraints?: readonly string[];
+    readonly communicationPreferences?: readonly string[];
+  },
+  nowIso: string = new Date().toISOString(),
+): WorkingProfile {
+  const userRole = cleanOnboardingText(seed.userRole, 120) || profile.userRole;
+  const dedupeList = (items: readonly string[] | undefined): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of items ?? []) {
+      const cleaned = cleanOnboardingText(raw);
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cleaned);
+      if (out.length >= ONBOARDING_MAX_ITEMS_PER_KIND) break;
+    }
+    return out;
+  };
+
+  const prefs = dedupeList(seed.communicationPreferences);
+  const communicationPreferences = prefs.length > 0 ? prefs : profile.communicationPreferences;
+  const existingKeys = new Set(
+    profile.entries.filter((e) => !e.expiredAt).map((e) => `${e.kind}:${e.text.toLowerCase()}`),
+  );
+  const nextEntries: WorkingProfileEntry[] = [...profile.entries];
+  let seq = 1;
+
+  const pushKind = (kind: WorkingProfileKind, list: readonly string[] | undefined) => {
+    for (const text of dedupeList(list)) {
+      const key = `${kind}:${text.toLowerCase()}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      nextEntries.push({
+        id: `onboard_${kind}_${seq++}`,
+        kind,
+        text,
+        createdAt: nowIso,
+      });
+    }
+  };
+
+  pushKind("objective", seed.activeObjectives);
+  pushKind("constraint", seed.hardConstraints);
+
+  return {
+    ...(userRole ? { userRole } : {}),
+    ...(communicationPreferences && communicationPreferences.length > 0
+      ? { communicationPreferences }
+      : {}),
+    entries: nextEntries,
+  };
+}
+
+/** Clamp onboarding Workspace discovery lookback days strictly to `[1, 14]` (ADR 0372 D8). */
+export function clampOnboardingDiscoveryDays(rawDays: number | null | undefined): number {
+  if (typeof rawDays !== "number" || !Number.isFinite(rawDays)) return ONBOARDING_DISCOVERY_MAX_DAYS;
+  return Math.max(1, Math.min(ONBOARDING_DISCOVERY_MAX_DAYS, Math.floor(rawDays)));
+}
+
+/** Planned starter canvas entry produced by {@link planOnboardingStarterCanvases}. */
+interface OnboardingStarterCanvasPlan {
+  readonly role: "primary_workspace" | "asset_studio" | "secondary_focus";
+  readonly title: string;
+  readonly morphInPlace: boolean;
+  readonly seededVisualCount?: number;
+  readonly seededEmptyFrameCount?: number;
+}
+
+/**
+ * Plan the bounded onboarding starter canvas lineup (OS1 ADR 0372 D2/D6/D10):
+ * - Always refuses shared-canvas scope (`isSharedCanvas: true`).
+ * - Generates 2 default canvases: the morphed primary workspace + a grounded
+ *   Creative / Slide Asset Studio (`2` visuals + `1` ready-to-prompt frame).
+ * - Adds at most 1 optional 3rd sibling canvas when `secondaryFocus` is given
+ *   (hard cap: {@link ONBOARDING_MAX_CANVASES}).
+ */
+export function planOnboardingStarterCanvases(opts: {
+  readonly primaryTitle?: string;
+  readonly secondaryFocus?: string;
+  readonly isSharedCanvas?: boolean;
+}): { readonly ok: true; readonly canvases: readonly OnboardingStarterCanvasPlan[] } | { readonly ok: false; readonly reason: "shared_canvas_forbidden" } {
+  if (opts.isSharedCanvas) {
+    return { ok: false, reason: "shared_canvas_forbidden" };
+  }
+  const primaryTitle = cleanOnboardingText(opts.primaryTitle, 80) || "Active Workspace";
+  const canvases: OnboardingStarterCanvasPlan[] = [
+    {
+      role: "primary_workspace",
+      title: primaryTitle,
+      morphInPlace: true,
+    },
+    {
+      role: "asset_studio",
+      title: "Creative / Slide Asset Studio",
+      morphInPlace: false,
+      seededVisualCount: 2,
+      seededEmptyFrameCount: 1,
+    },
+  ];
+  const secondary = cleanOnboardingText(opts.secondaryFocus, 80);
+  if (secondary && canvases.length < ONBOARDING_MAX_CANVASES) {
+    canvases.push({
+      role: "secondary_focus",
+      title: secondary,
+      morphInPlace: false,
+    });
+  }
+  return { ok: true, canvases };
 }
 
 /** Fixed section order of a project reflection document (`role: reflection`). */

@@ -73,7 +73,7 @@ function writeSites(): { badge: string[]; unresolved: string[] } {
     if (/^\s*(\*|\/\/)/.test(text)) continue; // prose about writes is not a write
     const at = `cloud-desk.ts:${i + 1}  ${text.trim()}`;
     // In-memory Maps, not documents.
-    if (/\b(lastWrittenSeen|seen)\.set\(/.test(text)) continue;
+    if (/\b(lastWrittenSeen|inflightBadge|seen)\.set\(/.test(text)) continue;
     if (text.includes("BADGES")) {
       badge.push(at);
       continue;

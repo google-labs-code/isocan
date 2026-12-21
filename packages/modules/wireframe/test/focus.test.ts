@@ -41,7 +41,7 @@ import {
   isWireframeFocusMatch,
   saveWireStudioSpec,
   slotSubtargetFor,
-} from "../src/web.tsx";
+} from "../src/focus.tsx";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

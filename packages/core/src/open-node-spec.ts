@@ -140,6 +140,34 @@ function optionalFiniteNumber(raw: unknown, label: string): { ok: true; value?: 
   return { ok: true, value: raw };
 }
 
+/**
+ * Validate an untrusted OpenNode envelope payload from a raw string
+ * (OS1 `8d11b231` WKL-11).
+ *
+ * Checks `!opts?.allowText` **before** attempting whole-JSON parsing so
+ * untrusted document bodies cannot smuggle live OpenNode specs unless the
+ * caller explicitly opted in (`allowText: true`).
+ */
+export function parseOpenNodeSpecFromString(
+  raw: string,
+  opts?: { trustedProducer?: string; allowText?: boolean },
+): { ok: true; spec: OpenNodeEnvelope } | { ok: false; error: string } {
+  if (!opts?.allowText) {
+    return { ok: false, error: "whole-JSON OpenNode text parsing requires allowText: true" };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || !trimmed.startsWith("{")) {
+    return { ok: false, error: "OpenNode JSON text must be a JSON object" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return { ok: false, error: "invalid JSON in OpenNode envelope" };
+  }
+  return parseOpenNodeSpec(parsed, opts);
+}
+
 /** Validate and normalize an untrusted OpenNode envelope payload. */
 export function parseOpenNodeSpec(
   raw: unknown,

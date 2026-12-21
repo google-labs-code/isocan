@@ -312,6 +312,114 @@ describe("@isocan/image server route", () => {
     expect(body.error).not.toContain(SECRET_KEY);
   });
 
+  it("enforces NB3 multi-image outputs, stack placement, SVG allowlist sanitization, and data brief stamping (ADR 0371)", async () => {
+    const home = await mkHome();
+    const pngA = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 1, 2]);
+    const pngB = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 3, 4]);
+    const dirtySvg = '<svg viewBox="0 0 10 10" onload="alert(1)"><script>x()</script><rect width="10" height="10"/></svg>';
+
+    let mode: "multi" | "svg-on-generate" | "svg-op" = "multi";
+    const fakeFetch: typeof fetch = async () => {
+      if (mode === "multi") {
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { inlineData: { mimeType: "image/png", data: Buffer.from(pngA).toString("base64") } },
+                    { inlineData: { mimeType: "image/png", data: Buffer.from(pngB).toString("base64") } },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ inlineData: { mimeType: "image/svg+xml", data: Buffer.from(dirtySvg, "utf8").toString("base64") } }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const daemon = await boot(home, {
+      modules: { image: { key: () => "acme-nb3-key", fetch: fakeFetch } },
+    });
+    const base = daemonBase(daemon);
+    const editor = await mintEditor(base, "home:acme-nb3");
+    const canvasId = await createCanvas(base, editor.badge, editor.actor);
+    const seedId = await addSeedImage(base, editor.badge, editor.actor, canvasId);
+
+    // 1) Multi-image stack op (`restyle` with `editItem`) creates new items beside source (never clobbers seed version)
+    mode = "multi";
+    const stackRes = await fetch(`${base}${IMAGE_GENERATE_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(editor.badge, true),
+      body: JSON.stringify({
+        canvasId,
+        prompt: "Acme risograph style",
+        editItem: seedId,
+        op: "restyle",
+        dataBrief: { title: "Acme Style", figures: ["2 variants"], sources: ["Acme Deck"] },
+        actor: editor.actor,
+      }),
+    });
+    expect(stackRes.status).toBe(200);
+    const stacked = (await stackRes.json()) as ImageGenerateResponse;
+    expect(stacked.itemId).not.toBe(seedId);
+    expect(stacked.outputs).toHaveLength(1);
+    const snap = await daemon.engine.getSnapshot(canvasId);
+    expect(snap.canvas.items[seedId]!.versions).toHaveLength(1);
+    expect(snap.canvas.items[stacked.itemId]!.properties[IMAGE_PROPS.op]).toBe("restyle");
+    expect(snap.canvas.items[stacked.itemId]!.properties[IMAGE_PROPS.dataSources]).toContain("Acme Style");
+
+    // 2) Non-svg op filters out SVG payload (83c234b3)
+    mode = "svg-on-generate";
+    const blockedSvg = await fetch(`${base}${IMAGE_GENERATE_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(editor.badge, true),
+      body: JSON.stringify({
+        canvasId,
+        prompt: "Acme poster",
+        op: "generate",
+        actor: editor.actor,
+      }),
+    });
+    expect(blockedSvg.status).toBe(502);
+
+    // 3) Explicit `op: "svg"` sanitizes `<script>` and `onload` before saving
+    mode = "svg-op";
+    const okSvg = await fetch(`${base}${IMAGE_GENERATE_ROUTE}`, {
+      method: "POST",
+      headers: authHeaders(editor.badge, true),
+      body: JSON.stringify({
+        canvasId,
+        prompt: "Acme icon vector",
+        op: "svg",
+        actor: editor.actor,
+      }),
+    });
+    expect(okSvg.status).toBe(200);
+    const savedSvg = (await okSvg.json()) as ImageGenerateResponse;
+    expect(savedSvg.mimeType).toBe("image/svg+xml");
+    const dl = await fetch(`${base}/api/projects/${canvasId}/blobs/${savedSvg.blobHash}`, {
+      headers: authHeaders(editor.badge),
+    });
+    const svgText = await dl.text();
+    expect(svgText).toContain("<rect ");
+    expect(svgText).not.toContain("<script");
+    expect(svgText).not.toContain("onload");
+  });
+
   it("sizes generated images from decoded PNG natural dimensions and forwards requested aspectRatio (ADR 0367)", async () => {
     const home = await mkHome();
     // Minimal 33-byte PNG header with IHDR width=1280, height=720
@@ -360,7 +468,7 @@ describe("@isocan/image server route", () => {
     });
     expect(res.status).toBe(200);
     const created = (await res.json()) as ImageGenerateResponse;
-    expect(sentConfig?.imageConfig).toEqual({ aspectRatio: "16:9" });
+    expect(sentConfig?.imageConfig).toMatchObject({ aspectRatio: "16:9" });
 
     const snap = await daemon.engine.getSnapshot(canvasId);
     const item = snap.canvas.items[created.itemId]!;

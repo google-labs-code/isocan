@@ -59,6 +59,7 @@ import {
   type ResolvedModel,
   type UserModelSettings,
 } from "@isocan/core";
+import { canAttachChatSearchGrounding } from "@isocan/core/careful";
 import {
   HOUSE_HANDLE,
   HOUSE_ROLE,
@@ -112,6 +113,10 @@ export interface HouseModelAdapter {
     graph: ContextGraph;
     model: ResolvedModel;
     contextDelta?: ContextTurnDelta | undefined;
+    /** Opt-in Google Search grounding alongside tools (ADR 0371 G1; suppressed in Careful Mode). */
+    searchGrounding?: boolean | undefined;
+    /** When true, suppresses chat `google_search` grounding (OS1 `8a07de32`). */
+    carefulMode?: boolean | undefined;
     signal?: AbortSignal | undefined;
   }): Promise<HouseModelResponse>;
 }
@@ -251,7 +256,7 @@ export function createDefaultModelAdapter(
   env: Record<string, string | undefined> = process.env,
 ): HouseModelAdapter {
   return {
-    async generate({ prompt, graph, model, contextDelta, signal }) {
+    async generate({ prompt, graph, model, contextDelta, searchGrounding, carefulMode, signal }) {
       const apiKey = resolveApiKey(model.provider, env);
       if (!apiKey) {
         throw new AdapterError(
@@ -283,12 +288,16 @@ export function createDefaultModelAdapter(
 
       if (model.provider === "gemini") {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model.id)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const attachSearch =
+          searchGrounding === true &&
+          canAttachChatSearchGrounding({ modelId: model.id, enabled: true, carefulMode });
         const res = await fetch(url, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: "user", parts: [{ text: userContent }] }],
+            ...(attachSearch ? { tools: [{ google_search: {} }] } : {}),
             generationConfig: { responseMimeType: "application/json" },
           }),
           ...(signal ? { signal } : {}),

@@ -19,6 +19,7 @@
  *   node scripts/journeys.mjs --json       # the detail, for a person
  *   node scripts/journeys.mjs --failing    # one integer, for a persona's goal
  *   node scripts/journeys.mjs --selftest   # prove a journey can fail
+ *   node scripts/journeys.mjs --checkpoint /tmp/journeys.json # preserve interrupted progress
  *
  * **It boots its own daemon on its own port with its own temp home**, so it
  * never touches anybody's canvases and two runs cannot collide. `port: 0` is
@@ -40,6 +41,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, throughTheDoor } from "./lib/browser.mjs";
 import { reapOnExit, startDaemon as ownDaemon } from "./lib/daemon.mjs";
+import { waitForCanvas } from "./lib/canvas-ready.mjs";
+import { observeGroundSleep, finishGroundSleep, movePointerFor } from "./lib/ground-timing.mjs";
+import { walkJourneys } from "./lib/journey-progress.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const cli = path.join(repo, "packages/cli/bin/isocan.js");
@@ -336,8 +340,14 @@ async function rig() {
       });
     },
     go: async (route = "/") => {
+      const loaded = b.once("Page.loadEventFired");
       await b.send("Page.navigate", { url: origin + route });
-      await sleep(900);
+      await loaded;
+      if (/^\/p\/[^/]+$/.test(route)) {
+        await waitForCanvas(b, route);
+      } else {
+        await sleep(900);
+      }
     },
     /**
      * Browser, then daemon, then home. Each step runs even when the one
@@ -355,30 +365,146 @@ async function rig() {
   };
 }
 
-/** Make a canvas through the app's own Create form, and land on it. */
+/**
+ * Make a canvas through the app's own Home, name it, and land on it.
+ *
+ * Home's titled Create form went with the OS1 Home (#672, 7 Dec 2026): a
+ * section's "+ New canvas" now makes an "Untitled" canvas and opens it at
+ * once. Every journey that called this then waited for `.canvas-card.create`
+ * and failed before it began — 50 of 57 a night from 8 Dec. So the walk is
+ * the person's: New canvas, back Home, the card's ··· › Rename, Save.
+ */
 async function makeCanvas(rig, title) {
   await rig.go("/");
-  await until(rig.b, `!!document.querySelector(".canvas-card.create input")`, "the Create form");
+  await until(rig.b, `!!document.querySelector(".canvas-space-head .home-pill-btn")`, "Home's New canvas button");
+  const before = await rig.b.ev(`location.pathname`);
+  await rig.b.ev(`(() => { scrollTo(0, 0); document.querySelector(".canvas-space-head .home-pill-btn").scrollIntoView({ block: "center" }); return true; })()`);
+  await sleep(150);
+  await rig.clickText(".canvas-space-head .home-pill-btn", "+ New canvas", "Home's New canvas button");
+  await untilOrSay(rig.b, `/^\\/p\\/[^/]+$/.test(location.pathname) && location.pathname !== ${JSON.stringify(before)}`, "New canvas to open the canvas it made");
+  const id = await rig.b.ev(`location.pathname.split("/").pop()`);
+  await rig.go("/");
+  const card = `.canvas-space .canvas-card:has(a.card-open[href$="/${id}"])`;
+  await untilOrSay(rig.b, `!!document.querySelector(${JSON.stringify(card)})`, "the new canvas's card on Home");
+  // Scrolled to, as a person would: with the grid of previews the newest
+  // card need not be inside the first screenful.
+  await rig.b.ev(`(() => { document.querySelector(${JSON.stringify(card)}).scrollIntoView({ block: "center" }); return true; })()`);
+  await sleep(150);
+  await rig.click(`${card} .home-card-menu-btn`, "the new canvas's ··· menu");
+  await rig.clickText(`${card} .home-card-menu-row`, "Rename", "Rename in the card's menu");
+  await until(rig.b, `!!document.querySelector(".home-card-edit input[aria-label='Canvas title']")`, "the card's title field");
   await rig.b.ev(`(() => {
-    const i = document.querySelector(".canvas-card.create input");
+    const i = document.querySelector(".home-card-edit input[aria-label='Canvas title']");
     const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
     set.call(i, ${JSON.stringify(title)});
     i.dispatchEvent(new Event("input", { bubbles: true }));
     return true;
   })()`);
-  await rig.click(".canvas-card.create button[type=submit]", "the Create button");
+  await rig.click(".home-card-edit button[type=submit]", "the title's Save button");
   await untilOrSay(
     rig.b,
-    `[...document.querySelectorAll(".canvas-card h3")].some(h => h.textContent === ${JSON.stringify(title)})`,
+    `[...document.querySelectorAll(".canvas-card .home-card-title")].some(h => h.textContent === ${JSON.stringify(title)})`,
     `the canvas "${title}" to appear in the list`,
   );
-  const id = await rig.b.ev(`(() => {
-    const h = [...document.querySelectorAll(".canvas-card h3")].find(h => h.textContent === ${JSON.stringify(title)});
-    return h.closest("a").getAttribute("href").split("/").pop();
-  })()`);
   await rig.go(`/p/${id}`);
-  await untilOrSay(rig.b, `!!document.querySelector(".world")`, "the canvas to open");
+  // go waits for this canvas AND its arrival surface to finish. A .world
+  // alone also exists underneath the still-loading canvas-finding overlay.
   return id;
+}
+
+/**
+ * **Press a row of the open context menu by its words, through the submenus
+ * that hold it** — a real hover and a real press at each step.
+ *
+ * Since the simplification pass (#669, 7 Dec 2026) an item's menu keeps the
+ * agent's acts (Explain, Walk it as someone else…, Vary the copy…, Compare
+ * the copy…, Choose a voice…) under **Ask agent ›** and module rows (Crit with
+ * the room…) under **More ›**. The journeys looked for them at the top level
+ * and failed with "the item menu, offering …" from 8 Dec. `path` is the rows
+ * a person presses, in order: `["Ask agent", "Vary the copy…"]`.
+ */
+/**
+ * **The whole canvas on screen, from the zoom rail.** The `.zoom-pct` menu
+ * ("Zoom to Fit", "Zoom to 100%", "Zoom to Selection") went with the OS1
+ * vertical zoom rail (#672, 7 Dec 2026): + / − / Fit view, and the rest is
+ * in ⌘K under View, where `launcher` proves it.
+ */
+async function fitView(rig) {
+  await rig.click('.zoom-btn[aria-label="Fit view"]', "the zoom rail's Fit view");
+  await sleep(800);
+}
+
+/** Run one ⌘K action by its exact name, as a person would: open, type, Enter. */
+async function launch(rig, name) {
+  await rig.press("k", { meta: true });
+  await until(rig.b, `!!document.querySelector(".palette")`, "the launcher to open");
+  await rig.type(name.toLowerCase());
+  await until(rig.b, `document.querySelector(".palette-row")?.textContent.trim().startsWith(${JSON.stringify(name)})`, `${name} at the top of the launcher`);
+  await rig.press("Enter");
+  await until(rig.b, `!document.querySelector(".palette")`, "the launcher to close");
+}
+
+/**
+ * **The Chat, opened as a person opens it: ⌘J.** Since the OS1 shell (#672,
+ * 7 Dec 2026) a canvas whose Chat was never chosen opens collapsed, wide,
+ * with the floating PromptPill — and opens the docked Chat by itself only
+ * once a main thread has messages. The journeys that type into the Chat
+ * waited for `.main-panel` that a fresh canvas no longer draws.
+ */
+async function openChat(rig) {
+  /* Open or collapsed, read from what the app draws for each — never from a
+     timed wait, and never from the panel's absence alone: the lazy panel
+     renders nothing while its chunk loads, though the Chat is already open.
+     - loading: the arrival veil (.canvas-finding) is up, so the snapshot has
+       not landed and a Chat with messages has not had its chance to open;
+     - open: the docked Chat (.main-panel) is drawn;
+     - collapsed: the PromptPill (.shell-prompt-wrap) is drawn, which the
+       canvas page mounts only while the Chat is closed (CanvasPage.tsx). */
+  const state = `(() => {
+    if (document.querySelector(".canvas-finding:not(.fading-out)") || !document.querySelector(".world")) return "loading";
+    if (document.querySelector(".main-panel")) return "open";
+    if (document.querySelector(".shell-prompt-wrap")) return "collapsed";
+    return "pending";
+  })()`;
+  const settled = `["open", "collapsed"].includes(${state})`;
+  await until(rig.b, settled, "the Chat to read as open or collapsed", 15_000);
+  // The auto-open is an effect after the commit that lands the snapshot: let
+  // two frames pass (effects have flushed by then), and read the state again.
+  await rig.b.ev(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
+  await until(rig.b, settled, "the Chat to read as open or collapsed", 15_000);
+  if ((await rig.b.ev(state)) === "open") return;
+  await rig.press("j", { meta: true });
+  await until(rig.b, `!!document.querySelector(".main-panel")`, "⌘J to open the Chat");
+}
+
+/**
+ * **The canvas's Undo, from the keyboard.** The rail's ↶ ↷ buttons are hidden
+ * by default since the simplification pass (#669, 7 Dec 2026) — restored
+ * only from a right-click — so ⌘Z (Ctrl+Z off a Mac), the Undo every person
+ * has, is the press. Pressed on the canvas, not inside an editor.
+ */
+async function canvasUndo(rig) {
+  const mod = process.platform === "darwin" ? 4 : 2;
+  await rig.b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: mod, key: "z", code: "KeyZ", windowsVirtualKeyCode: 90 });
+  await rig.b.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: mod, key: "z", code: "KeyZ", windowsVirtualKeyCode: 90 });
+}
+
+/** The item menu's rows that live under Ask agent › (`oneItemParts`, menuentries.tsx). */
+const ASK_AGENT = new Set(["Explain", "Walk it as someone else…", "Vary the copy…", "Compare the copy…", "Choose a voice…"]);
+const itemMenuPath = (label) => (ASK_AGENT.has(label) ? ["Ask agent", label] : [label]);
+
+async function pressMenuPath(b, path, what = path.join(" › "), ms = 4000) {
+  for (let i = 0; i < path.length; i++) {
+    const last = i === path.length - 1;
+    const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(path[i])}))`;
+    await until(b, `!!${row} && !${row}.disabled`, last ? what : `${what} (the ${path[i]} row)`, ms);
+    const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
+    await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: r.x, y: r.y, button: "none", buttons: 0 });
+    await sleep(60);
+    await b.send("Input.dispatchMouseEvent", { type: "mousePressed", x: r.x, y: r.y, button: "left", buttons: 1, clickCount: 1 });
+    await b.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: r.x, y: r.y, button: "left", buttons: 0, clickCount: 1 });
+    if (!last) await sleep(200);
+  }
 }
 
 /**
@@ -581,8 +707,8 @@ export const JOURNEYS = [
       same(relaxedAudit.governing.versionId, changed.currentVersionId, "CLI changed governing version");
       if (!await b.ev(`document.querySelector('.design-lint-source').textContent.includes(${JSON.stringify(changed.currentVersionId)})`)) throw new Error("browser did not report changed governing version");
       await rig.go(`/p/${id}`);
-      await until(b, `!!document.querySelector('.zoom-controls')`, "canvas Undo controls");
-      await rig.click('button[title^="Undo ("]', "governing document Undo");
+      await until(b, `!!document.querySelector('.world')`, "the canvas, for its Undo");
+      await canvasUndo(rig); // governing document Undo
       await until(b, `fetch('/api/projects/${id}/canvas', {headers:{'x-isocan-features':'canvas-groups-v4'}}).then(r => r.json()).then(r => r.canvas.items[${JSON.stringify(initial.governing.itemId)}].currentVersionId === ${JSON.stringify(initial.governing.versionId)})`, "policy Undo restored version");
       const restoredPolicy = (await snapshot()).items[initial.governing.itemId];
       same(await readItem(restoredPolicy), design, "Undo restored policy bytes");
@@ -689,8 +815,8 @@ export const JOURNEYS = [
       };
       same(await readItem(item), good, "accepted repaired bytes");
       await rig.go(`/p/${id}`);
-      await until(b, `!!document.querySelector('.zoom-controls')`, "canvas undo controls");
-      await rig.click('button[title^="Undo ("]', "canvas version Undo");
+      await until(b, `!!document.querySelector('.world')`, "the canvas, for its Undo");
+      await canvasUndo(rig); // canvas version Undo
       await until(b, `fetch('/api/projects/${id}/canvas', {headers:{'x-isocan-features':'canvas-groups-v4'}}).then(r => r.json()).then(r => r.canvas.items['${webItem.id}'].currentVersionId === '${original}')`, "repair undo");
       same(await readItem((await snapshot()).items[webItem.id]), bad, "undo restored original bytes");
       await rig.go(`/p/${id}/w/${webItem.id}`);
@@ -991,6 +1117,21 @@ export const JOURNEYS = [
         await rig.clickText(".context-menu .context-sub > button", "Background", "the Background row");
         await until(b, `!!document.querySelector(".context-submenu")`, "the Background submenu to open", 3000);
       };
+      /**
+       * Full, Calm and Still left the Background submenu with #669 (7 Dec
+       * 2026): "Living ground motion" is in Settings › Appearance now, one
+       * setting for every canvas, opened with ⌘, as a person would.
+       */
+      const chooseMotion = async (label) => {
+        await b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", modifiers: 4, key: ",", code: "Comma", windowsVirtualKeyCode: 188 });
+        await b.send("Input.dispatchKeyEvent", { type: "keyUp", modifiers: 4, key: ",", code: "Comma", windowsVirtualKeyCode: 188 });
+        await until(b, `!!document.querySelector(".shell-settings-nav")`, "⌘, to open Settings", 4000);
+        await rig.clickText(".shell-settings-nav-btn", "Appearance", "Settings' Appearance");
+        await rig.clickText('[aria-label="Living ground motion"] .shell-settings-pill', label, `Living ground motion ▸ ${label}`);
+        await until(b, `[...document.querySelectorAll('[aria-label="Living ground motion"] .shell-settings-pill')].some((e) => e.textContent.trim() === ${JSON.stringify(label)} && e.getAttribute("aria-pressed") === "true")`, `${label} to read as chosen`, 2000);
+        await rig.click(".shell-settings-close", "Close settings");
+        await until(b, `!document.querySelector(".shell-settings-nav")`, "Settings to close", 3000);
+      };
       const choose = async (label) => {
         await openBackground();
         // The submenu scrolls on a short window, as a person would scroll it.
@@ -1032,8 +1173,8 @@ export const JOURNEYS = [
           if (!(full.frames > 2)) throw new Error(`under Full the meadow drew ${full.frames} frames as it mounted — the count cannot tell Calm from Full`);
           proof.full = full;
 
-          // 2. Calm, from the menu: untouched, at most the one paint, never awake.
-          await choose("Calm");
+          // 2. Calm, from Settings: untouched, at most the one paint, never awake.
+          await chooseMotion("Calm");
           if ((await stored()) !== "calm") throw new Error(`Calm was chosen and the setting holds ${await stored()}`);
           const calm = await untouched(3000);
           if (calm.frames > 1 || calm.states.some((s) => s !== "asleep")) {
@@ -1080,9 +1221,9 @@ export const JOURNEYS = [
           }
         }
 
-        // 4. Still, from the menu: the painted still, no WebGL canvas — and after
+        // 4. Still, from Settings: the painted still, no WebGL canvas — and after
         // a reload, the meadow's chunk is never fetched.
-        await choose("Still");
+        await chooseMotion("Still");
         await until(b, `!!document.querySelector(".canvas-theme-painted.canvas-theme-meadow") && !document.querySelector("canvas.ground-canvas")`, "the still meadow once Still is chosen", 6000);
         await rig.go(`/p/${id}`);
         await until(b, `!!document.querySelector(".canvas-theme-painted.canvas-theme-meadow")`, "the still meadow after a reload", 10_000);
@@ -1732,6 +1873,7 @@ export const JOURNEYS = [
         })()`);
 
         const y = spot.y + 190;
+        await observeGroundSleep(b);
         let awakeSeen = false;
         let shot = null;
         for (let i = 0; i <= 30; i++) {
@@ -1743,7 +1885,6 @@ export const JOURNEYS = [
             writeFileSync(shot, Buffer.from((await b.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
           }
         }
-        const stoppedAt = Date.now();
         const over = await lean(spot.x + 190);
         const across = await lean(far.x + 45);
         const nearLight = await lightAt(spot.x + 245, spot.y + 55);
@@ -1757,9 +1898,8 @@ export const JOURNEYS = [
         if (farLight === null) throw new Error("the far card is not on the page");
         if (farLight !== "") throw new Error(`a card far from every lit ribbon is lit: ${farLight}`);
 
-        await until(b, `document.querySelector("canvas.ground-canvas")?.dataset.groundState === "asleep"`, "the aurora to fall asleep after the cursor stopped", 6000);
-        const sleptAfter = Date.now() - stoppedAt;
-        if (sleptAfter > 3500) throw new Error(`the aurora took ${sleptAfter}ms to fall asleep — the bound is 3500`);
+        const sleepTiming = await finishGroundSleep(b, "aurora");
+        const sleptAfter = sleepTiming.sleptAfterMs;
         const asleep = (await groundNow(b)).frames;
         await sleep(1500);
         const later = await groundNow(b);
@@ -1770,7 +1910,7 @@ export const JOURNEYS = [
         const leftLight = await lightAt(spot.x + 245, spot.y + 55);
         if (leftLean !== 0) throw new Error(`the ribbons still lean ${leftLean} after the aurora slept`);
         if (leftLight !== "") throw new Error(`the card is still lit after the aurora slept: ${leftLight}`);
-        Object.assign(proof, { awake: awakeSeen, frames: moving.frames - before, leanOver: over, leanAcross: across, nearLight: parseFloat(nearLight), farLight: "none", sleptAfterMs: sleptAfter, framesAsleep: 0, leanAfter: 0, lightCleared: true, screenshot: shot });
+        Object.assign(proof, { awake: awakeSeen, frames: moving.frames - before, leanOver: over, leanAcross: across, nearLight: parseFloat(nearLight), farLight: "none", sleptAfterMs: sleptAfter, sleepTiming, framesAsleep: 0, leanAfter: 0, lightCleared: true, screenshot: shot });
       }
       proof.reducedMotion = await stillUnderReducedMotion(rig, id, "aurora");
       return proof;
@@ -1843,6 +1983,7 @@ export const JOURNEYS = [
         const flat = await ripple(end.x, end.y);
         if (flat !== 0) throw new Error(`the water is not flat before anything touched it (${flat})`);
 
+        await observeGroundSleep(b);
         let awakeSeen = false;
         let shot = null;
         for (let i = 0; i <= 30; i++) {
@@ -1855,7 +1996,6 @@ export const JOURNEYS = [
             writeFileSync(shot, Buffer.from((await b.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
           }
         }
-        const stoppedAt = Date.now();
         const crossed = await ripple(end.x, end.y);
         const far = await ripple(end.x + 500, end.y + 420);
         const moving = await groundNow(b);
@@ -1864,16 +2004,15 @@ export const JOURNEYS = [
         if (!(crossed > 0.02)) throw new Error(`the water is flat (${crossed}) where the cursor just crossed it`);
         if (!(far < crossed / 4)) throw new Error(`the water far from the cursor stands ${far}, against ${crossed} under it`);
 
-        await until(b, `document.querySelector("canvas.ground-canvas")?.dataset.groundState === "asleep"`, "the pond to fall asleep after the cursor stopped", 6000);
-        const sleptAfter = Date.now() - stoppedAt;
-        if (sleptAfter > 3500) throw new Error(`the pond took ${sleptAfter}ms to fall asleep — the bound is 3500`);
+        const sleepTiming = await finishGroundSleep(b, "pond");
+        const sleptAfter = sleepTiming.sleptAfterMs;
         const asleep = (await groundNow(b)).frames;
         await sleep(1500);
         const later = await groundNow(b);
         if (later.frames !== asleep || later.state !== "asleep") {
           throw new Error(`the pond drew ${later.frames - asleep} frames while asleep (state ${later.state})`);
         }
-        Object.assign(proof, { awake: awakeSeen, frames: moving.frames - before, rippleBefore: flat, rippleAtCrossed: crossed, rippleFar: far, sleptAfterMs: sleptAfter, framesAsleep: 0, screenshot: shot });
+        Object.assign(proof, { awake: awakeSeen, frames: moving.frames - before, rippleBefore: flat, rippleAtCrossed: crossed, rippleFar: far, sleptAfterMs: sleptAfter, sleepTiming, framesAsleep: 0, screenshot: shot });
       }
       proof.reducedMotion = await stillUnderReducedMotion(rig, id, "pond");
       return proof;
@@ -1951,6 +2090,7 @@ export const JOURNEYS = [
         const unraked = await raked(mid.x, mid.y);
         if (unraked !== 0) throw new Error(`the sand is raked before anything touched it (${unraked})`);
 
+        await observeGroundSleep(b);
         let awakeSeen = false;
         let shot = null;
         for (let i = 0; i <= 30; i++) {
@@ -1963,7 +2103,6 @@ export const JOURNEYS = [
             writeFileSync(shot, Buffer.from((await b.send("Page.captureScreenshot", { format: "png" })).data, "base64"));
           }
         }
-        const stoppedAt = Date.now();
         const crossed = await raked(mid.x, mid.y);
         const far = { x: world.right - 220, y: world.bottom - 160 };
         const farRaked = await raked(far.x, far.y);
@@ -1973,9 +2112,8 @@ export const JOURNEYS = [
         if (!(crossed > 0.8)) throw new Error(`the sand is raked ${crossed} where the cursor just crossed it`);
         if (farRaked !== 0) throw new Error(`the sand is raked ${farRaked} far from anywhere the cursor went`);
 
-        await until(b, `document.querySelector("canvas.ground-canvas")?.dataset.groundState === "asleep"`, "the garden to fall asleep after the cursor stopped", 6000);
-        const sleptAfter = Date.now() - stoppedAt;
-        if (sleptAfter > 3500) throw new Error(`the garden took ${sleptAfter}ms to fall asleep — the bound is 3500`);
+        const sleepTiming = await finishGroundSleep(b, "garden");
+        const sleptAfter = sleepTiming.sleptAfterMs;
         const asleep = (await groundNow(b)).frames;
         const held = await raked(mid.x, mid.y);
         await sleep(1500);
@@ -1987,15 +2125,14 @@ export const JOURNEYS = [
         if (!(held > 0.8)) throw new Error(`asleep ${sleptAfter}ms after the walk, the line has already softened to ${held}`);
         if (heldLater !== held) throw new Error(`the line softened while the garden slept (${held} → ${heldLater})`);
 
-        // Awake time elsewhere: about 3 s of it softens the line by about 3/20.
-        for (let i = 0; i < 100; i++) {
-          await b.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: far.x + (i % 2) * 8, y: far.y + ((i >> 1) % 2) * 8, button: "none", buttons: 0 });
-          await sleep(30);
-        }
-        await until(b, `document.querySelector("canvas.ground-canvas")?.dataset.groundState === "asleep"`, "the garden to fall asleep after the second walk", 6000);
+        // CDP round trips count toward the three seconds too. A fixed 100
+        // moves plus 30ms sleeps took over 11s with 80ms response latency.
+        await observeGroundSleep(b);
+        const movement = await movePointerFor(b, (i) => ({ x: far.x + (i % 2) * 8, y: far.y + ((i >> 1) % 2) * 8 }));
+        const secondSleepTiming = await finishGroundSleep(b, "garden");
         const softened = await raked(mid.x, mid.y);
-        if (!(softened < held - 0.08 && softened > held - 0.4)) throw new Error(`after about 3 s awake elsewhere the line went ${held} → ${softened}; about ${(held - 0.17).toFixed(2)} was expected`);
-        Object.assign(proof, { awake: awakeSeen, frames: moving.frames - before, rakedBefore: unraked, rakedAtCrossed: crossed, rakedFar: farRaked, sleptAfterMs: sleptAfter, framesAsleep: 0, heldAsleep: heldLater, afterAwakeElsewhere: softened, screenshot: shot });
+        if (!(softened < held - 0.08 && softened > held - 0.4)) throw new Error(`after ${secondSleepTiming.inputDurationMs}ms of input elsewhere (${movement.moves} moves) the line went ${held} → ${softened}; about ${(held - 0.17).toFixed(2)} was expected`);
+        Object.assign(proof, { awake: awakeSeen, frames: moving.frames - before, rakedBefore: unraked, rakedAtCrossed: crossed, rakedFar: farRaked, sleptAfterMs: sleptAfter, sleepTiming, framesAsleep: 0, heldAsleep: heldLater, afterAwakeElsewhere: softened, movement, secondSleepTiming, screenshot: shot });
       }
       proof.reducedMotion = await stillUnderReducedMotion(rig, id, "zen");
       return proof;
@@ -2004,17 +2141,19 @@ export const JOURNEYS = [
   {
     name: "make-a-canvas",
     /** The bug: `Create` looked like a button that did nothing, because the
-     *  list sorted oldest-first and the new card landed off the bottom. */
-    what: "a new canvas appears, is marked, and the field clears",
+     *  list sorted oldest-first and the new card landed off the bottom. Since
+     *  the OS1 Home (#672) "+ New canvas" opens what it made, so the proof is
+     *  that it opened, and that Home lists it under the name it was given. */
+    what: "New canvas opens the canvas it made, and Home lists it by its name",
     async run(rig) {
-      await makeCanvas(rig, "A journey canvas");
+      const id = await makeCanvas(rig, "A journey canvas");
       await rig.go("/");
-      const seen = await rig.b.ev(`(() => ({
-        titled: [...document.querySelectorAll(".canvas-card h3")].map(h => h.textContent),
-        field: document.querySelector(".canvas-card.create input").value,
-      }))()`);
-      if (!seen.titled.includes("A journey canvas")) throw new Error("the canvas is not listed");
-      if (seen.field !== "") throw new Error("the Create field kept its text");
+      // Once in its section; the Recent strip above may show it a second time.
+      const seen = await rig.b.ev(`[...document.querySelectorAll(".canvas-space .canvas-card")]
+        .filter(c => c.querySelector('a.card-open[href$="/${id}"]'))
+        .map(c => c.querySelector(".home-card-title")?.textContent)`);
+      if (seen.length !== 1) throw new Error(`Home lists the new canvas ${seen.length} times`);
+      if (seen[0] !== "A journey canvas") throw new Error(`the new canvas is listed as ${JSON.stringify(seen[0])}`);
     },
   },
   {
@@ -2027,8 +2166,9 @@ export const JOURNEYS = [
       await addText(rig, "hello from a journey");
       await rig.go("/");
       const meta = await rig.b.ev(`(() => {
-        const h = [...document.querySelectorAll(".canvas-card h3")].find(h => h.textContent === "Says what happened");
-        return h.closest(".canvas-card").querySelector(".meta")?.innerText ?? "";
+        const h = [...document.querySelectorAll(".canvas-card .home-card-title")].find(h => h.textContent === "Says what happened");
+        const meta = h.closest(".canvas-card").querySelector(".meta");
+        return meta?.querySelector("[title]")?.title || meta?.innerText || "";
       })()`);
       if (/did something/.test(meta)) throw new Error(`the card cannot name the act: ${meta}`);
       if (!/added something|edited something/.test(meta)) {
@@ -2187,13 +2327,16 @@ export const JOURNEYS = [
       // Somewhere bare and on screen (the panels take part of a small
       // window), with room above for the title bar and to the right for the
       // drag — converted from screen to world through the world's own box.
-      const spot = await openSpot(rig, 340, 260);
+      // The room above is for the group's title strip too (step 2 wraps the
+      // card): under the OS1 top bar (#672) a strip 50px up sat beneath the
+      // canvas switcher, so the card goes 110px into a taller spot.
+      const spot = await openSpot(rig, 340, 320);
       const world = await b.ev(`(() => {
         const w = document.querySelector(".world"), r = w.getBoundingClientRect();
         const scale = parseFloat(getComputedStyle(w).getPropertyValue("--scale")) || 1;
         return { left: r.left, top: r.top, scale };
       })()`);
-      const wx = Math.round((spot.x + 20 - world.left) / world.scale), wy = Math.round((spot.y + 50 - world.top) / world.scale);
+      const wx = Math.round((spot.x + 20 - world.left) / world.scale), wy = Math.round((spot.y + 110 - world.top) / world.scale);
       const card = runCli("--canvas", id, "add", md, "--title", "Acme card", "--at", `${wx},${wy}`, "--size", "240x160").itemId;
       const sel = (itemId) => JSON.stringify(`.item[data-item-id="${itemId}"]`);
       await until(b, `!!document.querySelector(${sel(card)})`, "the card to arrive on the canvas");
@@ -2207,8 +2350,10 @@ export const JOURNEYS = [
         const lift = getComputedStyle(probe).boxShadow;
         probe.style.boxShadow = "var(--shadow-item)";
         const rest = getComputedStyle(probe).boxShadow;
+        probe.style.boxShadow = "var(--shadow-card)";
+        const card = getComputedStyle(probe).boxShadow;
         probe.remove();
-        return { lift, rest };
+        return { lift, rest, card };
       })()`);
       if (!tokens.rest || tokens.rest === "none") throw new Error(`--shadow-item does not resolve to a shadow (${tokens.rest})`);
       if (!tokens.lift || tokens.lift === "none" || tokens.lift === tokens.rest) throw new Error(`--shadow-lift does not resolve to its own shadow (${tokens.lift})`);
@@ -2258,14 +2403,37 @@ export const JOURNEYS = [
       await until(b, `/^(none|matrix\\(1, 0, 0, 1, 0, 0\\))$/.test(getComputedStyle(document.querySelector(${sel(card)})).transform)`, "the card to come to rest at its own size");
       await shadowIs(card, tokens.rest, "the card to rest in --shadow-item");
       const rest = await look(card);
-      const hand = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
-      // A press that has not moved is a click, and a click never lifts.
-      await sleep(250);
-      const pressed = await look(card);
-      if (pressed.lifted || pressed.shadow !== tokens.rest) {
-        await hand.release(0);
-        throw new Error(`a press that never moved already lifted the card (${pressed.shadow})`);
+      // A press that has not moved is a click, and a click never lifts: a
+      // real click, then the card at rest again. Selected, it rests in
+      // --shadow-card, the flat selection shadow (`.item.selected`); a
+      // press HELD still for NODE_HOLD_LIFT_MS lifts on purpose since
+      // eb1252d59 (press-and-hold pickup), so the click is a click, released.
+      const tap = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
+      // While the press is still HELD, inside the click's time (the hold
+      // lifts at 200ms): no .lifted, and the shadow is not the lift's and
+      // not heading to it — so a lift on pointer-down that clears on release
+      // fails here. Read at once and again well before the hold threshold.
+      for (const wait of [0, 60]) {
+        await sleep(wait);
+        const held = await b.ev(`(() => { const e = document.querySelector(${sel(card)}); const parts = getComputedStyle(e).boxShadow.split("rgb").length - 1; return { lifted: e.classList.contains("lifted"), shadow: getComputedStyle(e).boxShadow, layers: parts }; })()`);
+        if (held.lifted || held.shadow === tokens.lift || held.layers >= 3) {
+          await tap.release(0);
+          throw new Error(`a press held for under 200ms, never moved, already lifted the card (${held.lifted ? ".lifted, " : ""}${held.shadow})`);
+        }
       }
+      await tap.release(0);
+      try {
+        await shadowIs(card, tokens.card, "a clicked card to rest, selected, in --shadow-card");
+      } catch (err) {
+        const now = await look(card);
+        throw new Error(`${err.message} — a click that never moved left it in ${now.shadow}, lifted class ${now.lifted}`);
+      }
+      if ((await look(card)).lifted) throw new Error("a click that never moved lifted the card");
+      // Escape lets it go, and it rests unselected again: a press on a
+      // SELECTED card's title renames it, which is not the gesture here.
+      await rig.press("Escape");
+      await shadowIs(card, tokens.rest, "the card, let go, to rest in --shadow-item again");
+      const hand = await grab(`.item[data-item-id="${card}"] .item-titlebar`, "the card's title bar");
       await hand.move(40);
       try {
         await shadowIs(card, tokens.lift, "the dragged card to wear --shadow-lift");
@@ -2276,11 +2444,16 @@ export const JOURNEYS = [
       }
       const mid = await look(card);
       await hand.release(40);
-      if (mid.transform !== "none" || mid.scale !== "none" || mid.translate !== "none") throw new Error(`the lift moved or scaled the card (transform ${mid.transform}, scale ${mid.scale}, translate ${mid.translate})`);
+      // The drag itself moves the card by `translate` since 5ac09bea8 (6 Dec,
+      // the frame-budget work), so a translate is allowed — exactly the
+      // hand's offset and no more; the lift may add no transform or scale.
+      const moved = /^(-?[\d.]+)px(?: (-?[\d.]+)px)?$/.exec(mid.translate);
+      const handOffset = mid.translate === "none" || (moved && Math.abs(Number(moved[2] ?? 0)) < 0.5 && Math.abs(Number(moved[1]) - (mid.x - rest.x)) < 0.5);
+      if (mid.transform !== "none" || mid.scale !== "none" || !handOffset) throw new Error(`the lift moved or scaled the card (transform ${mid.transform}, scale ${mid.scale}, translate ${mid.translate} for a ${mid.x - rest.x}px move)`);
       if (mid.opacity !== "1") throw new Error(`a dragged card is translucent (opacity ${mid.opacity}) — the lift says moving, not a fade`);
       if (Math.abs(mid.w - rest.w) > 0.5 || Math.abs(mid.h - rest.h) > 0.5) throw new Error(`the lifted card changed size (${rest.w}×${rest.h} → ${mid.w}×${mid.h})`);
       if (Math.abs(mid.x - rest.x - 40) > 8) throw new Error(`the card is not under the hand: moved ${mid.x - rest.x}px for a 40px drag`);
-      await shadowIs(card, tokens.rest, "the released card to settle back to --shadow-item");
+      await shadowIs(card, tokens.card, "the released card, still selected, to settle back to --shadow-card");
       const settled = await look(card);
       if (settled.lifted) throw new Error("the released card still wears .lifted");
 
@@ -2754,7 +2927,9 @@ export const JOURNEYS = [
 
       // 6. Spread: every member where it was.
       await mouse("mouseMoved", 5, 5);
-      await rig.click(`.item[data-item-id="${group}"] .stack-band .group-stack-toggle`, "the stack's Spread button");
+      // By its word: since 9527ab0b1 (24 Nov) the band also carries ‹ and ›
+      // (the same .group-stack-toggle), and the first of them is Previous.
+      await rig.clickText(`.item[data-item-id="${group}"] .stack-band .group-stack-toggle`, "Spread", "the stack's Spread button");
       await home(stacked, (on) => on === false, "the home to hold the group as spread");
       for (const itemId of cards) await until(b, `!!document.querySelector(${sel(itemId)})`, `${itemId} to be drawn again after Spread`);
       const after = saved();
@@ -2952,11 +3127,8 @@ export const JOURNEYS = [
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-        await until(b, `!!${row}`, `the item menu, offering "${label}"`, 4000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        // Under Ask agent › since #669; a real hover and press at each step.
+        await pressMenuPath(b, itemMenuPath(label), `the item menu, offering "${label}"`, 4000);
       };
       const children = () => {
         const all = runCli("--canvas", id, "ls");
@@ -3045,11 +3217,8 @@ export const JOURNEYS = [
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-        await until(b, `!!${row} && !${row}.disabled`, `the item menu, offering "${label}"`, 4000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        // Under Ask agent › since #669; a real hover and press at each step.
+        await pressMenuPath(b, itemMenuPath(label), `the item menu, offering "${label}"`, 4000);
       };
       const voices = () => {
         const all = runCli("--canvas", id, "ls");
@@ -3176,11 +3345,7 @@ export const JOURNEYS = [
       await mouse("mouseMoved", at.x, at.y, "none");
       await mouse("mousePressed", at.x, at.y, "right");
       await mouse("mouseReleased", at.x, at.y, "right");
-      const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith("Compare the copy…"))`;
-      await until(b, `!!${row} && !${row}.disabled`, `the item menu, offering "Compare the copy…"`, 4000);
-      const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-      await mouse("mousePressed", r.x, r.y);
-      await mouse("mouseReleased", r.x, r.y);
+      await pressMenuPath(b, itemMenuPath("Compare the copy…"), `the item menu, offering "Compare the copy…"`, 4000);
       await until(b, `document.querySelectorAll("[data-copy-compare] .cc-col iframe").length === 3`, "the screen and its two voices drawn side by side", 15000);
 
       // The long heading is marked in its row, in the long voice's cell — and nowhere else.
@@ -3272,11 +3437,8 @@ export const JOURNEYS = [
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
-        await until(b, `!!${row} && !${row}.disabled`, `the item menu, offering "${label}"`, 6000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        // Under Ask agent › since #669; a real hover and press at each step.
+        await pressMenuPath(b, itemMenuPath(label), `the item menu, offering "${label}"`, 6000);
       };
 
       await fromMenu(screens[0], "Choose a voice…");
@@ -3756,9 +3918,7 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 2. Right-click the screen → Critique with… → both. Adding a card
         // glided the camera to it, so first the whole canvas, as a person would.
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         const centre = await b.ev(`(() => { const r = document.querySelector('.item[data-item-id="${screen}"]').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.6) }; })()`);
         const mouse = (type, button) => b.send("Input.dispatchMouseEvent", { type, x: centre.x, y: centre.y, button, buttons: type === "mousePressed" ? (button === "right" ? 2 : 1) : 0, clickCount: 1 });
         await mouse("mousePressed", "left");
@@ -3767,7 +3927,8 @@ export default async function act({ prompt, cli, cwd }) {
         await mouse("mouseReleased", "right");
         await sleep(500);
         const menuText = await b.ev(`[...document.querySelectorAll('.context-menu [role=menuitem]')].map(e => e.textContent.trim()).join(' | ')`);
-        await rig.clickText(".context-menu [role=menuitem]", "Critique with", `Critique with… in the screen's menu (it offers: ${menuText})`);
+        // A module's row: under More › since #669.
+        await pressMenuPath(b, ["More", "Critique with"], `Critique with… in the screen's menu (it offers: ${menuText})`);
         await until(b, `document.querySelectorAll('.crit-pick input[type=checkbox]').length === 2`, "both critics offered", 10_000);
         await b.ev(`(() => { document.querySelectorAll('.crit-pick label.crit-row').forEach((l, i) => l.setAttribute('data-crit', String(i))); return true; })()`);
         await rig.click('label[data-crit="0"] input', "the first critic's box");
@@ -4002,8 +4163,10 @@ export default async function act({ prompt, cli, cwd }) {
         return at;
       };
       /** A row of the item menu, pressed for real — after a real right-click on `at`. */
-      const menuRow = async (at, label) => {
+      const menuRow = async (at, label, via = null) => {
         await press(at, { button: "right" });
+        // A module's row on one item is under More › since #669.
+        if (via) return pressMenuPath(b, [via, label], `the item menu, offering "${label}" under ${via} ›`, 5000);
         const row = `[...document.querySelectorAll(".context-menu [role=menuitem], .context-menu button")].find((el) => el.textContent.trim().startsWith(${JSON.stringify(label)}))`;
         try {
           await until(b, `!!${row}`, `the item menu, offering "${label}"`, 5000);
@@ -4052,18 +4215,14 @@ export default async function act({ prompt, cli, cwd }) {
         await b.send("Page.navigate", { url: address });
         await sleep(2500);
         for (const itemId of [circle, wheat, wordmark]) await until(b, `!!document.querySelector('.item[data-item-id="${itemId}"]')`, "the logo's three SVGs on Maya's canvas", 20_000);
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
 
         // 1. Three SVGs, selected by real presses: the wheat, then ⇧ the circle on its rim and the wordmark.
         const selectLogo = async () => {
           const seen = [];
           const selected = () => b.ev(`[...document.querySelectorAll(".item.selected")].map((e) => e.dataset.itemId).join(",")`);
           // The whole canvas first: adding a motion glides the camera to it.
-          await rig.click(".zoom-pct", "the zoom menu");
-          await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-          await sleep(800);
+          await fitView(rig);
           if (await selected()) {
             const bare = await openSpot(rig);
             await press(bare);
@@ -4146,6 +4305,7 @@ export default async function act({ prompt, cli, cwd }) {
         await until(b, `!!document.querySelector('.item[data-item-id="${spoken.id}"]')`, "Kit's motion on Maya's canvas", 20_000);
 
         // 2. "Slower wheat, and less sway", in the Chat: Kit edits its spec into a version.
+        await openChat(rig);
         await until(b, `!!document.querySelector(".main-panel .mention-input")`, "the Chat's composer", 20_000);
         await sleep(1500);
         await rig.click(".main-panel .mention-input", "the Chat's composer");
@@ -4159,9 +4319,7 @@ export default async function act({ prompt, cli, cwd }) {
         if (stalk.channels.rotate.wave.amp !== 1.5 || stalk.channels.scale.keys[1].t <= 1.5) throw new Error(`the new version is not slower with less sway: ${JSON.stringify(stalk)}`);
 
         // 2b. Scrub to about 1.2 s, by a real press on the scrubber inside the motion's frame.
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         await press(await pointOn(spoken.id, 0.5, 0.05));
         await until(b, `!!document.querySelector('.item[data-item-id="${spoken.id}"].selected')`, "Kit's motion selected", 4000);
         await rig.click(`.item[data-item-id="${spoken.id}"] button[aria-label="Enter item"]`, "Enter, on the motion");
@@ -4232,7 +4390,7 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 3. Render movie… → MP4, 1080 × 1080, 60 fps, 6 s.
         await press(await pointOn(spoken.id, 0.5, 0.05));
-        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…");
+        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…", "More");
         await until(b, `!!document.querySelector("[data-motion-render-go]")`, "the Render movie dialog", 10_000);
         await b.ev(`(() => { const i = [...document.querySelectorAll("[data-motion-render] input[type=number]")][1]; i.setAttribute("data-journey-seconds", ""); return true; })()`);
         await rig.click("[data-journey-seconds]", "the Seconds field");
@@ -4275,11 +4433,9 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 3b. Render movie… → WebM (motion phase 3): the format picked by a
         // real press, the rest as the dialog offers it — the motion's own length.
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         await press(await pointOn(spoken.id, 0.5, 0.05));
-        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…");
+        await menuRow(await pointOn(spoken.id, 0.5, 0.05), "Render movie…", "More");
         await until(b, `!!document.querySelector("[data-motion-format=webm]")`, "the Render movie dialog, with its formats", 10_000);
         await rig.click("[data-motion-format=webm]", "the WebM format");
         await until(b, `document.querySelector("[data-motion-format=webm]").checked && /^Render WebM$/.test(document.querySelector("[data-motion-render-go]").textContent)`, "WebM picked, and the button saying so", 3000);
@@ -4435,7 +4591,9 @@ export default async function act({ prompt, cli, cwd }) {
       try {
         await b.ev(`(() => { localStorage.removeItem("isocan.chatAt"); return true; })()`);
         const id = await makeCanvas(rig, "Chat bar journey");
-        // Today's dock, exactly: a never-chosen canvas opens with the Chat on the left.
+        // A never-chosen canvas opens with the Chat collapsed since #672;
+        // ⌘J opens it, and where it opens is the left dock.
+        await openChat(rig);
         await until(b, `[...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar")) && !document.querySelector(".chat-bar")`, "the Chat docked on the left");
         await shot("left");
         const leftTx = await tx();
@@ -4538,8 +4696,10 @@ export default async function act({ prompt, cli, cwd }) {
         // And the keyboard's way there and back: the header buttons.
         await rig.click('.main-panel > .panel-head button[aria-label="Move the Chat to the bottom"]', "Move to bottom");
         await until(b, `!!document.querySelector(".chat-bar") && ![...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar"))`, "Move to bottom to move it");
-        await rig.click('.chat-bar-controls button[aria-label="Dock the Chat on the left"]', "Dock on the left");
-        await until(b, `[...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar")) && !document.querySelector(".chat-bar")`, "Dock on the left to bring it home");
+        // The bar has no Dock button since 896f99daf: its grip docks on Enter.
+        await b.ev(`(() => { const g = document.querySelector(".chat-bar-grip"); if (!g) throw new Error("no grip on the bar"); g.focus(); return true; })()`);
+        await rig.press("Enter");
+        await until(b, `[...document.querySelectorAll(".main-panel > .panel-head")].some(h => !h.closest(".chat-bar")) && !document.querySelector(".chat-bar")`, "Enter on the grip to bring it home");
         const errors = b.takeErrors();
         if (errors.length > 0) throw new Error(`the Chat threw while moving: ${errors[0]}`);
       } finally {
@@ -4838,6 +4998,7 @@ export default async function act({ prompt, cli, cwd }) {
         const chatText = () => b.ev(`document.querySelector(".main-panel .main-msgs")?.textContent ?? ""`);
 
         // 1. /goodnight, in the Chat: Kit opens with what it read.
+        await openChat(rig);
         await rig.click(".main-panel form textarea", "the Chat's input");
         await rig.type("/goodnight long day, the basket bugs me");
         await rig.press("Enter");
@@ -4846,6 +5007,7 @@ export default async function act({ prompt, cli, cwd }) {
         if (!/Left open:.*Should the empty basket suggest a loaf\?/.test(opener)) throw new Error(`the opener does not say what is left open: ${opener.slice(-600)}`);
 
         // 2. She steers, naming Checkout; Kit restates the plan.
+        await openChat(rig);
         await rig.click(".main-panel form textarea", "the Chat's input");
         await rig.type("rework the checkout screen too, pickup first");
         await rig.press("Enter");
@@ -4868,9 +5030,7 @@ export default async function act({ prompt, cli, cwd }) {
           return f.top >= s.bottom && Math.abs(f.left - s.left) < 2;
         })()`);
         if (!under) throw new Error("the promised frame does not hang beneath the Basket");
-        await rig.click(".zoom-pct", "the zoom menu");
-        await rig.clickText(".zoom-menu-row", "Zoom to Fit", "Zoom to Fit");
-        await sleep(800);
+        await fitView(rig);
         const noteShot = await shot("note-and-frame");
 
         // 3b. No note covers anything (the 33% screenshot, 14 Oct 2026): each
@@ -4894,9 +5054,9 @@ export default async function act({ prompt, cli, cwd }) {
           if (hits.out.length) throw new Error(`a note covers something at ${at}: ${hits.out.join("; ")}`);
         };
         const zoomTo = async (label, outs) => {
-          await rig.click(".zoom-pct", "the zoom menu");
-          await rig.clickText(".zoom-menu-row", label, label);
-          for (let i = 0; i < outs; i++) await rig.click('.zoom-step[title="Zoom out"]', "zoom out");
+          if (label === "Zoom to Fit") await fitView(rig);
+          else await launch(rig, { "Zoom to Selection": "Zoom to selection", "Zoom to 100%": "Actual size" }[label]);
+          for (let i = 0; i < outs; i++) await rig.click('.zoom-btn[aria-label="Zoom out"]', "zoom out");
           await sleep(600);
         };
         const themed = async (name) => {
@@ -4955,6 +5115,7 @@ export default async function act({ prompt, cli, cwd }) {
 
         // 6. Kit dismissed: a second goodnight promises nothing, and says why.
         runCli("--canvas", id, "rc", "remove", "Kit");
+        await openChat(rig);
         await rig.click(".main-panel form textarea", "the Chat's input");
         await rig.type("/goodnight again");
         await rig.press("Enter");
@@ -5339,11 +5500,7 @@ export default async function act({ prompt, cli, cwd }) {
         await mouse("mouseMoved", at.x, at.y, "none");
         await mouse("mousePressed", at.x, at.y, "right");
         await mouse("mouseReleased", at.x, at.y, "right");
-        const row = `[...document.querySelectorAll(".context-menu button")].find((el) => el.textContent.trim() === "Explain")`;
-        await until(b, `!!${row}`, `the item menu, offering "Explain"`, 4000);
-        const r = await b.ev(`(() => { const r = ${row}.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-        await mouse("mousePressed", r.x, r.y);
-        await mouse("mouseReleased", r.x, r.y);
+        await pressMenuPath(b, itemMenuPath("Explain"), `the item menu, offering "Explain"`, 4000);
         await until(b, `!!${panel}?.querySelector('[data-explain-section="how"] li')`, "the Explain panel, with how it got here", 10_000);
 
         // Beside the canvas, not over it: the canvas still drawn, the panel on the right.
@@ -5397,6 +5554,9 @@ export default async function act({ prompt, cli, cwd }) {
         await rig.click("[data-explain-rationale]", "Copy as rationale");
         await until(b, `fetch('/api/projects/${id}/canvas', {headers:{'x-isocan-features':'canvas-groups-v4'}}).then(r => r.json()).then(r => Object.values(r.canvas.items).some(i => i.title === "Why “Checkout” looks like this"))`, "the rationale note on the canvas", 10_000);
         if (Object.keys(JSON.parse(await served(id))[0]).length !== items + 1) throw new Error("Copy as rationale wrote more than one item");
+        // Kit's comment toasts sit over the panel's corner (toasts are above
+        // panels on purpose; proactive-walk proves it); dismiss them, as a person would.
+        while (await b.ev(`!!document.querySelector('.toast-close')`)) await rig.click(".toast-close", "a toast's close button");
         await rig.click(".explain-close", "the panel's close");
 
         // 6. Kit dismissed: Critique is off, and the panel says why; the history stands.
@@ -5943,7 +6103,8 @@ export default async function act({ prompt, cli, cwd }) {
         await mouse("mouseReleased", "right");
         await sleep(500);
         const menuText = await b.ev(`[...document.querySelectorAll('.context-menu [role=menuitem]')].map(e => e.textContent.trim()).join(' | ')`);
-        await rig.clickText(".context-menu [role=menuitem]", "Crit with the room", `Crit with the room… in Home's menu (it offers: ${menuText})`);
+        // A module's row: under More › since #669.
+        await pressMenuPath(b, ["More", "Crit with the room"], `Crit with the room… in Home's menu (it offers: ${menuText})`);
         await until(b, `!!document.querySelector('[data-critics-room] [data-critic-add="reductionist"]')`, "Critics in the room with the starter lenses", 15_000);
         await rig.click('[data-critic-add="reductionist"]', "The Reductionist");
         await until(b, `!!document.querySelector('[data-critic="the-reductionist"]')`, "The Reductionist on the canvas", 15_000);
@@ -6133,7 +6294,7 @@ export default async function act({ prompt, cli, cwd }) {
           await mouse("mouseReleased", "right");
           await sleep(500);
           const menuText = await b.ev(`[...document.querySelectorAll('.context-menu [role=menuitem]')].map(e => e.textContent.trim()).join(' | ')`);
-          await rig.clickText(".context-menu [role=menuitem]", "Walk it as someone else", `Walk it as someone else… in the group's menu (it offers: ${menuText})`);
+          await pressMenuPath(b, ["Ask agent", "Walk it as someone else"], `Walk it as someone else… in the group's menu (it offers: ${menuText})`);
           await until(b, `!!${panel}`, "the walk panel", 15_000);
         };
         await openMenu();
@@ -6213,8 +6374,16 @@ export default async function act({ prompt, cli, cwd }) {
         // by pressing them for real, and only where one actually lies over the
         // open panel — otherwise the presses prove nothing about the layers.
         await until(b, `!!document.querySelector('.toast-close')`, "the walkers' pins to arrive as toasts", 15_000);
-        const overPanel = JSON.parse(await b.ev(`JSON.stringify((() => { const p = ${panel}.getBoundingClientRect(); return [...document.querySelectorAll('.toast-close')].map((c) => { const r = c.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; return x > p.left && x < p.right && y > p.top && y < p.bottom; }); })())`));
-        if (!overPanel.some(Boolean)) throw new Error(`no toast's close button lies over the open walk panel, so pressing them no longer proves the toasts sit above it: ${JSON.stringify(overPanel)}`);
+        // Since 76d15ea24 (10 Nov) the walk panel stands 60px in from the
+        // right edge, so the toasts' close buttons sit in that strip and no
+        // longer over the panel, though the toasts themselves still do. So the
+        // layer is proved by the same hit test a press makes, at a point of
+        // each toast that lies over the panel: the browser must say the toast
+        // is on top there. Then the closes are pressed for real, as before.
+        const overPanel = JSON.parse(await b.ev(`JSON.stringify((() => { const p = ${panel}.getBoundingClientRect(); return [...document.querySelectorAll('.toast')].map((t) => { const r = t.getBoundingClientRect(); const l = Math.max(r.left, p.left), rt = Math.min(r.right, p.right), tp = Math.max(r.top, p.top), bt = Math.min(r.bottom, p.bottom); if (rt - l < 4 || bt - tp < 4) return null; const top = document.elementFromPoint((l + rt) / 2, (tp + bt) / 2); return t.contains(top) ? "toast" : (top ? (top.className?.toString?.() || top.tagName) : "nothing"); }); })())`));
+        if (!overPanel.some((o) => o !== null)) throw new Error(`no toast lies over the open walk panel, so nothing here proves the toasts sit above it: ${JSON.stringify(overPanel)}`);
+        const covered = overPanel.filter((o) => o !== null && o !== "toast");
+        if (covered.length) throw new Error(`a toast over the open walk panel is covered by ${covered.join(", ")} — the panel sits above the toasts`);
         // What traps the toasts, named, when one is covered: every ancestor that makes a stacking context.
         const traps = await b.ev(`(() => { const out = []; for (let el = document.querySelector('.toasts')?.parentElement; el && el !== document.documentElement; el = el.parentElement) { const s = getComputedStyle(el); const why = [s.position === 'fixed' || s.position === 'sticky' ? 'position: ' + s.position : '', s.zIndex !== 'auto' && s.position !== 'static' ? 'z-index: ' + s.zIndex : '', s.isolation === 'isolate' ? 'isolation' : '', s.transform !== 'none' ? 'transform' : '', s.filter !== 'none' ? 'filter' : '', /paint|layout|strict|content/.test(s.contain) ? 'contain: ' + s.contain : '', s.opacity !== '1' ? 'opacity' : ''].filter(Boolean); if (why.length) out.push((el.className || el.tagName) + ' (' + why.join(', ') + ')'); } return out.join('; ') || 'none'; })()`);
         while (await b.ev(`!!document.querySelector('.toast-close')`)) {
@@ -6310,6 +6479,8 @@ export default async function act({ prompt, cli, cwd }) {
         await b.send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
         await b.ev(`(() => { localStorage.clear(); return true; })()`);
         await b.send("Page.navigate", { url: address });
+        await until(b, `!!document.querySelector(".world")`, "Maya's canvas", 20_000);
+        await openChat(rig);
         await until(b, `!!document.querySelector(".main-panel .mention-input")`, "the Chat's composer for Maya", 20_000);
         await until(b, `fetch('/api/projects/${id}/sessions', ${FEATURES}).then(r => r.ok ? r.json() : []).then(s => s.some(x => x.actor.id === "usr_pw_kit" && (x.status ?? "").includes("waiting")))`, "Kit's park to show as waiting", 20_000).catch(async (err) => {
           throw new Error(`${err.message}: ${await b.ev(`fetch('/api/projects/${id}/sessions', ${FEATURES}).then(r => r.text())`)} / wait said: ${woke.slice(0, 300)}`);
@@ -6394,6 +6565,12 @@ export default async function act({ prompt, cli, cwd }) {
     what: "Cmd-K opens, filters, and actually does the thing",
     async run(rig) {
       await makeCanvas(rig, "Launcher journey");
+      // The zoom percentage is no longer printed on the canvas (the OS1 zoom
+      // rail, #672): it is the world's own --scale. Zoomed in first, so
+      // Actual size has something to undo.
+      const scale = () => rig.b.ev(`parseFloat(getComputedStyle(document.querySelector(".world")).getPropertyValue("--scale"))`);
+      await rig.click('.zoom-btn[aria-label="Zoom in"]', "the zoom rail's Zoom in");
+      await until(rig.b, `Math.abs(parseFloat(getComputedStyle(document.querySelector(".world")).getPropertyValue("--scale")) - 1) > 0.05`, "Zoom in to leave 100%");
       await rig.press("k", { meta: true });
       await until(rig.b, `!!document.querySelector(".palette")`, "the launcher to open");
       const groups = await rig.b.ev(
@@ -6412,12 +6589,11 @@ export default async function act({ prompt, cli, cwd }) {
         "the list to narrow to one row",
       );
       await rig.press("Enter");
-      const done = await rig.b.ev(`(() => ({
-        closed: !document.querySelector(".palette"),
-        zoom: (document.body.innerText.match(/(\\d+)%/) || [])[1] ?? null,
-      }))()`);
-      if (!done.closed) throw new Error("the launcher stayed open after running something");
-      if (done.zoom !== "100") throw new Error(`Actual size did not zoom to 100% (got ${done.zoom})`);
+      const closed = await rig.b.ev(`!document.querySelector(".palette")`);
+      if (!closed) throw new Error("the launcher stayed open after running something");
+      await sleep(600); // the camera glides
+      const zoom = Math.round((await scale()) * 100);
+      if (zoom !== 100) throw new Error(`Actual size did not zoom to 100% (got ${zoom}%)`);
     },
   },
   {
@@ -6426,7 +6602,8 @@ export default async function act({ prompt, cli, cwd }) {
      *  with the canvas you were on lately; a few letters find one; Enter
      *  moves you there. The move is an animation and is NOT asserted on —
      *  what is asserted is the state after it: the other canvas's name in
-     *  the bar, and a world under it. */
+     *  the bar, and a world under it. The bar's name is the OS1 switcher's
+     *  title now; the old `.canvas-name` crumb is not drawn on a canvas. */
     what: "⌘O, the ··· row and ⌘K all open the switcher; recents lead; fuzzy letters find a canvas; Enter goes",
     async run(rig) {
       await makeCanvas(rig, "Lake House");
@@ -6453,7 +6630,7 @@ export default async function act({ prompt, cli, cwd }) {
       await rig.press("Enter");
       await until(
         rig.b,
-        `!document.querySelector(".palette") && document.querySelector(".canvas-name .title")?.textContent === "Lake House" && !!document.querySelector(".world")`,
+        `!document.querySelector(".palette") && document.querySelector(".shell-switcher-title")?.textContent === "Lake House" && !!document.querySelector(".world")`,
         "Enter to land on Lake House",
       );
       // Door 2: the ··· menu's row, back the other way. This was the caret
@@ -6475,7 +6652,7 @@ export default async function act({ prompt, cli, cwd }) {
       await rig.press("Enter");
       await until(
         rig.b,
-        `!document.querySelector(".palette") && document.querySelector(".canvas-name .title")?.textContent === "Roadmap"`,
+        `!document.querySelector(".palette") && document.querySelector(".shell-switcher-title")?.textContent === "Roadmap"`,
         "Enter to land on Roadmap",
       );
       // Door 3: ⌘K's own field finds a canvas under the actions, no mode needed.
@@ -6505,17 +6682,21 @@ export default async function act({ prompt, cli, cwd }) {
       await rig.go("/");
       await until(rig.b, `!!document.querySelector(".who-btn")`, "your face on the canvas list");
       await rig.click(".who-btn", "your face");
-      await until(
-        rig.b,
-        `[...document.querySelectorAll(".identity-action")].some(e => e.textContent.trim().startsWith("Model keys"))`,
-        "the identity menu to offer Model keys… under This machine",
-      );
       // The menu scrolls inside its popover (it is taller than a laptop's
       // window); a person scrolls to the row, so the journey does too.
       const reach = (selector, text) =>
         rig.b.ev(`([...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim().startsWith(${JSON.stringify(text)}))?.scrollIntoView({ block: "center" }), true)`);
-      await reach(".identity-action", "Model keys");
-      await rig.clickText(".identity-action", "Model keys", "Model keys…");
+      // Since #669 (7 Dec 2026) the keys live in Settings: the identity
+      // menu's Settings… › API keys › Manage keys… opens the same panel.
+      await until(
+        rig.b,
+        `[...document.querySelectorAll(".identity-action")].some(e => e.textContent.trim().startsWith("Settings"))`,
+        "the identity menu to offer Settings…",
+      );
+      await reach(".identity-action", "Settings");
+      await rig.clickText(".identity-action", "Settings", "Settings…");
+      await rig.clickText(".shell-settings-nav-btn", "API keys", "Settings' API keys");
+      await rig.clickText(".shell-settings-main button", "Manage keys", "Manage keys…");
       const row = '.keys-row[data-provider="anthropic"]';
       await until(rig.b, `!!document.querySelector(${JSON.stringify(row)})`, "the Anthropic row in the keys panel");
       const before = await rig.b.ev(`document.querySelector(${JSON.stringify(row + " .keys-state")})?.textContent ?? ""`);
@@ -6775,8 +6956,11 @@ export default async function act({ prompt, cli, cwd }) {
           const out = execFileSync(process.execPath, [cli, "--json", ...args], { cwd: home, encoding: "utf8", env });
           return /^[\[{]/.test(out.trim()) ? JSON.parse(out) : out;
         };
-        runCli("identity", "--session", "--name", "Acme Notes CLI");
+        // A person makes the canvas, an agent fills it: since 1f377c7be
+        // (4 Dec 2026) `canvas create` as a session's agent is refused.
+        runCli("identity", "--home", "--name", "Acme Notes");
         const id = runCli("canvas", "create", "Acme semantic zoom").canvasId;
+        runCli("identity", "--session", "--name", "Acme Notes CLI");
         const words = (extra = "") => `# Notes\n\n${"The Acme launch slips two weeks while Ravi rewrites the pricing page and the team settles the open question on data residency. ".repeat(3)}${extra}`;
         const file = path.join(home, "notes.md");
         writeFileSync(file, words());
@@ -6917,8 +7101,11 @@ export default async function act({ prompt, cli, cwd }) {
           const out = execFileSync(process.execPath, [cli, "--json", ...args], { cwd: home, encoding: "utf8", env });
           return /^[\[{]/.test(out.trim()) ? JSON.parse(out) : out;
         };
-        runCli("identity", "--session", "--name", "Acme Board CLI");
+        // A person makes the canvas, an agent fills it: since 1f377c7be
+        // (4 Dec 2026) `canvas create` as a session's agent is refused.
+        runCli("identity", "--home", "--name", "Acme Board");
         const id = runCli("canvas", "create", "Acme sprint board").canvasId;
+        runCli("identity", "--session", "--name", "Acme Board CLI");
         const frames = {};
         for (const [n, title] of ["To do", "Doing", "Done", "Onboarding"].entries()) {
           frames[title] = runCli("--canvas", id, "canvas", "group", "new", title, "--at", `${n * 800},0`, "--size", "700x900").itemId;
@@ -7079,8 +7266,11 @@ export default async function act({ prompt, cli, cwd }) {
         const out = execFileSync(process.execPath, [cli, "--json", ...args], { cwd: home, encoding: "utf8", env });
         return /^[\[{]/.test(out.trim()) ? JSON.parse(out) : out;
       };
+      // The canvas is the person's, made in the browser: since 1f377c7be
+      // (4 Dec 2026) an agent cannot own one, so `canvas create` as this
+      // session's agent is refused. The agent only fills it.
+      const id = await makeCanvas(rig, "Acme pan zoom");
       runCli("identity", "--session", "--name", "Acme Pan CLI");
-      const id = runCli("canvas", "create", "Acme pan zoom").canvasId;
       const htmlIds = [];
       for (let i = 0; i < 6; i++) {
         const file = path.join(home, `screen-${i}.html`);
@@ -7292,36 +7482,24 @@ async function main() {
   // whose daemon went away calls `ensureDaemon`) inherits this, and so dies
   // with the run too rather than outliving it unowned.
   process.env.ISOCAN_DAEMON_GUARD_PID = String(process.pid);
-  const results = [];
-  const why = (err) => (err instanceof Error ? err.message : String(err));
-  for (const journey of list) {
-    // A rig of the journey's own: see `rig()` for what sharing one cost.
-    const booted = Date.now();
-    let r = null;
-    const result = { name: journey.name, what: journey.what };
-    try {
-      r = await rig();
-    } catch (err) {
-      results.push({ ...result, ok: false, ms: Date.now() - booted, why: `the rig did not start: ${why(err)}` });
-      continue;
-    }
-    const started = Date.now();
-    try {
-      const proof = await journey.run(r);
-      Object.assign(result, { ok: true, ms: Date.now() - started, ...(proof ? { proof } : {}) });
-    } catch (err) {
-      Object.assign(result, { ok: false, ms: Date.now() - started, why: why(err) });
-    }
-    try {
-      await r.close();
-    } catch (err) {
-      // A walk that passed and left a browser or daemon it could not stop
-      // did not pass: the next one would run beside it.
-      if (result.ok) Object.assign(result, { ok: false, why: `the walk passed, then its rig would not stop: ${why(err)}` });
-    }
-    result.setupMs = started - booted;
-    results.push(result);
-  }
+  const checkpoint = arg("--checkpoint");
+  if (argv.includes("--checkpoint") && (!checkpoint || checkpoint.startsWith("--"))) throw new Error("--checkpoint needs a file path");
+  const human = !asJson && !argv.includes("--failing");
+  const printResult = (x) => {
+    console.log(`${x.ok ? "  ok  " : "FAIL  "}${x.name.padEnd(22)} ${x.what}`);
+    if (!x.ok) console.log(`        ${x.why}`);
+  };
+  const results = await walkJourneys(list, {
+    rig, checkpoint,
+    report: ({ stage, journey, result }) => {
+      if (!human) return;
+      if (stage === "setup") console.log(`START ${journey.name}`);
+      // Report a failure immediately, even if cleanup never returns. A cleanup
+      // failure updates the final result and is printed separately below.
+      if (stage === "cleanup" && !result.ok) printResult(result);
+      if (stage === "result" && (result.ok || result.setupMs === undefined || result.why.includes("its rig would not stop"))) printResult(result);
+    },
+  });
 
   const failed = results.filter((x) => !x.ok);
   // One integer and nothing else, which is what a persona's goal can compare
@@ -7333,10 +7511,6 @@ async function main() {
   if (asJson) {
     console.log(JSON.stringify({ failing: failed.length, results }, null, 2));
   } else {
-    for (const x of results) {
-      console.log(`${x.ok ? "  ok  " : "FAIL  "}${x.name.padEnd(22)} ${x.what}`);
-      if (!x.ok) console.log(`        ${x.why}`);
-    }
     console.log(
       `\n${results.length - failed.length}/${results.length} journeys walked` +
         (failed.length ? ` — ${failed.length} failing` : ""),

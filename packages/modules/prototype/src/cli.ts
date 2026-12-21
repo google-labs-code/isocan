@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { Command } from "commander";
@@ -58,14 +58,7 @@ export function readConfinedHtmlFile(
   const candidate = path.resolve(rootReal, raw);
   let targetReal: string;
   try {
-    const lst = lstatSync(candidate);
-    if (lst.isSymbolicLink()) {
-      targetReal = realpathSync(candidate);
-    } else if (!lst.isFile()) {
-      return { ok: false, error: `file_path is not a regular file: ${raw}` };
-    } else {
-      targetReal = realpathSync(candidate);
-    }
+    targetReal = realpathSync(candidate);
   } catch {
     return { ok: false, error: `file_path not found: ${raw}` };
   }
@@ -79,22 +72,26 @@ export function readConfinedHtmlFile(
     return { ok: false, error: `file_path must be an .html or .htm file (got "${ext || "none"}")` };
   }
 
-  let statSize: number;
+  let rawText: string;
+  let fd: number;
   try {
-    const stat = lstatSync(targetReal);
-    if (!stat.isFile()) return { ok: false, error: `file_path target is not a regular file: ${raw}` };
-    statSize = stat.size;
+    fd = openSync(targetReal, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
   } catch {
-    return { ok: false, error: `could not inspect file_path: ${raw}` };
+    return { ok: false, error: `could not open file_path: ${raw}` };
   }
-  if (statSize > MAX_CONFINED_HTML_BYTES) {
-    return {
-      ok: false,
-      error: `file_path exceeds ${MAX_CONFINED_HTML_BYTES} byte limit (${statSize} bytes)`,
-    };
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return { ok: false, error: `file_path is not a regular file: ${raw}` };
+    if (stat.size > MAX_CONFINED_HTML_BYTES) {
+      return {
+        ok: false,
+        error: `file_path exceeds ${MAX_CONFINED_HTML_BYTES} byte limit (${stat.size} bytes)`,
+      };
+    }
+    rawText = readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
   }
-
-  const rawText = readFileSync(targetReal, "utf8");
   const validated = validateSelfContainedHtml(rawText);
   if (!validated.ok) return { ok: false, error: validated.error };
   const baseName = path.basename(targetReal, ext).replace(/[-_]+/g, " ").trim() || "Prototype";

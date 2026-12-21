@@ -28,6 +28,7 @@ import {
 } from "@isocan/core";
 import { CREDENTIAL_REF_PROP } from "@isocan/core/keys";
 import { bareModelId, modelFor } from "@isocan/core/models";
+import { sanitizeSvgBytes } from "@isocan/core/svg-sanitize";
 import {
   calibratedSizeFor,
   hiDpiScaleFor,
@@ -36,14 +37,26 @@ import {
   type MediaAspectSourceNode,
 } from "@isocan/core/sizing";
 import {
+  IMAGE_BACKGROUNDS,
   IMAGE_MAX_IDEMPOTENCY_KEY_LENGTH,
+  IMAGE_MAX_INPUT_BYTES,
   IMAGE_MAX_INPUTS,
   IMAGE_PROPS,
+  IMAGE_SIZES,
+  buildImageGenerationConfig,
+  formatImageDataSourcesLine,
   imageFilename,
+  isImageOp,
   parseVersionedItemRef,
+  placementForImageOp,
   validateImagePrompt,
+  validateInfographicDataBrief,
+  type ImageBackground,
+  type ImageGenerateOutputItem,
   type ImageGenerateRequest,
   type ImageGenerateResponse,
+  type ImageOp,
+  type ImageSize,
 } from "./core.ts";
 
 /**
@@ -125,17 +138,32 @@ function nextImagePlacement(canvas: CanvasContents): { x: number; y: number } {
   return { x: Math.round(maxRight + 32), y: Number.isFinite(minY) ? Math.round(minY) : 0 };
 }
 
-function extractImageFromPayload(payload: GeminiGenerateResponse): { bytes: Uint8Array; mimeType: string } | null {
-  const parts = payload.candidates?.[0]?.content?.parts ?? [];
-  for (const part of parts) {
-    const inline = part.inlineData;
-    if (inline && typeof inline.data === "string" && inline.data) {
-      const mimeType = typeof inline.mimeType === "string" && inline.mimeType ? inline.mimeType : "image/png";
-      const bytes = new Uint8Array(Buffer.from(inline.data, "base64"));
-      if (bytes.byteLength > 0) return { bytes, mimeType };
+function extractImagesFromPayload(
+  payload: GeminiGenerateResponse,
+  op: ImageOp,
+): Array<{ bytes: Uint8Array; mimeType: string }> {
+  const out: Array<{ bytes: Uint8Array; mimeType: string }> = [];
+  for (const candidate of payload.candidates ?? []) {
+    const parts = candidate.content?.parts ?? [];
+    for (const part of parts) {
+      const inline = part.inlineData;
+      if (!inline || typeof inline.data !== "string" || !inline.data) continue;
+      const mimeType = typeof inline.mimeType === "string" && inline.mimeType ? inline.mimeType.trim().toLowerCase() : "image/png";
+      const isSvg = mimeType === "image/svg+xml" || mimeType.startsWith("image/svg+xml;");
+      // ADR 0371 P1-1 (83c234b3): non-svg ops must never publish SVG payloads.
+      if (isSvg && op !== "svg") continue;
+      const rawBytes = new Uint8Array(Buffer.from(inline.data, "base64"));
+      if (rawBytes.byteLength === 0) continue;
+      if (isSvg) {
+        const clean = sanitizeSvgBytes(rawBytes);
+        if (!clean || clean.byteLength === 0) continue;
+        out.push({ bytes: clean, mimeType: "image/svg+xml" });
+      } else {
+        out.push({ bytes: rawBytes, mimeType });
+      }
     }
   }
-  return null;
+  return out;
 }
 
 async function defaultModelOf(host: ServerHost, explicit?: string): Promise<string> {
@@ -177,6 +205,19 @@ function checkGenerate({ body: raw }: { body: unknown }): ModuleResponse | null 
         return bad("each entry in `inputs` must be a non-empty item reference");
       }
     }
+  }
+  if (body.op !== undefined && !isImageOp(body.op)) {
+    return bad(`unsupported image \`op\` "${String(body.op)}"`);
+  }
+  if (body.size !== undefined && !(IMAGE_SIZES as readonly string[]).includes(body.size)) {
+    return bad(`when supplied, \`size\` must be one of ${IMAGE_SIZES.join(", ")}`);
+  }
+  if (body.background !== undefined && !(IMAGE_BACKGROUNDS as readonly string[]).includes(body.background)) {
+    return bad(`when supplied, \`background\` must be one of ${IMAGE_BACKGROUNDS.join(", ")}`);
+  }
+  if (body.dataBrief !== undefined) {
+    const briefCheck = validateInfographicDataBrief(body.dataBrief);
+    if (!briefCheck.ok) return bad(briefCheck.error);
   }
   if (body.model !== undefined && (typeof body.model !== "string" || !body.model.trim())) {
     return bad("when supplied, `model` must be a non-empty model id");
@@ -268,11 +309,29 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         },
       };
     }
+    if (typeof ver.size === "number" && ver.size > IMAGE_MAX_INPUT_BYTES) {
+      return {
+        status: 413,
+        body: {
+          error: `source blob for item ${editItemId} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+          code: IMAGE_BAD_REQUEST,
+        },
+      };
+    }
     const sourceBytes = await host.readBlob(canvasId, ver.blobHash);
     if (!sourceBytes) {
       return {
         status: 404,
         body: { error: `source blob missing for item ${editItemId}`, code: IMAGE_BAD_REQUEST },
+      };
+    }
+    if (sourceBytes.byteLength > IMAGE_MAX_INPUT_BYTES) {
+      return {
+        status: 413,
+        body: {
+          error: `source blob for item ${editItemId} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+          code: IMAGE_BAD_REQUEST,
+        },
       };
     }
     aspectSources.push({
@@ -319,11 +378,29 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
           },
         };
       }
+      if (typeof ver.size === "number" && ver.size > IMAGE_MAX_INPUT_BYTES) {
+        return {
+          status: 413,
+          body: {
+            error: `input blob for item ${rawRef} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+            code: IMAGE_BAD_REQUEST,
+          },
+        };
+      }
       const refBytes = await host.readBlob(canvasId, ver.blobHash);
       if (!refBytes) {
         return {
           status: 404,
           body: { error: `input blob missing for item ${rawRef}`, code: IMAGE_BAD_REQUEST },
+        };
+      }
+      if (refBytes.byteLength > IMAGE_MAX_INPUT_BYTES) {
+        return {
+          status: 413,
+          body: {
+            error: `input blob for item ${rawRef} exceeds maximum input size (${IMAGE_MAX_INPUT_BYTES} bytes)`,
+            code: IMAGE_BAD_REQUEST,
+          },
         };
       }
       aspectSources.push({
@@ -350,6 +427,23 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
   });
 
   const model = await defaultModelOf(host, body.model);
+  const op: ImageOp = body.op ?? (editItemId ? "edit" : "generate");
+  const size: ImageSize | undefined = body.size;
+  const background: ImageBackground | undefined = body.background;
+  const dataBriefCheck = body.dataBrief !== undefined ? validateInfographicDataBrief(body.dataBrief) : null;
+  const dataSourcesSummary = dataBriefCheck?.ok ? formatImageDataSourcesLine(dataBriefCheck.brief) : undefined;
+
+  const configResult = buildImageGenerationConfig({
+    model,
+    op,
+    ...(size ? { size } : {}),
+    ...(background ? { background } : {}),
+    hasDataBrief: Boolean(dataSourcesSummary),
+  });
+  if (!configResult.ok) {
+    return { status: 400, body: { error: configResult.error, code: IMAGE_BAD_REQUEST } };
+  }
+
   const endpoint = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
 
   let payload: GeminiGenerateResponse;
@@ -362,12 +456,16 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
       },
       body: JSON.stringify({
         contents: [{ role: "user", parts }],
-        generationConfig: {
-          responseModalities: ["IMAGE", "TEXT"],
-          ...(resolvedAspect.source !== "default"
-            ? { imageConfig: { aspectRatio: resolvedAspect.aspectRatio } }
-            : {}),
-        },
+        generationConfig:
+          resolvedAspect.source !== "default"
+            ? {
+                ...configResult.generationConfig,
+                imageConfig: {
+                  ...((configResult.generationConfig.imageConfig as Record<string, unknown> | undefined) ?? {}),
+                  aspectRatio: resolvedAspect.aspectRatio,
+                },
+              }
+            : configResult.generationConfig,
       }),
     });
     const text = await res.text();
@@ -391,20 +489,36 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
     };
   }
 
-  const image = extractImageFromPayload(payload);
-  if (!image) {
+  const images = extractImagesFromPayload(payload, op);
+  if (images.length === 0) {
     return {
       status: 502,
       body: { error: "image model returned no image output", code: IMAGE_UPSTREAM },
     };
   }
 
-  const filename = imageFilename(prompt, image.mimeType);
-  const put = await host.putBlob(canvasId, image.bytes, { mimeType: image.mimeType, filename });
+  const placementClass = placementForImageOp(body.op, Boolean(editItemId));
+  const primary = images[0]!;
+  const filename = imageFilename(prompt, primary.mimeType);
+  const put = await host.putBlob(canvasId, primary.bytes, { mimeType: primary.mimeType, filename });
   const versionId = newVersionId();
+  const baseOrigin = nextImagePlacement(snapshot.canvas);
+  const opProps: Record<string, string> = {
+    ...(body.op ? { [IMAGE_PROPS.op]: body.op } : {}),
+    ...(dataSourcesSummary ? { [IMAGE_PROPS.dataSources]: dataSourcesSummary } : {}),
+  };
 
+  const boxFor = (bytes: Uint8Array, mimeType: string, name: string) => {
+    const meta = parseImageMetadata(bytes, mimeType);
+    const natural = meta.width && meta.height ? { width: meta.width, height: meta.height } : undefined;
+    const nativeScale = hiDpiScaleFor({ filename: name, dpiX: meta.dpiX, dpiY: meta.dpiY });
+    return natural
+      ? calibratedSizeFor("image", natural, { nativeScale })
+      : sizeForMediaAspect("image", resolvedAspect.aspectRatio);
+  };
+  let primaryWidth = sizeForMediaAspect("image", resolvedAspect.aspectRatio).width;
   let itemId: string;
-  if (editItemId) {
+  if (editItemId && placementClass === "version") {
     itemId = editItemId;
     const group = `image-edit-${versionId}`;
     await host.submit({
@@ -437,6 +551,7 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
             parent: editItemId,
             "derived-from": editItemId,
             ...(resolvedInputs.length > 0 ? { [IMAGE_PROPS.inputs]: resolvedInputs.join(",") } : {}),
+            ...opProps,
             [CREDENTIAL_REF_PROP]: credentialRef,
             ...(idempotencyKey ? { [IMAGE_PROPS.idempotencyKey]: idempotencyKey } : {}),
           },
@@ -446,13 +561,9 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
   } else {
     itemId = newItemId();
     const title = prompt.length > 64 ? `${prompt.slice(0, 61)}…` : prompt;
-    const meta = parseImageMetadata(image.bytes, image.mimeType);
-    const natural =
-      meta.width && meta.height ? { width: meta.width, height: meta.height } : undefined;
-    const nativeScale = hiDpiScaleFor({ filename, dpiX: meta.dpiX, dpiY: meta.dpiY });
-    const box = natural
-      ? calibratedSizeFor("image", natural, { nativeScale })
-      : sizeForMediaAspect("image", resolvedAspect.aspectRatio);
+    const box = boxFor(primary.bytes, primary.mimeType, filename);
+    primaryWidth = box.width;
+    const derivedFrom = editItemId ?? (resolvedInputs.length > 0 ? parseVersionedItemRef(resolvedInputs[0]!).itemId : undefined);
     await host.submit({
       canvasId,
       actor,
@@ -468,20 +579,64 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
         },
         width: box.width,
         height: box.height,
-        placement: nextImagePlacement(snapshot.canvas),
+        placement: baseOrigin,
         title,
         properties: {
           [IMAGE_PROPS.prompt]: prompt,
-          ...(resolvedInputs.length > 0
-            ? {
-                [IMAGE_PROPS.inputs]: resolvedInputs.join(","),
-                "derived-from": parseVersionedItemRef(resolvedInputs[0]!).itemId,
-              }
-            : {}),
+          ...(editItemId ? { [IMAGE_PROPS.sourceItem]: editItemId } : {}),
+          ...(derivedFrom ? { "derived-from": derivedFrom } : {}),
+          ...(resolvedInputs.length > 0 ? { [IMAGE_PROPS.inputs]: resolvedInputs.join(",") } : {}),
+          ...opProps,
           [CREDENTIAL_REF_PROP]: credentialRef,
           ...(idempotencyKey ? { [IMAGE_PROPS.idempotencyKey]: idempotencyKey } : {}),
         },
       },
+    });
+  }
+
+  // Multi-image responses (layers, cutouts, SVG + preview) land every output beside the primary.
+  const extraOutputs: ImageGenerateOutputItem[] = [];
+  let cursorX = baseOrigin.x + primaryWidth + 24;
+  for (let i = 1; i < images.length; i++) {
+    const extra = images[i]!;
+    const extraFilename = imageFilename(`${prompt}-${i + 1}`, extra.mimeType);
+    const extraPut = await host.putBlob(canvasId, extra.bytes, { mimeType: extra.mimeType, filename: extraFilename });
+    const extraBox = boxFor(extra.bytes, extra.mimeType, extraFilename);
+    const extraItemId = newItemId();
+    const extraVersionId = newVersionId();
+    const title = prompt.length > 58 ? `${prompt.slice(0, 55)}… (${i + 1})` : `${prompt} (${i + 1})`;
+    await host.submit({
+      canvasId,
+      actor,
+      op: {
+        type: "item.add",
+        itemId: extraItemId,
+        version: {
+          id: extraVersionId,
+          blobHash: extraPut.blobHash,
+          mimeType: extraPut.mimeType,
+          filename: extraFilename,
+          size: extraPut.size,
+        },
+        width: extraBox.width,
+        height: extraBox.height,
+        placement: { x: cursorX, y: baseOrigin.y },
+        title,
+        properties: {
+          [IMAGE_PROPS.prompt]: prompt,
+          [IMAGE_PROPS.sourceItem]: editItemId ?? itemId,
+          "derived-from": editItemId ?? itemId,
+          ...opProps,
+          [CREDENTIAL_REF_PROP]: credentialRef,
+        },
+      },
+    });
+    cursorX += extraBox.width + 24;
+    extraOutputs.push({
+      itemId: extraItemId,
+      versionId: extraVersionId,
+      blobHash: extraPut.blobHash,
+      mimeType: extraPut.mimeType,
     });
   }
 
@@ -492,6 +647,7 @@ async function generateImage(req: ModuleRequest, host: ServerHost): Promise<Modu
     mimeType: put.mimeType,
     model,
     credentialRef,
+    ...(extraOutputs.length > 0 ? { outputs: extraOutputs } : {}),
   };
   if (cacheKey) rememberIdempotent(cacheKey, answer);
 

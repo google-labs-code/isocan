@@ -159,6 +159,14 @@ const TEXT = (
   </svg>
 );
 
+const DROPPER = (
+  <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M10.4 2.4a1.6 1.6 0 0 1 2.2 0l1 1a1.6 1.6 0 0 1 0 2.2l-1.9 1.9-3.2-3.2 1.9-1.9z" />
+    <path d="M8.5 4.3 3.4 9.4l-.8 3.2a.6.6 0 0 0 .7.7l3.2-.8 5.1-5.1" />
+    <path d="M7.7 3.5 12.5 8.3" />
+  </svg>
+);
+
 const NOTE_DOC = (
   <svg viewBox="0 0 16 16" width="17" height="17" aria-hidden fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
     <path d="M4 2.5h5l3 3V13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z" />
@@ -246,6 +254,7 @@ const POINTER_TOOLS: ToolDef[] = [
   { tool: "select", label: "Select", hint: "Select — V", icon: CURSOR },
   { tool: "hand", label: "Hand", hint: "Hand — H", more: "or hold Space", icon: HAND },
   { tool: "zoom", label: "Zoom", hint: "Zoom — Z", more: "tap to latch, hold to zoom a region", icon: ZOOM },
+  { tool: "dropper", label: "Dropper", hint: "Dropper — I", more: "sample a color to highlight resonant nodes and inspect tokens/pigments", icon: DROPPER },
 ];
 
 const AUTHOR_TOOLS: ToolDef[] = [

@@ -660,7 +660,7 @@ export function isPrivateCreateEligible(
 /* Solo object sharing, unshareable kinds & standalone open-tab (Rel 0369)    */
 /* -------------------------------------------------------------------------- */
 
-/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`). */
+/** Private/ephemeral item kinds that may never be published as standalone links (OS1 `6e5d0bc3`, ADR 0370). */
 export const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string> = new Set([
   "session",
   "terminal",
@@ -668,6 +668,8 @@ export const UNSHAREABLE_ITEM_KINDS: ReadonlySet<string> = new Set([
   "knowledge_graph",
   "character",
   "agent",
+  "gmail",
+  "admin",
 ]);
 
 /**
@@ -798,6 +800,854 @@ export function resolveStandalonePrototypeTarget(
   return null;
 }
 
+/* -------------------------------------------------------------------------- */
+/* SVG/XML attachment headers, Search grounding & Suggestions CSP (ADR 0371)  */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Sandbox CSP for SVG/XML attachment responses (OS1 ADR 0371 P1-1 `83c234b3`):
+ * blocks script, frames, and every network fetch while allowing inline styles
+ * and raster `data:` images so a saved SVG still renders when opened locally.
+ */
+export const ASSET_ATTACHMENT_CSP =
+  "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
+
+const ATTACHMENT_ASSET_EXT: Readonly<Record<string, string>> = {
+  "image/svg+xml": "svg",
+  "application/xhtml+xml": "xhtml",
+  "application/xml": "xml",
+  "text/xml": "xml",
+};
+
+/**
+ * True when a blob MIME type can execute active script if opened directly as a
+ * top-level document and must therefore be served as an attachment under
+ * `ASSET_ATTACHMENT_CSP` (`<img>` and `fetch()` ignore `Content-Disposition`).
+ */
+export function isAttachmentAssetMime(contentType: string | null | undefined): boolean {
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return Object.prototype.hasOwnProperty.call(ATTACHMENT_ASSET_EXT, mime);
+}
+
+/**
+ * Build attachment response headers for active-document asset MIME types
+ * (`image/svg+xml`, XML, XHTML), or `null` for passive/HTML content whose
+ * route manages its own headers (OS1 ADR 0371 `83c234b3`).
+ */
+export function attachmentAssetHeaders(
+  contentType: string | null | undefined,
+  id: string,
+): Readonly<Record<string, string>> | null {
+  const mime = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  const ext = Object.prototype.hasOwnProperty.call(ATTACHMENT_ASSET_EXT, mime)
+    ? ATTACHMENT_ASSET_EXT[mime]
+    : undefined;
+  if (!ext) return null;
+  const safeId = /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : "asset";
+  return {
+    "content-security-policy": ASSET_ATTACHMENT_CSP,
+    "x-content-type-options": "nosniff",
+    "content-disposition": `attachment; filename="${safeId}.${ext}"`,
+  };
+}
+
+/**
+ * Decide whether `google_search` grounding may be attached alongside function
+ * tools on a chat turn (OS1 ADR 0371 G1 `32dbb998` & `8a07de32`):
+ * - **Never** attached inside a Careful Mode request (fail closed).
+ * - Permitted on Gemini 3.8+ / Gemini 4 models (retiring the older assumption
+ *   that `google_search` had to be the sole tool).
+ */
+export function canAttachChatSearchGrounding(opts: {
+  readonly modelId: string;
+  readonly enabled?: boolean | undefined;
+  readonly carefulMode?: boolean | undefined;
+}): boolean {
+  if (opts.carefulMode) return false;
+  if (opts.enabled === false) return false;
+  const bare = opts.modelId.trim().replace(/^(?:gemini|google):/, "").replace(/^models\//, "").toLowerCase();
+  if (!bare) return false;
+  if (/(?:image|tts|transcribe|embedding|nano-banana|omni|decision|live)/.test(bare)) return false;
+  return /^gemini-4(?:-|\b)/.test(bare) || /^gemini-3\.[89](?:-|\b)/.test(bare);
+}
+
+/** Sandbox attribute for isolated Google Search suggestion chips (OS1 ADR 0371 P3-2 `83c234b3`). */
+export const SEARCH_SUGGESTIONS_SANDBOX = "allow-popups allow-popups-to-escape-sandbox";
+
+/** Host-pinned `gstatic` allowlist so shared-canvas editors cannot plant tracking pixels. */
+const SEARCH_SUGGESTIONS_IMAGE_HOSTS = ["https://www.gstatic.com", "https://ssl.gstatic.com"] as const;
+const SEARCH_SUGGESTIONS_FONT_HOSTS = ["https://fonts.gstatic.com", "https://www.gstatic.com"] as const;
+
+/** Strict CSP for Google Search suggestion chip `srcDoc` iframes (OS1 `83c234b3`). */
+export const SEARCH_SUGGESTIONS_CSP =
+  `default-src 'none'; style-src 'unsafe-inline'; img-src ${SEARCH_SUGGESTIONS_IMAGE_HOSTS.join(" ")} data:; font-src ${SEARCH_SUGGESTIONS_FONT_HOSTS.join(" ")}`;
+
+const SEARCH_SUGGESTIONS_MAX_CHARS = 64 * 1024;
+const SEARCH_SUGGESTIONS_BLOCKED_TAGS: ReadonlySet<string> = new Set([
+  "script", "iframe", "object", "embed", "form", "math", "meta", "base", "link", "template", "noscript",
+  "foreignobject", "use", "image", "animate", "animatetransform", "animatemotion", "set",
+]);
+const SEARCH_SUGGESTIONS_VOID_BLOCKED: ReadonlySet<string> = new Set(["meta", "base", "link", "embed"]);
+/** Static geometry-only SVG subset allowed in Search grounding chips for Google's inline G logo (OS1 `e37a6af0` P2-2). */
+const SEARCH_SUGGESTIONS_SVG_TAGS: ReadonlySet<string> = new Set([
+  "svg", "g", "path", "circle", "ellipse", "rect", "line", "polygon", "polyline",
+]);
+const SEARCH_SUGGESTIONS_SVG_ATTRS: ReadonlySet<string> = new Set([
+  "viewbox", "width", "height", "xmlns", "fill", "stroke", "stroke-width",
+  "stroke-linecap", "stroke-linejoin", "d", "cx", "cy", "r", "rx", "ry",
+  "x", "y", "x1", "y1", "x2", "y2", "points", "transform", "opacity",
+  "fill-rule", "clip-rule", "class", "role", "aria-hidden", "aria-label",
+]);
+const RASTER_DATA_IMG_RE = /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[a-z0-9+/=\s]+$/i;
+
+function isAsciiWs(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+}
+
+function isAttrNameChar(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x2d ||
+    code === 0x5f ||
+    code === 0x3a
+  );
+}
+
+function escapeAttrVal(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/**
+ * Find the end index (exclusive) of an HTML5 comment starting at `lt` (`<!--`),
+ * handling abrupt closing (`<!-->`, `<!--->`) and `--!>` per WHATWG HTML5 (OS1 `e37a6af0` P1-1).
+ */
+function findHtmlCommentEnd(raw: string, lt: number): number {
+  const len = raw.length;
+  if (lt + 4 < len && raw.charCodeAt(lt + 4) === 0x3e) return lt + 5; // <!-->
+  if (lt + 5 < len && raw.charCodeAt(lt + 4) === 0x2d && raw.charCodeAt(lt + 5) === 0x3e) return lt + 6; // <!--->
+  let cursor = lt + 4;
+  while (cursor < len) {
+    const dash = raw.indexOf("--", cursor);
+    if (dash === -1) return len;
+    if (dash + 2 < len && raw.charCodeAt(dash + 2) === 0x3e) return dash + 3; // -->
+    if (dash + 3 < len && raw.charCodeAt(dash + 2) === 0x21 && raw.charCodeAt(dash + 3) === 0x3e) return dash + 4; // --!>
+    cursor = dash + 1;
+  }
+  return len;
+}
+
+function stripCssCommentsLinear(s: string): string {
+  const out: string[] = [];
+  let i = 0;
+  while (i < s.length) {
+    const start = s.indexOf("/*", i);
+    if (start === -1) {
+      out.push(s.slice(i));
+      break;
+    }
+    out.push(s.slice(i, start));
+    const end = s.indexOf("*/", start + 2);
+    if (end === -1) break;
+    i = end + 2;
+  }
+  return out.join("");
+}
+
+function sanitizeInlineCssLinear(css: string): string {
+  // Strip backslashes and comments first so CSS escapes (`u\rl(`, `\75rl(`, `ur/*x*/l(`) cannot bypass checks.
+  const normalized = stripCssCommentsLinear(css.replace(/\\/g, "")).toLowerCase();
+  if (
+    normalized.includes("//") ||
+    normalized.includes("@import") ||
+    normalized.includes("@font-face") ||
+    normalized.includes("javascript:") ||
+    normalized.includes("-moz-binding") ||
+    /expression\s*\(/.test(normalized) ||
+    /behavior\s*:/.test(normalized) ||
+    /url\s*\(/.test(normalized) ||
+    /image-set\s*\(/.test(normalized)
+  ) {
+    return "";
+  }
+  return css;
+}
+
+/**
+ * Validate `src` on `<img>` elements inside Google Search suggestion chips:
+ * restricted strictly to `gstatic.com` over HTTPS or raster base64 data URLs (OS1 `24301758`).
+ */
+export function isAllowedSearchSuggestionImgSrc(raw: string | null | undefined): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (RASTER_DATA_IMG_RE.test(trimmed)) return true;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  return host === "gstatic.com" || host.endsWith(".gstatic.com");
+}
+
+function isSafeStaticSvgAttrVal(attrName: string, val: string): boolean {
+  const lower = val.replace(/\\/g, "").toLowerCase();
+  if (
+    lower.includes("url(") ||
+    lower.includes("javascript:") ||
+    lower.includes("expression(") ||
+    lower.includes("@import")
+  ) {
+    return false;
+  }
+  if (attrName === "xmlns") {
+    return val.trim() === "http://www.w3.org/2000/svg";
+  }
+  return true;
+}
+
+/**
+ * Single-pass, zero-backtracking HTML tag/attribute sanitizer:
+ * strips blocked element subtrees, drops all `on*` event attributes,
+ * enforces strict URL predicates on `href`/`src`/`action`/`formaction`,
+ * allows a static geometry-only `<svg>` subset for Google's G logo,
+ * and scrubs `style` attributes/blocks in O(n) time.
+ */
+function sanitizeHtmlLinear(
+  raw: string,
+  blockedTags: ReadonlySet<string>,
+  isSafeHref: (val: string) => boolean,
+  isSafeImgSrc: (val: string) => boolean,
+  scrubStyleBlocks: boolean,
+): string {
+  const out: string[] = [];
+  const lower = raw.toLowerCase();
+  const len = raw.length;
+  let i = 0;
+  let svgDepth = 0;
+
+  while (i < len) {
+    const lt = raw.indexOf("<", i);
+    if (lt === -1) {
+      out.push(raw.slice(i));
+      break;
+    }
+    if (lt > i) out.push(raw.slice(i, lt));
+
+    // Skip HTML comments (`<!-- ... -->`, `<!-->`, `<!--->`, `--!>`).
+    if (raw.startsWith("<!--", lt)) {
+      i = findHtmlCommentEnd(raw, lt);
+      continue;
+    }
+
+    const gt = raw.indexOf(">", lt + 1);
+    if (gt === -1) break;
+
+    let pos = lt + 1;
+    while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+    const isClose = pos < gt && raw.charCodeAt(pos) === 0x2f; // '/'
+    if (isClose) pos++;
+
+    const nameStart = pos;
+    while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
+    const tagName = lower.slice(nameStart, pos);
+    if (!tagName) {
+      i = gt + 1;
+      continue;
+    }
+
+    const inSvg = svgDepth > 0 || tagName === "svg";
+    const blockedInSvg = inSvg && !SEARCH_SUGGESTIONS_SVG_TAGS.has(tagName);
+    if (blockedTags.has(tagName) || blockedInSvg) {
+      if (isClose || SEARCH_SUGGESTIONS_VOID_BLOCKED.has(tagName)) {
+        i = gt + 1;
+        continue;
+      }
+      // Advance past matching closing tag if present.
+      const closeNeedle = `</${tagName}`;
+      const absClose = lower.indexOf(closeNeedle, gt + 1);
+      if (absClose !== -1) {
+        const closeEnd = raw.indexOf(">", absClose + closeNeedle.length);
+        i = closeEnd === -1 ? len : closeEnd + 1;
+      } else {
+        i = gt + 1;
+      }
+      continue;
+    }
+
+    if (isClose) {
+      if (tagName === "svg" && svgDepth > 0) svgDepth--;
+      out.push(`</${tagName}>`);
+      i = gt + 1;
+      continue;
+    }
+
+    // Parse attributes cleanly without regexes.
+    const keptAttrs: string[] = [];
+    let selfClosing = false;
+    while (pos < gt) {
+      while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+      if (pos >= gt) break;
+      if (raw.charCodeAt(pos) === 0x2f) {
+        selfClosing = true;
+        pos++;
+        continue;
+      }
+      const attrStart = pos;
+      while (pos < gt && isAttrNameChar(raw.charCodeAt(pos))) pos++;
+      const attrName = lower.slice(attrStart, pos);
+      if (!attrName) {
+        pos++;
+        continue;
+      }
+      while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+      let hasVal = false;
+      let attrVal = "";
+      if (pos < gt && raw.charCodeAt(pos) === 0x3d) {
+        hasVal = true;
+        pos++;
+        while (pos < gt && isAsciiWs(raw.charCodeAt(pos))) pos++;
+        if (pos < gt) {
+          const q = raw.charCodeAt(pos);
+          if (q === 0x22 || q === 0x27) {
+            const closeQ = raw.indexOf(raw[pos]!, pos + 1);
+            if (closeQ !== -1 && closeQ < gt) {
+              attrVal = raw.slice(pos + 1, closeQ);
+              pos = closeQ + 1;
+            } else {
+              attrVal = raw.slice(pos + 1, gt);
+              pos = gt;
+            }
+          } else {
+            const valStart = pos;
+            while (pos < gt && !isAsciiWs(raw.charCodeAt(pos))) pos++;
+            attrVal = raw.slice(valStart, pos);
+          }
+        }
+      }
+
+      // Drop every event handler (`on*`) and dangerous/external URL attributes.
+      if (
+        attrName.startsWith("on") ||
+        attrName === "srcdoc" ||
+        attrName === "xlink:href" ||
+        attrName === "srcset" ||
+        attrName === "poster" ||
+        attrName === "background" ||
+        attrName === "ping"
+      ) {
+        continue;
+      }
+
+      if (inSvg) {
+        // Strict static geometry-only attribute allowlist inside `<svg>` (OS1 `e37a6af0` P2-2).
+        if (!SEARCH_SUGGESTIONS_SVG_ATTRS.has(attrName)) continue;
+        if (hasVal) {
+          if (!isSafeStaticSvgAttrVal(attrName, attrVal)) continue;
+          keptAttrs.push(`${attrName}="${escapeAttrVal(attrVal)}"`);
+        }
+        continue;
+      }
+
+      if (attrName === "src") {
+        const trimmed = attrVal.trim();
+        const safe = isSafeImgSrc(trimmed) ? trimmed : "";
+        keptAttrs.push(`${attrName}="${escapeAttrVal(safe)}"`);
+      } else if (attrName === "href" || attrName === "action" || attrName === "formaction") {
+        const trimmed = attrVal.trim();
+        const safe = isSafeHref(trimmed) ? trimmed : "";
+        keptAttrs.push(`${attrName}="${escapeAttrVal(safe)}"`);
+      } else if (attrName === "style") {
+        const cleanStyle = sanitizeInlineCssLinear(attrVal);
+        if (cleanStyle) keptAttrs.push(`style="${escapeAttrVal(cleanStyle)}"`);
+      } else if (hasVal) {
+        keptAttrs.push(`${attrName}="${escapeAttrVal(attrVal)}"`);
+      } else {
+        keptAttrs.push(attrName);
+      }
+    }
+
+    if (tagName === "svg" && !selfClosing) svgDepth++;
+    const attrStr = keptAttrs.length > 0 ? ` ${keptAttrs.join(" ")}` : "";
+    out.push(`<${tagName}${attrStr}${selfClosing ? " /" : ""}>`);
+    i = gt + 1;
+
+    // For `<style>` blocks in suggestion chips, scrub CSS text in linear time.
+    if (scrubStyleBlocks && tagName === "style" && !selfClosing) {
+      const closeIdx = lower.indexOf("</style", i);
+      const cssEnd = closeIdx === -1 ? len : closeIdx;
+      out.push(sanitizeInlineCssLinear(raw.slice(i, cssEnd)));
+      i = cssEnd;
+    }
+  }
+
+  return out.join("");
+}
+
+/**
+ * Validate that a URL inside provider-returned Google Search suggestion chips
+ * targets an approved Google Search / Vertex grounding host over strict HTTPS
+ * with no userinfo (OS1 WKL-30).
+ */
+export function isAllowedSearchSuggestionHref(raw: string | null | undefined): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:") return false;
+  if (parsed.username || parsed.password) return false;
+  const host = parsed.hostname.toLowerCase();
+  return (
+    host === "google.com" ||
+    host.endsWith(".google.com") ||
+    host === "gstatic.com" ||
+    host.endsWith(".gstatic.com") ||
+    host === "vertexaisearch.cloud.google.com"
+  );
+}
+
+/**
+ * Strip active content, event handlers, script URLs, non-Google phishing links,
+ * and remote CSS loads from provider-returned Google Search suggestion HTML
+ * (OS1 ADR 0371 P3-2 `83c234b3` + WKL-30 host allowlist).
+ */
+export function sanitizeSearchSuggestionsHtml(raw: string | null | undefined): string {
+  if (typeof raw !== "string" || !raw) return "";
+  if (raw.length > SEARCH_SUGGESTIONS_MAX_CHARS) return "";
+  return sanitizeHtmlLinear(
+    raw,
+    SEARCH_SUGGESTIONS_BLOCKED_TAGS,
+    isAllowedSearchSuggestionHref,
+    isAllowedSearchSuggestionImgSrc,
+    true,
+  ).trim();
+}
+
+/* -------------------------------------------------------------------------- */
+/* Careful Mode pflag short-cluster parser & Workspace read vetting (Rel 0381)*/
+/* -------------------------------------------------------------------------- */
+
+/** Per-flag arity metadata for pflag-style CLI vetting (OS1 Release 0381 `9134d575`). */
+interface PflagSpec {
+  readonly long: string;
+  readonly short?: string;
+  readonly takesValue: boolean;
+}
+
+/** Parsed canonical flag entry emitted by `parsePflagTokens`. */
+interface ParsedPflagOccurrence {
+  readonly long: string;
+  readonly value: string | true;
+}
+
+/** Result of parsing CLI arguments with strict pflag short-cluster rules. */
+type PflagParseResult =
+  | {
+      readonly ok: true;
+      readonly flags: readonly ParsedPflagOccurrence[];
+      readonly lastValues: Readonly<Record<string, string | true>>;
+      readonly positionals: readonly string[];
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/**
+ * Parse pflag-style arguments (`--flag`, `--flag=v`, `-oV`, `-o=V`, `-o V`,
+ * `-hoV`) against a known flag snapshot (OS1 Release 0381 `9134d575`).
+ *
+ * - Rejects unknown long flags, unknown shorthands, and malformed single-dash
+ *   long flags (`-mark-read`) so they route to approval instead of falling
+ *   through as inert tokens.
+ * - Tracks `lastValues` under pflag last-value-wins semantics so an earlier
+ *   safe flag value cannot mask a later unsafe override.
+ */
+export function parsePflagTokens(
+  args: readonly string[],
+  specs: readonly PflagSpec[],
+): PflagParseResult {
+  const byLong = new Map<string, PflagSpec>();
+  const byShort = new Map<string, PflagSpec>();
+  for (const spec of specs) {
+    byLong.set(spec.long, spec);
+    if (spec.short) byShort.set(spec.short, spec);
+  }
+
+  const flags: ParsedPflagOccurrence[] = [];
+  const lastValues: Record<string, string | true> = Object.create(null);
+  const positionals: string[] = [];
+  let afterDoubleDash = false;
+
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i]!;
+    if (afterDoubleDash) {
+      positionals.push(tok);
+      continue;
+    }
+    if (tok === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (tok.startsWith("--")) {
+      const eq = tok.indexOf("=");
+      const name = eq === -1 ? tok : tok.slice(0, eq);
+      const spec = byLong.get(name);
+      if (!spec) return { ok: false, reason: `unknown flag "${name}"` };
+      if (spec.takesValue) {
+        let val: string;
+        if (eq !== -1) {
+          val = tok.slice(eq + 1);
+        } else {
+          if (i + 1 >= args.length) return { ok: false, reason: `missing value for "${name}"` };
+          val = args[++i]!;
+        }
+        flags.push({ long: spec.long, value: val });
+        lastValues[spec.long] = val;
+      } else {
+        if (eq !== -1) {
+          const rawBool = tok.slice(eq + 1).toLowerCase();
+          if (rawBool !== "true" && rawBool !== "false") {
+            return { ok: false, reason: `unexpected value on boolean flag "${name}"` };
+          }
+          flags.push({ long: spec.long, value: rawBool });
+          lastValues[spec.long] = rawBool;
+        } else {
+          flags.push({ long: spec.long, value: true });
+          lastValues[spec.long] = true;
+        }
+      }
+      continue;
+    }
+    if (tok.startsWith("-") && tok.length > 1) {
+      const cluster = tok.slice(1);
+      for (let j = 0; j < cluster.length; j++) {
+        const ch = cluster[j]!;
+        const spec = byShort.get(ch);
+        if (!spec) {
+          return { ok: false, reason: `unknown shorthand "-${ch}" in "${tok}"` };
+        }
+        if (spec.takesValue) {
+          const rest = cluster.slice(j + 1);
+          let val: string;
+          if (rest.startsWith("=")) {
+            val = rest.slice(1);
+          } else if (rest.length > 0) {
+            val = rest;
+          } else {
+            if (i + 1 >= args.length) return { ok: false, reason: `missing value for "-${ch}"` };
+            val = args[++i]!;
+          }
+          flags.push({ long: spec.long, value: val });
+          lastValues[spec.long] = val;
+          break; // rest of short cluster consumed as flag value
+        }
+        flags.push({ long: spec.long, value: true });
+        lastValues[spec.long] = true;
+      }
+      continue;
+    }
+    positionals.push(tok);
+  }
+
+  return { ok: true, flags, lastValues, positionals };
+}
+
+/** Decision returned by `classifyWorkspaceReadonlyCommand` (OS1 Release 0381). */
+type CarefulCommandVerdict = "allow" | "approve" | "block";
+
+const WORKSPACE_READONLY_SUBVERBS: Readonly<Record<string, ReadonlySet<string>>> = {
+  gdrive: new Set(["list", "ls", "search", "get", "info", "stat", "export", "download", "get-context", "cat"]),
+  gdocs: new Set(["get", "read", "cat", "export", "list", "info"]),
+  gsheets: new Set(["get", "read", "list", "info", "export"]),
+  gslides: new Set(["get", "read", "list", "info", "export"]),
+  gcalendar: new Set(["list", "get", "search", "events"]),
+  gmail: new Set(["list", "search", "get", "read", "threads"]),
+  gchat: new Set(["list", "spaces", "messages", "get", "read"]),
+  mfs: new Set(["search", "similar", "status"]),
+};
+
+const DENIED_CAREFUL_FLAGS: ReadonlySet<string> = new Set([
+  "--mark-read",
+  "--forward",
+  "--add-labels",
+  "--remove-labels",
+  "--ignore-sharing-checks",
+  "--kopi-target",
+  "--quota_project_id",
+  "--quota-project-id",
+  "--enable_local_proxy",
+  "--enable-local-proxy",
+  "--target_user",
+  "--target-user",
+  "--impersonate",
+  "--config",
+]);
+
+const GENERIC_READONLY_FLAGS: readonly PflagSpec[] = [
+  { long: "--limit", short: "n", takesValue: true },
+  { long: "--max", takesValue: true },
+  { long: "--format", short: "f", takesValue: true },
+  { long: "--query", short: "q", takesValue: true },
+  { long: "--sort-by-date", takesValue: false },
+  { long: "--json", takesValue: false },
+  { long: "--markdown", takesValue: false },
+  { long: "--help", short: "h", takesValue: false },
+  { long: "--id", takesValue: true },
+  { long: "--output", short: "o", takesValue: true },
+  { long: "--out", takesValue: true },
+  { long: "--input", short: "i", takesValue: true },
+  { long: "--input-dir", takesValue: true },
+  { long: "--content-format", takesValue: true },
+];
+
+const PATH_CHECKED_FLAGS: ReadonlySet<string> = new Set([
+  "--output",
+  "--out",
+  "--input",
+  "--input-dir",
+]);
+
+const PROTECTED_PATH_RE =
+  /(?:^|\/)(?:\.env(?:\.|$)|\.ssh(?:\/|$)|\.git\/hooks(?:\/|$)|pinned(?:\/|$)|memory(?:\/|$))|\.\.(?:\/|$)/i;
+
+function isSafeWorkspaceReadPath(rawPath: string, workspaceDir?: string): boolean {
+  const p = rawPath.trim();
+  if (!p || PROTECTED_PATH_RE.test(p)) return false;
+  if (p.startsWith("~")) return false;
+  if (p.startsWith("/")) {
+    if (p === "/tmp" || p.startsWith("/tmp/")) return true;
+    if (workspaceDir) {
+      let end = workspaceDir.length;
+      while (end > 0 && workspaceDir.charCodeAt(end - 1) === 0x2f) end--;
+      const normWs = workspaceDir.slice(0, end);
+      if (normWs && (p === normWs || p.startsWith(`${normWs}/`))) return true;
+    }
+    return false;
+  }
+  return true; // relative path without `..` or protected segments
+}
+
+/**
+ * Vet own-account read-only Google Workspace CLIs and `mfs search|similar|status`
+ * under Careful Mode using strict pflag short-cluster parsing (OS1 Release 0381
+ * `29515d82` + `9134d575`):
+ * - Hard `"block"` on protected paths (`.env*`, `~/.ssh`, `~/memory`, hooks,
+ *   traversal, or absolute paths outside `workspaceDir` and `/tmp`).
+ * - `"approve"` on shell chaining, unknown CLIs/subverbs/flags, denied side-effect
+ *   or bypass flags (`--mark-read`, `--forward`, `--add-labels`, `--ignore-sharing-checks`,
+ *   `--kopi-target`, `--target_user`, `--quota_project_id`, `--config`), or
+ *   non-`TEXT` final `--content-format` (last-value-wins).
+ * - `"allow"` only for vetted own-account read-only invocations.
+ */
+export function classifyWorkspaceReadonlyCommand(
+  commandLine: string,
+  opts: {
+    readonly workspaceDir?: string;
+    readonly extraFlags?: readonly PflagSpec[];
+    readonly requiredFlagValues?: Readonly<Record<string, string>>;
+  } = {},
+): CarefulCommandVerdict {
+  const trimmed = commandLine.trim();
+  if (!trimmed || trimmed.length > RUN_COMMAND_LINE_MAX) return "approve";
+  if (SHELL_METACHAR_RE.test(trimmed)) return "approve";
+
+  const tokens = tokenizeStrictShellLine(trimmed);
+  if (!tokens || tokens.length < 2) return "approve";
+
+  const bin = tokens[0]!;
+  if (bin.includes("/")) return "approve";
+  const allowedSubverbs = Object.prototype.hasOwnProperty.call(WORKSPACE_READONLY_SUBVERBS, bin)
+    ? WORKSPACE_READONLY_SUBVERBS[bin]
+    : undefined;
+  if (!allowedSubverbs) return "approve";
+
+  const subverb = tokens[1]!;
+  if (!allowedSubverbs.has(subverb)) return "approve";
+
+  // Check raw tokens for explicitly denied long flags before pflag parsing.
+  for (const tok of tokens.slice(2)) {
+    const bare = tok.includes("=") ? tok.slice(0, tok.indexOf("=")) : tok;
+    if (DENIED_CAREFUL_FLAGS.has(bare.toLowerCase())) return "approve";
+  }
+
+  const specs = opts.extraFlags ? [...GENERIC_READONLY_FLAGS, ...opts.extraFlags] : GENERIC_READONLY_FLAGS;
+  const parsed = parsePflagTokens(tokens.slice(2), specs);
+  if (!parsed.ok) return "approve";
+
+  for (const occ of parsed.flags) {
+    if (DENIED_CAREFUL_FLAGS.has(occ.long.toLowerCase())) return "approve";
+    if (PATH_CHECKED_FLAGS.has(occ.long) && typeof occ.value === "string") {
+      if (!isSafeWorkspaceReadPath(occ.value, opts.workspaceDir)) {
+        return "block";
+      }
+    }
+  }
+
+  if (opts.requiredFlagValues) {
+    for (const [flag, expected] of Object.entries(opts.requiredFlagValues)) {
+      const finalVal = parsed.lastValues[flag];
+      if (typeof finalVal !== "string" || finalVal.toUpperCase() !== expected.toUpperCase()) {
+        return "approve";
+      }
+    }
+  }
+
+  return "allow";
+}
+
+/* -------------------------------------------------------------------------- */
+/* Non-quadratic nested context-tag stripping & recursive shared-group scrub  */
+/* (OS1 `3daee720`, `e37a6af0` P2-1, `080cbf23`)                               */
+/* -------------------------------------------------------------------------- */
+
+const CANVAS_CONTEXT_TAG_NAMES = ["os1_canvas_context", "isocan_canvas_context"] as const;
+
+function asciiLower(input: string): string {
+  // Pure ASCII lowercasing prevents Unicode index drift (e.g. U+0130 -> 2 chars; OS1 `8d11b231`).
+  let out = "";
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 32) : input[i]!;
+  }
+  return out;
+}
+
+/**
+ * Strip `<os1_canvas_context>...</os1_canvas_context>` and
+ * `<isocan_canvas_context>...</isocan_canvas_context>` blocks (plus any
+ * residual or nested smuggled opening/closing tags) in O(n) linear time with
+ * ASCII-safe indexing and zero quadratic rescan (OS1 `e37a6af0` P2-1 + `3daee720`).
+ */
+export function stripResidualCanvasContextTags(raw: string): string {
+  if (!raw) return "";
+  let current = raw;
+  for (let pass = 0; pass < 16; pass++) {
+    const lower = asciiLower(current);
+    const out: string[] = [];
+    let i = 0;
+    let changed = false;
+    while (i < current.length) {
+      const lt = current.indexOf("<", i);
+      if (lt === -1) {
+        out.push(current.slice(i));
+        break;
+      }
+      if (lt > i) out.push(current.slice(i, lt));
+
+      let matchedTag: string | null = null;
+      let isClose = false;
+      let afterName = lt + 1;
+      if (afterName < current.length && current.charCodeAt(afterName) === 0x2f) {
+        isClose = true;
+        afterName++;
+      }
+      for (const name of CANVAS_CONTEXT_TAG_NAMES) {
+        if (lower.startsWith(name, afterName)) {
+          const boundary = afterName + name.length;
+          const next = boundary < current.length ? current.charCodeAt(boundary) : 0x3e;
+          if (next === 0x3e || next === 0x2f || isAsciiWs(next)) {
+            matchedTag = name;
+            break;
+          }
+        }
+      }
+
+      if (!matchedTag) {
+        out.push("<");
+        i = lt + 1;
+        continue;
+      }
+
+      const openEnd = current.indexOf(">", afterName + matchedTag.length);
+      if (openEnd === -1) {
+        changed = true;
+        break;
+      }
+      changed = true;
+      if (isClose) {
+        i = openEnd + 1;
+        continue;
+      }
+      const closeNeedle = `</${matchedTag}`;
+      const closeIdx = lower.indexOf(closeNeedle, openEnd + 1);
+      if (closeIdx === -1) {
+        i = openEnd + 1;
+        continue;
+      }
+      const closeEnd = current.indexOf(">", closeIdx + closeNeedle.length);
+      i = closeEnd === -1 ? current.length : closeEnd + 1;
+    }
+    current = out.join("");
+    if (!changed) break;
+  }
+
+  // Final single-pass linear residual tag-name scrub (no quadratic indexOf rescan, OS1 `3daee720`).
+  for (const name of CANVAS_CONTEXT_TAG_NAMES) {
+    const lower = asciiLower(current);
+    if (!lower.includes(name)) continue;
+    const out: string[] = [];
+    let i = 0;
+    while (i < current.length) {
+      const idx = lower.indexOf(name, i);
+      if (idx === -1) {
+        out.push(current.slice(i));
+        break;
+      }
+      out.push(current.slice(i, idx));
+      i = idx + name.length;
+    }
+    current = out.join("");
+  }
+  return current;
+}
+
+const SHARED_GROUP_FORBIDDEN_KEYS: ReadonlySet<string> = new Set([
+  "summary",
+  "semanticSummary",
+  "collapsedSummary",
+  "messages",
+  "transcript",
+  "snippet",
+  "senderEmail",
+  "authorEmail",
+]);
+
+/**
+ * Cycle-safe recursive scrubber for shared canvas groups and nested child
+ * snapshots so semantic collapse summaries and private fields never leak on
+ * `/share` snapshots (OS1 `080cbf23` WKL-10 + `1b2cf771`).
+ */
+export function scrubSharedGroupSummaries<T extends Record<string, unknown>>(
+  root: T,
+): T {
+  const seen = new WeakSet<object>();
+  const walk = (value: unknown): unknown => {
+    if (!value || typeof value !== "object") return value;
+    if (seen.has(value)) return undefined;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      return value.map((entry) => walk(entry)).filter((entry) => entry !== undefined);
+    }
+    const obj = value as Record<string, unknown>;
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      if (SHARED_GROUP_FORBIDDEN_KEYS.has(k)) continue;
+      const cleaned = walk(v);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  };
+  return (walk(root) ?? {}) as T;
+}
+
 // ---------- Figma live-embed URL, sandbox & snapshot rules (OS1 ADR 0368)
 
 /** Supported Figma resource types for live-embed-first link items (ADR 0368). */
@@ -907,13 +1757,19 @@ export function parseFigmaUrl(raw: string | null | undefined): ParsedFigmaUrl | 
   };
 }
 
+const BASIC_HTML_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  quot: '"',
+  "#39": "'",
+  apos: "'",
+  lt: "<",
+  gt: ">",
+};
+
 function decodeBasicHtmlEntities(raw: string): string {
-  return raw
-    .replace(/&amp;/gi, "&")
-    .replace(/&quot;/gi, '"')
-    .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">");
+  return raw.replace(/&(amp|quot|#39|apos|lt|gt);/gi, (match, name: string) => {
+    return BASIC_HTML_ENTITIES[name.toLowerCase()] ?? match;
+  });
 }
 
 /**

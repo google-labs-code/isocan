@@ -26,6 +26,12 @@ import { describeStation, isAgentStation, isAgentTrace, readStationMeta } from "
 import { summarizeOp } from "./work-visible.ts";
 import { instructionsItem, instructionsSummary } from "./instructions.ts";
 import { formatCanonLine, readPinRole } from "./pin-roles.ts";
+import { readOutputRole, type OutputRole } from "./output-mode.ts";
+import {
+  resolveRecentComposeFocus,
+  type ComposeFocusHint,
+  type ComposerCaretRecord,
+} from "./compose-caret.ts";
 
 /**
  * **Context Graph serializer** (Open Stitch Phase 2A, OS1 `src/graph.ts` &
@@ -61,6 +67,10 @@ interface ContextGraphOptions {
   selection?: readonly string[] | undefined;
   /** Optional decoded Markdown content of the canvas's `INSTRUCTIONS.md` item. */
   instructionsText?: string | undefined;
+  /** Optional recent composer caret record for IDs-only `COMPOSE CURSOR` hints (OS1 ADR 0382 D10). */
+  composeCaret?: ComposerCaretRecord | null | undefined;
+  /** Clock override for deterministic caret freshness evaluation. */
+  nowMs?: number | undefined;
 }
 
 /** One typed item node inside a {@link ContextGraph}. */
@@ -77,6 +87,8 @@ interface ContextGraphItem {
   agentDescription?: string;
   /** Prototype / workstation builder tag (`[workbench-app, source on <ws>]` or `[prototype]`; OS1 ADR 0330). */
   prototypeTag?: string;
+  /** Compact one-line summary of image data sources (`image.dataSources`, OS1 ADR 0371 `80369e25`). */
+  dataSourcesTag?: string;
   /** Canonical reference pin role and plain-language meaning (OS1 ADR 0366). */
   pin?: {
     role: string;
@@ -84,6 +96,8 @@ interface ContextGraphItem {
     meaning: string;
     notes?: string;
   };
+  /** Explicit Output Mode role (`primary` | `deliverable` | `work`; OS1 ADR 0374). */
+  outputRole?: OutputRole;
   failure?: string;
   leasedByHandle?: string;
   isStation?: boolean;
@@ -156,6 +170,8 @@ export interface ContextGraph {
   suggestedFreeRegions: FreeRegion[];
   /** Formatted CANON reference lines for pinned items (OS1 ADR 0366). */
   canon?: string[] | undefined;
+  /** IDs-only recent composer cursor hint (never contains draft text; OS1 ADR 0382 D10). */
+  composeFocus?: ComposeFocusHint | undefined;
   /** Governing canvas instructions (`INSTRUCTIONS.md`, `role=instructions`), when present. */
   instructions?: {
     itemId: string;
@@ -349,7 +365,11 @@ export function buildContextGraph(
     }
   }
 
-  const visibleContentItems = sortedItems.filter((item) => !isAgentTrace(item));
+  // Exclude raw agent traces and non-content `ink` strokes (OS1 WKL-19), while
+  // keeping group members and canonical pins visible even when collapsed.
+  const visibleContentItems = sortedItems.filter(
+    (item) => !isAgentTrace(item) && item.properties?.kind?.trim().toLowerCase() !== "ink",
+  );
 
   const graphItems: ContextGraphItem[] = visibleContentItems.map((item) => {
     const desc =
@@ -357,7 +377,10 @@ export function buildContextGraph(
       item.description?.trim() ||
       undefined;
     const prototypeTag = itemPrototypeTag(item);
+    const rawDataSources = item.properties?.["image.dataSources"];
+    const dataSourcesTag = rawDataSources ? cleanDisplayLine(rawDataSources, 120) : undefined;
     const pinInfo = readPinRole(item);
+    const outputRole = readOutputRole(item);
     const failure = itemFailureLine(item);
     const lease = leaseByItem.get(item.id);
     const isStation = stationIds.has(item.id);
@@ -373,6 +396,7 @@ export function buildContextGraph(
       currentVersionId: item.currentVersionId,
       ...(mode === "full" && desc ? { agentDescription: desc } : {}),
       ...(prototypeTag ? { prototypeTag } : {}),
+      ...(dataSourcesTag ? { dataSourcesTag } : {}),
       ...(pinInfo
         ? {
             pin: {
@@ -383,6 +407,7 @@ export function buildContextGraph(
             },
           }
         : {}),
+      ...(outputRole ? { outputRole } : {}),
       ...(failure ? { failure } : {}),
       ...(lease ? { leasedByHandle: lease.handle } : {}),
       ...(isStation ? { isStation: true } : {}),
@@ -501,6 +526,15 @@ export function buildContextGraph(
       }
     : undefined;
 
+  const visibleIds = new Set(visibleContentItems.map((i) => i.id));
+  const kindById = new Map(graphItems.map((i) => [i.id, i.kind]));
+  const composeFocus = resolveRecentComposeFocus({
+    caret: opts.composeCaret,
+    visibleItemIds: visibleIds,
+    itemKindById: kindById,
+    ...(opts.nowMs !== undefined ? { nowMs: opts.nowMs } : {}),
+  });
+
   return {
     mode,
     canvas: {
@@ -521,6 +555,7 @@ export function buildContextGraph(
     recentActivity,
     suggestedFreeRegions,
     ...(canon.length > 0 ? { canon } : {}),
+    ...(composeFocus ? { composeFocus } : {}),
     ...(instructions ? { instructions } : {}),
   };
 }
@@ -533,11 +568,13 @@ export const MAX_DISTANT_UNSELECTED_NODES = 60;
 
 function formatFullItemLine(item: ContextGraphItem, mode: ContextGraphMode): string {
   const leaseTag = item.leasedByHandle ? ` [leased:@${item.leasedByHandle}]` : "";
+  const outputTag = item.outputRole ? ` [output:${item.outputRole}]` : "";
   const protoTag = item.prototypeTag ? ` ${item.prototypeTag}` : "";
+  const sourcesTag = item.dataSourcesTag ? ` [data: ${item.dataSourcesTag}]` : "";
   const failTag = item.failure ? ` ${item.failure}` : "";
   const pos = `(${Math.round(item.x)},${Math.round(item.y)} ${Math.round(item.width)}x${Math.round(item.height)})`;
   const desc = mode === "full" && item.agentDescription ? ` — ${item.agentDescription}` : "";
-  return `- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${protoTag}${leaseTag}${failTag}${desc}`;
+  return `- ${item.id} [${item.kind}] "${item.title}" ${pos} v=${item.currentVersionId}${outputTag}${protoTag}${sourcesTag}${leaseTag}${failTag}${desc}`;
 }
 
 function formatCompactDistantItemLine(item: ContextGraphItem): string {
@@ -584,6 +621,12 @@ export function renderContextGraph(graph: ContextGraph): string {
 
   if (graph.selection.length > 0) {
     lines.push(`Selection: ${graph.selection.join(", ")}`);
+  }
+
+  if (graph.composeFocus) {
+    lines.push(
+      `COMPOSE CURSOR: ${graph.composeFocus.itemId} (${graph.composeFocus.kind} · ${graph.composeFocus.field})`,
+    );
   }
 
   if (graph.instructions) {
@@ -717,6 +760,11 @@ export interface ContextTurnDeduplicator {
   clear(sessionKey?: string, canvasId?: string): void;
 }
 
+/**
+ * Construct a {@link ContextTurnDeduplicator} so callers skip resending
+ * identical rendered canvas graphs across consecutive turns without recording
+ * a digest until the model turn is accepted (OS1 ADR 0367 Wave 3).
+ */
 export function createContextTurnDeduplicator(maxEntries = 128): ContextTurnDeduplicator {
   const committed = new Map<string, string>();
   const keyOf = (sessionKey: string, canvasId: string): string => `${sessionKey}\0${canvasId}`;

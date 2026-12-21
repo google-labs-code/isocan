@@ -21,6 +21,12 @@ notice. A what's-new with an entry every day is one nobody believes by the
 second week.
 
 
+## 9 December 2026
+
+- **A critique on Codex says what it spent.** The runner prices the tokens
+  Codex reports, at standard list price, and holds the critic's dollar cap
+  to that figure. A stop at the cap still says so in the thread.
+
 ## 4 December 2026
 
 - **isocan's repository now lives at

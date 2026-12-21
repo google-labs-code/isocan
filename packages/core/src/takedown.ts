@@ -210,7 +210,7 @@ export function noticeOf(row: CanvasTakedown): TakedownNotice {
 export function takedownSentence(row: Pick<CanvasTakedown, "at" | "reason" | "by">): string {
   return (
     `This canvas was taken down by the operator of this home on ${takedownDate(row.at)}: ` +
-    `${TAKEDOWN_REASONS[row.reason]}. Write to ${addressOf(row.by)}.`
+    `${TAKEDOWN_REASONS[row.reason]}. ${operatorContact(row.by)}`
   );
 }
 
@@ -257,6 +257,20 @@ const MONTHS = [
 /** Strip the `email:` attribute prefix so notices display a bare address. */
 export function addressOf(attribute: string): string {
   return attribute.replace(/^email:/, "");
+}
+
+/**
+ * **The contact tail of an operator sentence.**
+ *
+ * Homes with an attester prove an email address (`email:olu@example.com`), so
+ * affected people are told who to email (*Write to olu@example.com.*). A
+ * self-hosted home with no attester proves acts with its desk key
+ * (`desk:operator-key`, operator phase 8), which carries no mailbox — telling a
+ * person to *Write to desk:operator-key* would hand them an unsendable string.
+ */
+export function operatorContact(by: string): string {
+  const address = addressOf(by);
+  return address.includes("@") ? `Write to ${address}.` : "Contact the operator of this home.";
 }
 
 // ---- what the operator's two verbs send and are answered ----

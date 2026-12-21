@@ -606,6 +606,10 @@ export interface RouteOptions {
   auth?: AuthConfig | null;
   /** Trusted reverse-proxy identity header configuration (`ISOCAN_PROXY_EMAIL_HEADER`). */
   proxyAuth?: ProxyAuthConfig | null;
+  /** Optional plain-text notice banner stamped onto served `index.html` (`ISOCAN_NOTICE_BANNER`). */
+  noticeBanner?: string | null;
+  /** Receives `wakeWatchers` so daemon-level lifecycle sweeps can wake parked oplog watch polls on purge. */
+  onRegisterWakeWatchers?: (wake: (canvasId: string) => number) => void;
   /**
    * **The addresses this home calls its operator** (operator phase 1), or
    * absent/empty for none — which is every daemon in this repo.
@@ -616,6 +620,12 @@ export interface RouteOptions {
    * reader that holds both and says which is missing.
    */
   operators?: readonly string[];
+  /**
+   * **The desk operator key for a self-hosted home with no attester** (operator
+   * phase 8), or null/absent. Ignored whenever `auth` or `proxyAuth` is set, so
+   * a home with an attester never falls back to a file on disk.
+   */
+  operatorKey?: string | null;
   /**
    * **How many sockets are open on a canvas right now**, for the reach
    * `isocan operator show` prints. Absent in a caller that wired the routes
@@ -816,6 +826,9 @@ export function registerRoutes(
    * would invite somebody to make it a lookup that can fail halfway through
    * an act. */
   const operators = options.operators ?? [];
+  /** Desk operator key, honoured only when this home has borrowed no attester
+   * (operator phase 8). */
+  const operatorKey = !auth && !proxyAuth ? (options.operatorKey ?? null) : null;
   /** The one door registry — takedowns and refusals both (operator phases 2
    * and 6). Private and empty when the caller wired none, the honest answer
    * for a home that has taken nothing down and refused nobody. */
@@ -857,6 +870,7 @@ export function registerRoutes(
     }
     return woken;
   };
+  options.onRegisterWakeWatchers?.(wakeWatchers);
 
   /**
    * **The one line the home cannot do for itself** — journey 3 step 2.
@@ -1313,7 +1327,7 @@ export function registerRoutes(
        * reachable.
        */
       if (pathname.startsWith(OPERATOR_API_PREFIX)) {
-        const absence = operatorAbsence(auth, operators, proxyAuth);
+        const absence = operatorAbsence(auth, operators, proxyAuth, operatorKey);
         if (absence) return reply.status(400).send({ error: absence, code: NO_OPERATOR });
       }
       // The door's test, re-asked. One hook rather than a call in each
@@ -3956,7 +3970,7 @@ export function registerRoutes(
   // In `operator-routes.ts`, registered here so the order of registration is
   // the order it always was (cleanup TS-8, 27 Sep 2026).
   registerOperatorRoutes(app, {
-    engine, store, desk, presence, options, auth, signingKeys, operators, refusals,
+    engine, store, desk, presence, options, auth, signingKeys, operators, operatorKey, refusals,
     wakeWatchers, cdnPurgeFor, sweeps, ownerName, sourceMutation, canvasDiscovery,
     barRow, namesTheCreator, creatorOf,
   });
@@ -5597,15 +5611,18 @@ function registerPages(
   const indexFile = path.join(dist, "index.html");
   const built = existsSync(indexFile);
   /**
-   * When an authenticating reverse proxy stands in front of this home
-   * (`options.proxyAuth`), stamp `data-sso="true"` on the root element of
-   * `index.html` at serve time so the web app knows on first paint that the
-   * visitor's identity is already attested — without compiling a separate
-   * bundle per home.
+   * Stamp serve-time home attributes (`data-sso="true"` for reverse-proxy SSO
+   * homes, `data-notice="…"` for an operator-supplied plain-text notice banner)
+   * onto the root element of `index.html` without compiling a separate bundle
+   * per home.
    */
-  const ssoShell =
-    built && options.proxyAuth
-      ? readFileSync(indexFile, "utf8").replace('<html lang="en">', '<html lang="en" data-sso="true">')
+  const noticeText = options.noticeBanner?.trim() ?? "";
+  const stampedShell =
+    built && (options.proxyAuth || noticeText.length > 0)
+      ? stampHtmlShell(readFileSync(indexFile, "utf8"), {
+          sso: Boolean(options.proxyAuth),
+          noticeBanner: noticeText || null,
+        })
       : null;
 
   /**
@@ -5748,7 +5765,7 @@ function registerPages(
           ? "public, max-age=86400"
           : "no-cache",
     );
-    if (ssoShell !== null && file === indexFile) return reply.send(ssoShell);
+    if (stampedShell !== null && file === indexFile) return reply.send(stampedShell);
     return reply.send(createReadStream(file));
   };
 
@@ -5901,6 +5918,21 @@ function signpost(
       `only for the canvases it is the home of — every canvas has one door.</p>` +
       `</body></html>\n`,
   );
+}
+
+/** Stamp serve-time root `<html>` attributes (`data-sso`, `data-notice`) using
+ * a callback replacer so `$` characters in banner copy are never treated as
+ * replacement backreferences. */
+export function stampHtmlShell(
+  html: string,
+  opts: { sso: boolean; noticeBanner?: string | null },
+): string {
+  let attrs = "";
+  if (opts.sso) attrs += ' data-sso="true"';
+  const notice = opts.noticeBanner?.replace(/[\r\n]+/g, " ").trim() ?? "";
+  if (notice.length > 0) attrs += ` data-notice="${escapeHtml(notice)}"`;
+  if (attrs === "") return html;
+  return html.replace('<html lang="en">', () => `<html lang="en"${attrs}>`);
 }
 
 /** Enough escaping for a configured address dropped into markup. The value

@@ -143,6 +143,7 @@ export const IMAGE_MODEL_DEFAULT = modelFor("image").id;
 
 /** US dollars per 1K image, by model id, from the pricing page above. A model not listed has no price this build knows. */
 const IMAGE_PRICE_USD: Readonly<Record<string, number>> = {
+  "gemini-nano-banana-3": 0.0336,
   "gemini-nano-banana-2.1": 0.0336,
   "gemini-3.1-flash-image": 0.067,
   "gemini-3.1-flash-lite-image": 0.0336,

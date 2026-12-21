@@ -371,3 +371,314 @@ export function toggleCollapsedId(ids: readonly string[], id: string): string[] 
   if (ids.includes(trimmed)) return ids.filter((entry) => entry !== trimmed);
   return [...ids, trimmed].slice(-MAX_COLLAPSED_GROUP_IDS);
 }
+
+/* -------------------------------------------------------------------------- */
+/* Chief of Staff: Prepared shelf, link-first delivery & autonomy (ADR 0373)  */
+/* -------------------------------------------------------------------------- */
+
+/** Hard cap of active proactive `"prepared"` canvases per account (OS1 ADR 0373 B3). */
+export const MAX_PREPARED_CANVASES = 2;
+
+/** Lifecycle states for proactive canvases on the Home Prepared shelf (ADR 0373 B3). */
+const _PREPARED_SHELF_STATES = ["prepared", "active", "dismissed"] as const;
+
+/** Exhaustive autonomous proactive trigger kinds permitted in v1 (ADR 0373 B4). */
+export const CHIEF_TRIGGER_KINDS = ["morning_brief", "task_completion", "canvas_hygiene"] as const;
+
+/** Exhaustive Global Thread routing shapes (ADR 0373 B2). */
+export const GLOBAL_TASK_ROUTES = ["inline_qa", "foreground_canvas", "background_canvas"] as const;
+
+/** Actions that ALWAYS require explicit user click confirmation and fail closed in autonomous runs (ADR 0373 B6). */
+export const AUTONOMY_CONFIRM_ACTIONS = [
+  "send_external_message",
+  "share_canvas",
+  "write_external_doc",
+  "archive_canvas",
+] as const;
+
+const CONFIRM_ACTION_SET: ReadonlySet<string> = new Set(AUTONOMY_CONFIRM_ACTIONS);
+
+/** Property key marking a proactive canvas's Prepared shelf state (`item`/`canvas` properties, zero new ops). */
+const PREPARED_SHELF_PROP = "shelfState";
+const PREPARED_SHELF_STATE_SET: ReadonlySet<string> = new Set(_PREPARED_SHELF_STATES);
+
+/** Return active `"prepared"` canvases capped at {@link MAX_PREPARED_CANVASES} in recency order. */
+export function selectPreparedShelfCanvases<T extends Pick<Canvas, "id" | "updatedAt" | "createdAt" | "properties">>(
+  canvases: readonly T[],
+): T[] {
+  const prepared = canvases.filter((c) => {
+    if (isShelved(c)) return false;
+    const state = c.properties?.[PREPARED_SHELF_PROP]?.trim().toLowerCase() ?? "";
+    return PREPARED_SHELF_STATE_SET.has(state) && state === "prepared";
+  });
+  return sortCanvasesByActivity(prepared).slice(0, MAX_PREPARED_CANVASES);
+}
+
+/** True when a proactive job may create another `"prepared"` canvas without exceeding {@link MAX_PREPARED_CANVASES}. */
+export function canAddPreparedCanvas(
+  canvases: readonly Pick<Canvas, "id" | "properties">[],
+): boolean {
+  let count = 0;
+  for (const canvas of canvases) {
+    if (isShelved(canvas)) continue;
+    if (canvas.properties?.[PREPARED_SHELF_PROP]?.trim().toLowerCase() === "prepared") {
+      count += 1;
+      if (count >= MAX_PREPARED_CANVASES) return false;
+    }
+  }
+  return true;
+}
+
+/** Deliverable target resolved by {@link resolveDeliverableLink}. */
+interface DeliverableLinkResolution {
+  readonly primaryUrl: string;
+  readonly primaryLabel: string;
+  readonly kind: "site" | "workspace" | "output" | "focus" | "canvas";
+  readonly canvasUrl: string;
+}
+
+function isSafeDeliverableUrl(raw: string | null | undefined, allowRelative: boolean): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (allowRelative && trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Link-first deliverable resolver (OS1 ADR 0373 B5): prioritizes direct usable
+ * outputs before the raw canvas so notifications and summaries open the finished
+ * deliverable in one click:
+ * 1. Published standalone site / prototype URL (`https:`)
+ * 2. Primary linked Google Doc / Slides URL (`https:`)
+ * 3. Canvas Output Mode URL (`?view=output`, when `outputModeEnabled` is true)
+ * 4. Focused primary artifact deep link
+ * 5. Canvas URL fallback
+ */
+export function resolveDeliverableLink(opts: {
+  readonly canvasUrl: string;
+  readonly siteUrl?: string | null;
+  readonly workspaceUrl?: string | null;
+  readonly focusItemUrl?: string | null;
+  readonly outputModeEnabled?: boolean;
+}): DeliverableLinkResolution {
+  const safeCanvas = isSafeDeliverableUrl(opts.canvasUrl, true) ?? "/";
+  const safeSite = isSafeDeliverableUrl(opts.siteUrl, false);
+  if (safeSite) {
+    return { primaryUrl: safeSite, primaryLabel: "Open live site", kind: "site", canvasUrl: safeCanvas };
+  }
+  const safeWorkspace = isSafeDeliverableUrl(opts.workspaceUrl, false);
+  if (safeWorkspace) {
+    return { primaryUrl: safeWorkspace, primaryLabel: "Open document", kind: "workspace", canvasUrl: safeCanvas };
+  }
+  if (opts.outputModeEnabled) {
+    const sep = safeCanvas.includes("?") ? "&" : "?";
+    return {
+      primaryUrl: `${safeCanvas}${sep}view=output`,
+      primaryLabel: "View output",
+      kind: "output",
+      canvasUrl: safeCanvas,
+    };
+  }
+  const safeFocus = isSafeDeliverableUrl(opts.focusItemUrl, true);
+  if (safeFocus) {
+    return { primaryUrl: safeFocus, primaryLabel: "Open artifact", kind: "focus", canvasUrl: safeCanvas };
+  }
+  return { primaryUrl: safeCanvas, primaryLabel: "View canvas", kind: "canvas", canvasUrl: safeCanvas };
+}
+
+/**
+ * Enforce the Chief-of-Staff autonomy boundary (OS1 ADR 0373 B6): external
+ * non-owner messages, canvas sharing, external doc edits, and canvas archiving
+ * fail closed in autonomous runs unless backed by an explicit user click
+ * confirmation token bound to `(action, targetId, actorId)`.
+ */
+export function evaluateChiefAutonomyAction(opts: {
+  readonly action: string;
+  readonly autonomous: boolean;
+  readonly targetId: string;
+  readonly actorId: string;
+  readonly confirmation?: {
+    readonly action: string;
+    readonly targetId: string;
+    readonly actorId: string;
+    readonly confirmedByClick: boolean;
+  } | null;
+}): { readonly allowed: true } | { readonly allowed: false; readonly reason: "confirmation_required" | "confirmation_mismatch" } {
+  if (!CONFIRM_ACTION_SET.has(opts.action)) {
+    return { allowed: true };
+  }
+  const conf = opts.confirmation;
+  if (!conf || !conf.confirmedByClick) {
+    return { allowed: false, reason: "confirmation_required" };
+  }
+  if (
+    conf.action !== opts.action ||
+    conf.targetId !== opts.targetId ||
+    conf.actorId !== opts.actorId
+  ) {
+    return { allowed: false, reason: "confirmation_mismatch" };
+  }
+  return { allowed: true };
+}
+
+/** Quiet-hours window configuration (OS1 ADR 0373 B6). */
+interface QuietHoursWindow {
+  readonly enabled: boolean;
+  /** Hour of day `[0..23]` when quiet hours begin. */
+  readonly startHour: number;
+  /** Hour of day `[0..23]` when quiet hours end. */
+  readonly endHour: number;
+}
+
+/** True when `localHour` (`0..23`) falls inside an enabled quiet-hours window (supports midnight wrap). */
+export function isWithinQuietHours(window: QuietHoursWindow | null | undefined, localHour: number): boolean {
+  if (!window || !window.enabled) return false;
+  const h = Math.floor(localHour);
+  if (!Number.isFinite(h) || h < 0 || h > 23) return false;
+  const start = ((Math.floor(window.startHour) % 24) + 24) % 24;
+  const end = ((Math.floor(window.endHour) % 24) + 24) % 24;
+  if (start === end) return true;
+  return start < end ? h >= start && h < end : h >= start || h < end;
+}
+
+/**
+ * Calm notification batching rule (OS1 ADR 0373 B6): immediate outbound pings
+ * may fire only for `task_completion` and blocking `agent_question` events, and
+ * non-blocking pings generated during quiet hours defer to the morning brief.
+ */
+export function shouldSendImmediatePing(opts: {
+  readonly eventKind: "task_completion" | "agent_question" | "morning_brief" | "hygiene_digest" | "proactive_suggestion";
+  readonly quietHours?: QuietHoursWindow | null;
+  readonly localHour?: number;
+  /** True when the user is already active on the target canvas (presence-mute). */
+  readonly activeOnCanvas?: boolean;
+}): { readonly sendNow: boolean; readonly reason: "deliver" | "batched_to_brief" | "deferred_quiet_hours" | "presence_muted" } {
+  if (opts.eventKind !== "task_completion" && opts.eventKind !== "agent_question") {
+    return { sendNow: false, reason: "batched_to_brief" };
+  }
+  if (opts.activeOnCanvas) {
+    return { sendNow: false, reason: "presence_muted" };
+  }
+  if (
+    opts.eventKind !== "agent_question" &&
+    typeof opts.localHour === "number" &&
+    isWithinQuietHours(opts.quietHours, opts.localHour)
+  ) {
+    return { sendNow: false, reason: "deferred_quiet_hours" };
+  }
+  return { sendNow: true, reason: "deliver" };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Persistent Global Chief of Staff: OS1 Atlas & Active/Running filter        */
+/* (OS1 ADR 0378 D1, D6A, D7: `c81907be`, `14629bcd`)                          */
+/* -------------------------------------------------------------------------- */
+
+/** Hard token budget for the compact Global Atlas injected into the Chief orchestrator (ADR 0378 D1). */
+export const GLOBAL_ATLAS_TOKEN_BUDGET = 1_500;
+
+/** Input descriptor for one canvas inside {@link buildGlobalAtlas}. */
+interface GlobalAtlasCanvasInput {
+  readonly id: string;
+  readonly title: string;
+  readonly spaceId?: string | null;
+  readonly spaceTitle?: string | null;
+  readonly updatedAt: string;
+  readonly running?: boolean;
+  readonly needsYouCount?: number;
+  readonly prepared?: boolean;
+  readonly shared?: boolean;
+}
+
+/** Result of packing the bounded Global Atlas (ADR 0378 D1/D6A). */
+interface GlobalAtlasResult {
+  readonly text: string;
+  readonly tokensEstimate: number;
+  readonly includedCanvasIds: readonly string[];
+  readonly truncated: boolean;
+}
+
+/**
+ * Filter canvases to those with active/running background agent work for the
+ * existing Workspace/Session switcher (zero new top-bar pills; ADR 0378 D7).
+ */
+export function filterActiveRunningCanvases<
+  T extends { readonly id: string; readonly running?: boolean; readonly activeAgents?: number },
+>(canvases: readonly T[]): T[] {
+  return canvases.filter((c) => c.running === true || (typeof c.activeAgents === "number" && c.activeAgents > 0));
+}
+
+/**
+ * Build a bounded (`<= GLOBAL_ATLAS_TOKEN_BUDGET` tokens) Global Atlas of
+ * private canvases for cross-canvas orchestration (OS1 ADR 0378 D1/D6A):
+ * - Ranks the active workspace first, then running / needs-you / recent canvases.
+ * - Excludes shared canvases from private cross-workspace synthesis by default.
+ */
+export function buildGlobalAtlas(opts: {
+  readonly canvases: readonly GlobalAtlasCanvasInput[];
+  readonly activeSpaceId?: string | null;
+  readonly activeCanvasId?: string | null;
+  readonly tokenBudget?: number;
+}): GlobalAtlasResult {
+  const budget = Math.max(64, Math.floor(opts.tokenBudget ?? GLOBAL_ATLAS_TOKEN_BUDGET));
+  const charBudget = budget * 4;
+
+  const eligible = opts.canvases.filter((c) => !c.shared || c.id === opts.activeCanvasId);
+  const scored = [...eligible].sort((a, b) => {
+    const aActive = a.id === opts.activeCanvasId ? 1 : 0;
+    const bActive = b.id === opts.activeCanvasId ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+
+    const aSpace = opts.activeSpaceId && a.spaceId === opts.activeSpaceId ? 1 : 0;
+    const bSpace = opts.activeSpaceId && b.spaceId === opts.activeSpaceId ? 1 : 0;
+    if (aSpace !== bSpace) return bSpace - aSpace;
+
+    const aUrgent = (a.running ? 2 : 0) + ((a.needsYouCount ?? 0) > 0 ? 1 : 0);
+    const bUrgent = (b.running ? 2 : 0) + ((b.needsYouCount ?? 0) > 0 ? 1 : 0);
+    if (aUrgent !== bUrgent) return bUrgent - aUrgent;
+
+    return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+  });
+
+  const lines: string[] = ["## Global Atlas"];
+  const includedCanvasIds: string[] = [];
+  let usedChars = lines[0]!.length;
+  let truncated = false;
+
+  for (const c of scored) {
+    const tags: string[] = [];
+    if (c.id === opts.activeCanvasId) tags.push("active");
+    if (c.running) tags.push("running");
+    if ((c.needsYouCount ?? 0) > 0) tags.push(`needs-you:${c.needsYouCount}`);
+    if (c.prepared) tags.push("prepared");
+    const spaceLabel = c.spaceTitle?.trim() ? `[${c.spaceTitle.trim()}] ` : "";
+    const tagStr = tags.length > 0 ? ` (${tags.join(", ")})` : "";
+    const title = c.title.replace(/\s+/g, " ").trim().slice(0, 80) || "Untitled";
+    const line = `- ${spaceLabel}${c.id} "${title}"${tagStr}`;
+    if (usedChars + 1 + line.length > charBudget) {
+      truncated = true;
+      break;
+    }
+    lines.push(line);
+    includedCanvasIds.push(c.id);
+    usedChars += 1 + line.length;
+  }
+
+  const text = lines.join("\n");
+  return {
+    text,
+    tokensEstimate: Math.ceil(text.length / 4),
+    includedCanvasIds,
+    truncated,
+  };
+}

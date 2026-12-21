@@ -16,6 +16,7 @@
 
 import { classifyAutomaticSource } from "@isocan/api/context";
 import { clearPinPatch, pinRoleLabel, planPinRoleUpdate } from "@isocan/core/pin-roles";
+import { normalizeOutputRole, planOutputRoleUpdate } from "@isocan/core/output-mode";
 import { contextPinPort, copyCanvasWithCtx, pinFromSource } from "@isocan/api";
 import { registerPersonalContext } from "./personal-context.ts";
 import { noteOnBench, registerBench } from "./bench.ts";
@@ -25,6 +26,7 @@ import { registerModel } from "./model.ts";
 import { registerModels } from "./models.ts";
 import { registerJobs } from "./jobs.ts";
 import { registerTweak } from "./tweak.ts";
+import { registerColor } from "./color-cmd.ts";
 import { registerInstructions } from "./instructions.ts";
 import { registerWait } from "./wait-cmd.ts";
 import { registerRc } from "./rc-cmd.ts";
@@ -10580,6 +10582,8 @@ registerModels(program); // the model manifest, role by role: `models.ts` (Open 
 registerJobs(program, ctxOf); // home-polled async jobs: `jobs.ts` (Open Stitch phase 0.2)
 // ---------- live UI Devtools: `registerTweak`, in tweak.ts ----------
 registerTweak(program, ctxOf);
+// ---------- Dropper / chromatic resonance: `registerColor`, in color-cmd.ts (dropper phases 0–3) ----------
+registerColor(program, ctxOf);
 // ---------- canvas instructions (`INSTRUCTIONS.md`): `registerInstructions`, in instructions.ts ----------
 registerInstructions(program, ctxOf);
 
@@ -10720,6 +10724,36 @@ async function pinFromInheritedSource(ctx: Ctx, pieceRef: string, from: string):
 markVerb("pin", "pinned", "Say an agent should read this first — with `--from <canvas>`, copy a piece from an inherited source and pin the copy");
 markVerb("exclude", "excluded", "Say an agent should skip this — it stays on the canvas");
 markVerb("unmark", null, "Take back a pin or an exclusion");
+
+context
+  .command("output <item> <role>")
+  .description("Set or clear an item's Output Mode role (`primary`, `deliverable`, `work`, or `clear`)")
+  .option("--canvas <canvas>")
+  .action(
+    run(async (itemRef: string, rawRole: string, opts: { canvas?: string }, cmd: Command) => {
+      const ctx = await ctxOf(cmd);
+      if (opts.canvas) ctx.canvasRef = opts.canvas;
+      const normalized = rawRole.trim().toLowerCase();
+      const role = normalized === "clear" ? null : normalizeOutputRole(normalized);
+      if (normalized !== "clear" && role === null) {
+        throw new Error(`Invalid output role "${rawRole}". Expected primary, deliverable, work, or clear.`);
+      }
+      const { canvas: p, snapshot } = await canvasAndSnapshot(ctx);
+      const item = resolveItem(snapshot, itemRef);
+      const plan = planOutputRoleUpdate(snapshot.canvas, item.id, role);
+      const group = plan.ops.length > 1 ? newGroupId() : undefined;
+      for (const op of plan.ops) {
+        await sendOp(ctx, p.id, op, group);
+      }
+      if (ctx.json) return printJson({ itemId: item.id, role: plan.role, demotedIds: plan.demotedIds });
+      console.log(
+        plan.note ??
+          (plan.role === null
+            ? `"${item.title}" output role cleared`
+            : `"${item.title}" marked as ${plan.role} output`),
+      );
+    }),
+  );
 
 context
   .command("show", { isDefault: true })

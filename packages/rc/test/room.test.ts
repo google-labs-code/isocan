@@ -1608,6 +1608,87 @@ describe("a budgeted agent's run", () => {
     await room.done;
   });
 
+  it("prices a token-only turn, stops when that price passes the dollar cap, and the next summons takes no turn", async () => {
+    const clock = new HandClock();
+    const home = new AcmeHome(clock);
+    home.enrol(PERCY);
+    const rows: RcAgentRow[] = [
+      { canvasId: CANVAS.id, actorId: PERCY.id, name: PERCY.name, harness: "codex", cwd: "/acme/percy", sessionId: null, budget: { turnsPerRun: 6, usdPerRun: 0.4 } },
+    ];
+    const { deps, lines } = roomOver(home, clock, { rows });
+    const cancelled: string[] = [];
+    const prompts: number[] = [];
+    deps.adapterFor = async () => ({
+      harness: "codex",
+      open: async (): Promise<RoomAdapter> => ({
+        ensureSession: async () => ({ sessionId: "acp_run", resumed: false }),
+        prompt: async (_s, _t, onEvent) => {
+          prompts.push(1);
+          // 10_000 output tokens of gpt-6-astra at $50 / MTok is $0.50.
+          onEvent({
+            kind: "usage",
+            tokens: [{ model: "gpt-6-astra", inputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, outputTokens: 10_000 }],
+          });
+          return { stopReason: cancelled.length ? "cancelled" : "end_turn" };
+        },
+        cancel: (sessionId) => cancelled.push(sessionId),
+        close: () => {},
+      }),
+    });
+    const room = runRoom(deps);
+    await clock.advance(0);
+    const threadId = home.mention(OWNER, PERCY, "@Percy what do you make of #Checkout?");
+    await clock.advance(0);
+    const priced = "1 of 6 turns, $0.50 of $0.40, priced from the tokens codex reported, at standard list price";
+    expect(cancelled).toEqual(["acp_run"]);
+    expect(prompts).toEqual([1]);
+    expect(lines).toContain(`Percy · at its budget mid-turn — ${priced}; stopping the turn`);
+    expect(lines).toContain(`Percy · run so far — ${priced}`);
+    expect(systemLines(home, threadId)).toEqual(["Percy stopped at its budget — $0.50 of $0.40 for this run. Ask again in a new thread for a new run."]);
+
+    reply(home, threadId, "@Percy and the header?");
+    await clock.advance(5_000);
+    expect(prompts).toEqual([1]);
+    expect(lines).toContain(`Percy · run at its budget — ${priced}; no turn`);
+    expect(systemLines(home, threadId)).toEqual(["Percy stopped at its budget — $0.50 of $0.40 for this run. Ask again in a new thread for a new run."]);
+    await room.stop();
+    await room.done;
+  });
+
+  it("leaves an unpriceable model as a turn the harness did not spend on", async () => {
+    const clock = new HandClock();
+    const home = new AcmeHome(clock);
+    home.enrol(PERCY);
+    const rows: RcAgentRow[] = [
+      { canvasId: CANVAS.id, actorId: PERCY.id, name: PERCY.name, harness: "codex", cwd: "/acme/percy", sessionId: null, budget: { turnsPerRun: 6, usdPerRun: 0.4 } },
+    ];
+    const { deps, lines } = roomOver(home, clock, { rows });
+    const cancelled: string[] = [];
+    deps.adapterFor = async () => ({
+      harness: "codex",
+      open: async (): Promise<RoomAdapter> => ({
+        ensureSession: async () => ({ sessionId: "acp_run", resumed: false }),
+        prompt: async (_s, _t, onEvent) => {
+          onEvent({
+            kind: "usage",
+            tokens: [{ model: "not-a-model", inputTokens: 1_000_000, cachedReadTokens: 0, cachedWriteTokens: 0, outputTokens: 1_000_000 }],
+          });
+          return { stopReason: "end_turn" };
+        },
+        cancel: (sessionId) => cancelled.push(sessionId),
+        close: () => {},
+      }),
+    });
+    const room = runRoom(deps);
+    await clock.advance(0);
+    home.mention(OWNER, PERCY, "@Percy what do you make of #Checkout?");
+    await clock.advance(0);
+    expect(cancelled).toEqual([]);
+    expect(lines).toContain("Percy · run so far — 1 of 6 turns; codex reports no spend, so turns are the only bound");
+    await room.stop();
+    await room.done;
+  });
+
   it("targets the referenced item on summons and streams readable thoughts and tool actions to the cursor", async () => {
     expect(formatThoughtStatus("Let's inspect the yellow banner layout and spacing.")).toBe(
       "💭 Let's inspect the yellow banner layout and spacing…",

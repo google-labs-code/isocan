@@ -127,11 +127,15 @@ shape grant subjects already use (`email:dimitri@glazkov.com`). Set on the
 Cloud Run service by `infra/70-cloud-run.sh` beside `ISOCAN_AUTH_*`. One
 image, many homes: a team that runs its own home is its own operator by
 setting its own list, which is the only definition of "the operator"
-commitment 2 of the innkeeper posture can bear. A home with no attester has
-no proof to check and therefore no operator path over HTTP — stated, not
-papered over. A local daemon needs none: its badge is admitted to
-everything on it already. A self-hosted home without an attester is the
-case left open (phases.md, phase 8).
+commitment 2 of the innkeeper posture can bear. A self-hosted file-backed
+home that borrows no attester mints `desk/operator.key` (`0600`) in its desk
+directory at first boot (operator phase 8): whoever can read that file
+already holds the ledgers and every canvas on disk, so the key grants
+nothing they lack while keeping every operator act inside the running daemon
+and recorded on the ledger (`desk:operator-key`, SHA-256 hash only). Whenever
+an attester (`ISOCAN_AUTH_*` or `ISOCAN_PROXY_EMAIL_HEADER`) is configured,
+the desk key is neither minted nor honoured; a cloud-backed home with no
+attester has no local desk directory and still answers `no-operator`.
 
 ## A proof, carried with the act
 

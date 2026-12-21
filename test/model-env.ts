@@ -15,9 +15,17 @@
  */
 
 /** Fixtures supply their own model settings after setup; the developer's
- * environment must not override the empty test keystore. */
+ * environment must not override the empty test keystore. The voice keys are
+ * kept only when `ISOCAN_LIVE_VOICE_TEST=1` explicitly opts into spending
+ * them — otherwise the live handshake test had no key to use and passed
+ * without ever opening a socket. */
 export function isolateModelEnv(env: NodeJS.ProcessEnv): void {
-  for (const name of ["TYPESAFE_API_KEY", "GEMINI_API_KEY", "ISOCAN_TEXT_API_KEY", "ISOCAN_TEXT_PROVIDER", "ISOCAN_TEXT_MODEL"]) {
+  const liveVoice = env.ISOCAN_LIVE_VOICE_TEST === "1";
+  for (const name of ["TYPESAFE_API_KEY", "ISOCAN_TEXT_API_KEY", "ISOCAN_TEXT_PROVIDER", "ISOCAN_TEXT_MODEL"]) {
     delete env[name];
+  }
+  if (!liveVoice) {
+    delete env.GEMINI_API_KEY;
+    delete env.OPENAI_API_KEY;
   }
 }

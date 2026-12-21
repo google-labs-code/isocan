@@ -248,6 +248,99 @@ export function buildWorkspaceEmbedUrls(rawUrl: string): WorkspaceEmbedUrls | nu
   };
 }
 
+/** Canonical canvas embed dimensions for smart-pasted Google Workspace URLs (OS1 `67ce48df`). */
+export const WORKSPACE_EMBED_CANONICAL_SIZES: Readonly<
+  Record<WorkspaceKind, { readonly width: number; readonly height: number }>
+> = {
+  docs: { width: 560, height: 680 },
+  sheets: { width: 720, height: 520 },
+  slides: { width: 720, height: 480 },
+  drive: { width: 520, height: 420 },
+};
+
+/**
+ * Strip `resourcekey` credentials from both query and hash fragments before
+ * placing a Workspace URL into plain-text Markdown cards (OS1 `67ce48df`).
+ */
+export function stripResourceKeyFromUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (key.toLowerCase() === "resourcekey") parsed.searchParams.delete(key);
+    }
+    if (parsed.hash && /resourcekey=/i.test(parsed.hash)) {
+      const cleanedHash = parsed.hash
+        .slice(1)
+        .split("&")
+        .filter((seg) => !seg.toLowerCase().startsWith("resourcekey="))
+        .join("&");
+      parsed.hash = cleanedHash ? `#${cleanedHash}` : "";
+    }
+    return parsed.toString();
+  } catch {
+    return trimmed;
+  }
+}
+
+/** Outcome of smart-pasting text onto a canvas for Google Workspace URLs (OS1 `67ce48df`). */
+export type WorkspaceUrlPastePlan =
+  | { readonly action: "plain_text"; readonly text: string }
+  | { readonly action: "passthrough" }
+  | { readonly action: "focus_existing"; readonly itemId: string; readonly notice: "Already on the canvas" }
+  | {
+      readonly action: "embed";
+      readonly parsed: ParsedWorkspaceUrl;
+      readonly width: number;
+      readonly height: number;
+      readonly pasteAsTextUrl: string;
+    };
+
+/**
+ * Decide how a canvas paste of standalone text handles Google Docs, Slides,
+ * Sheets, and Drive URLs (OS1 `67ce48df`):
+ * - `plainTextEscape` (`Shift+Cmd/Ctrl+V`) bypasses smart embedding and strips `resourcekey`.
+ * - If an item with the same Workspace `docId` is already on the canvas, focus it instead of duplicating.
+ * - Otherwise return canonical embed sizing and a credential-stripped `pasteAsTextUrl` fallback.
+ */
+export function planWorkspaceUrlPaste(opts: {
+  readonly rawText: string;
+  readonly plainTextEscape?: boolean;
+  readonly existingItems?: ReadonlyArray<{
+    readonly id: string;
+    readonly docId?: string | null;
+    readonly url?: string | null;
+  }>;
+}): WorkspaceUrlPastePlan {
+  const trimmed = opts.rawText.trim();
+  if (!trimmed) return { action: "passthrough" };
+  if (opts.plainTextEscape) {
+    return { action: "plain_text", text: stripResourceKeyFromUrl(trimmed) };
+  }
+  if (/\s/.test(trimmed)) return { action: "passthrough" };
+  const parsed = parseWorkspaceUrl(trimmed);
+  if (!parsed) return { action: "passthrough" };
+
+  for (const existing of opts.existingItems ?? []) {
+    const existingId =
+      existing.docId?.trim() ||
+      (existing.url ? parseWorkspaceUrl(existing.url)?.docId : undefined);
+    if (existingId && existingId === parsed.docId) {
+      return { action: "focus_existing", itemId: existing.id, notice: "Already on the canvas" };
+    }
+  }
+
+  const dims = WORKSPACE_EMBED_CANONICAL_SIZES[parsed.kind];
+  return {
+    action: "embed",
+    parsed,
+    width: dims.width,
+    height: dims.height,
+    pasteAsTextUrl: stripResourceKeyFromUrl(parsed.url),
+  };
+}
+
 /**
  * Shared-canvas privacy gate for Workspace fullscreen (OS1 ADR 0339 Amendment F1):
  * on shared canvases, NEVER mount a live Google Workspace iframe — always force
@@ -593,6 +686,588 @@ export async function refreshStaleWorkspaceItems(
   }
 
   return { refreshedIds, skippedIds, errors };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Zero-cache Google Chat & private-only Gmail contracts (OS1 ADR 0370)       */
+/* -------------------------------------------------------------------------- */
+
+/** Structural-only keys allowed on a live Google Chat canvas item (OS1 ADR 0370 Wave 3 + ADR 0382 D7). */
+export const CHAT_ALLOWED_DATA_KEYS: ReadonlySet<string> = new Set([
+  "spaceId",
+  "threadName",
+  "displayTitle",
+  "spaceKind",
+]);
+
+/** Exhaustive Google Chat space kinds (OS1 ADR 0382 D7). */
+export const CHAT_SPACE_KINDS = ["space", "dm", "group_chat"] as const;
+/** Union of Google Chat space kinds determining whether titles must be dropped (ADR 0382 D7). */
+export type ChatSpaceKind = (typeof CHAT_SPACE_KINDS)[number];
+const CHAT_SPACE_KIND_SET: ReadonlySet<string> = new Set(CHAT_SPACE_KINDS);
+
+const CHAT_FORBIDDEN_DATA_KEYS: ReadonlySet<string> = new Set([
+  "messages",
+  "body",
+  "text",
+  "content",
+  "sender",
+  "senderemail",
+  "authoremail",
+  "email",
+  "attachments",
+  "transcript",
+  "snippet",
+  "html",
+]);
+
+/** Validated zero-cache Google Chat reference persisted on canvas items. */
+export interface ZeroCacheChatNodeData {
+  readonly spaceId: string;
+  readonly threadName?: string;
+  readonly spaceKind?: ChatSpaceKind;
+  /** Omitted deterministically for `dm` and `group_chat` spaces so participant names never persist (ADR 0382 D7). */
+  readonly displayTitle?: string;
+}
+
+/**
+ * Strictly validate and strip a Google Chat item's persisted data so **zero**
+ * message bodies, sender emails, DM/group participant titles, or attachments
+ * ever enter canvas ops, snapshots, or shared exports (OS1 ADR 0370 Wave 3 + ADR 0382 D7).
+ */
+export function sanitizeChatNodeData(
+  raw: unknown,
+): { ok: true; data: ZeroCacheChatNodeData } | { ok: false; error: string } {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "chat node data must be an object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (CHAT_FORBIDDEN_DATA_KEYS.has(key.toLowerCase())) {
+      return { ok: false, error: `chat node data must not persist cached field "${key}"` };
+    }
+    if (!CHAT_ALLOWED_DATA_KEYS.has(key)) {
+      return { ok: false, error: `unexpected chat node data field "${key}"` };
+    }
+  }
+  const spaceId = typeof obj.spaceId === "string" ? obj.spaceId.trim() : "";
+  if (!/^[A-Za-z0-9_-]{4,128}$/.test(spaceId)) {
+    return { ok: false, error: "chat node spaceId must be a valid Google Chat space id" };
+  }
+  let spaceKind: ChatSpaceKind | undefined;
+  if (obj.spaceKind !== undefined && obj.spaceKind !== null && obj.spaceKind !== "") {
+    if (typeof obj.spaceKind !== "string" || !CHAT_SPACE_KIND_SET.has(obj.spaceKind.trim())) {
+      return { ok: false, error: `chat node spaceKind must be one of ${CHAT_SPACE_KINDS.join(", ")}` };
+    }
+    spaceKind = obj.spaceKind.trim() as ChatSpaceKind;
+  }
+  const isPrivateDmOrGroup = spaceKind === "dm" || spaceKind === "group_chat";
+  const rawDisplayTitle = typeof obj.displayTitle === "string" ? obj.displayTitle.trim().slice(0, 160) : "";
+  // ADR 0382 D7: deterministically drop titles on DMs and unnamed group chats so participant names never persist.
+  const displayTitle = isPrivateDmOrGroup ? undefined : rawDisplayTitle;
+  if (!isPrivateDmOrGroup && !displayTitle) {
+    return { ok: false, error: "chat node displayTitle must be non-empty" };
+  }
+  let threadName: string | undefined;
+  if (obj.threadName !== undefined && obj.threadName !== null && obj.threadName !== "") {
+    if (typeof obj.threadName !== "string") {
+      return { ok: false, error: "chat node threadName must be a string" };
+    }
+    const trimmedThread = obj.threadName.trim();
+    if (!/^spaces\/[A-Za-z0-9_-]{4,128}\/threads\/[A-Za-z0-9_.-]{1,128}$/.test(trimmedThread)) {
+      return { ok: false, error: "chat node threadName must match spaces/<spaceId>/threads/<threadId>" };
+    }
+    if (!trimmedThread.startsWith(`spaces/${spaceId}/threads/`)) {
+      return { ok: false, error: "chat node threadName space id must match spaceId" };
+    }
+    const threadTail = trimmedThread.slice(`spaces/${spaceId}/threads/`.length);
+    if (threadTail === "." || threadTail === ".." || threadTail.includes("..")) {
+      return { ok: false, error: "chat node threadName contains invalid path segment" };
+    }
+    threadName = trimmedThread;
+  }
+  return {
+    ok: true,
+    data: {
+      spaceId,
+      ...(spaceKind ? { spaceKind } : {}),
+      ...(threadName ? { threadName } : {}),
+      ...(displayTitle ? { displayTitle } : {}),
+    },
+  };
+}
+
+/**
+ * Strip forbidden cached Chat fields from an item property map before sharing
+ * or persisting a `kind: "chat"` item (OS1 `8c55c2ad`).
+ */
+export function stripForbiddenChatProps(
+  props: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(props)) {
+    const suffix = k.startsWith("chat.") ? k.slice(5).toLowerCase() : k.toLowerCase();
+    if (CHAT_FORBIDDEN_DATA_KEYS.has(suffix)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** Parsed Google Chat space/thread URL (`https://chat.google.com/...` or `https://mail.google.com/chat/...`). */
+export interface ParsedGoogleChatUrl {
+  readonly spaceId: string;
+  readonly threadId?: string;
+  readonly canonicalUrl: string;
+}
+
+export function parseGoogleChatUrl(raw: string | null | undefined): ParsedGoogleChatUrl | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\p{Cc}]/u.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "chat.google.com" && host !== "mail.google.com") return null;
+
+  // Match `/room/<spaceId>/<threadId?>` or `#chat/space/<spaceId>/<threadId?>`
+  const source = `${parsed.pathname}${parsed.hash}`;
+  const match = /(?:\/room\/|\/dm\/|#chat\/(?:space|dm)\/)([A-Za-z0-9_-]{4,128})(?:\/([A-Za-z0-9_.-]{1,128}))?/i.exec(source);
+  if (!match) return null;
+  const spaceId = match[1]!;
+  const threadId = match[2];
+  const canonicalUrl = threadId
+    ? `https://chat.google.com/room/${encodeURIComponent(spaceId)}/${encodeURIComponent(threadId)}`
+    : `https://chat.google.com/room/${encodeURIComponent(spaceId)}`;
+  return {
+    spaceId,
+    ...(threadId ? { threadId } : {}),
+    canonicalUrl,
+  };
+}
+
+/** Explicit confirmation header required for human-initiated Gmail send (OS1 ADR 0370 Wave 2). */
+export const GMAIL_USER_CONFIRM_SEND_HEADER = "x-isocan-user-confirm-send";
+export const GMAIL_MAX_REFERENCES_CHARS = 8_192;
+export const GMAIL_MAX_REFERENCES_TOKENS = 20;
+
+/** Parsed Gmail thread/message URL (`https://mail.google.com/mail/...`). */
+export interface ParsedGmailUrl {
+  readonly threadId: string;
+  readonly canonicalUrl: string;
+}
+
+export function parseGmailUrl(raw: string | null | undefined): ParsedGmailUrl | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 2048 || /[\s\p{Cc}]/u.test(trimmed)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return null;
+  if (parsed.hostname.toLowerCase() !== "mail.google.com") return null;
+  if (!parsed.pathname.startsWith("/mail/")) return null;
+  const hashMatch = /^#[a-z0-9/_-]+\/([A-Za-z0-9_-]{10,128})$/i.exec(parsed.hash);
+  const queryId = parsed.searchParams.get("th")?.trim();
+  const threadId = hashMatch?.[1] ?? (queryId && /^[A-Za-z0-9_-]{10,128}$/.test(queryId) ? queryId : null);
+  if (!threadId) return null;
+  return {
+    threadId,
+    canonicalUrl: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(threadId)}`,
+  };
+}
+
+/**
+ * Linear-time RFC 2822 header sanitizer rejecting CR/LF/NUL header injection
+ * (OS1 ADR 0370 Wave 2 `e51383ee` / `167aa398`).
+ */
+export function sanitizeMimeHeader(raw: string, maxLen = 998): string | null {
+  if (typeof raw !== "string") return null;
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code === 0x0d || code === 0x0a || code === 0x00 || (code < 0x20 && code !== 0x09) || code === 0x7f) {
+      return null;
+    }
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLen) return null;
+  return trimmed;
+}
+
+/**
+ * Bound an email `References` header to the last 20 message-id tokens and at
+ * most 8,192 characters (OS1 Release 0381 `8c55c2ad`).
+ */
+export function trimGmailReferences(raw: string): string {
+  const clean = sanitizeMimeHeader(raw, 65_536);
+  if (!clean) return "";
+  const tokens = clean.split(/\s+/).filter(Boolean);
+  const tail = tokens.slice(-GMAIL_MAX_REFERENCES_TOKENS);
+  while (tail.length > 0 && tail.join(" ").length > GMAIL_MAX_REFERENCES_CHARS) {
+    tail.shift();
+  }
+  return tail.join(" ");
+}
+
+const EMAIL_BLOCKED_TAGS: ReadonlySet<string> = new Set([
+  "script", "iframe", "object", "embed", "form", "base", "meta", "link", "style", "svg", "math", "template", "noscript",
+]);
+const EMAIL_VOID_BLOCKED_TAGS: ReadonlySet<string> = new Set(["meta", "base", "link", "embed"]);
+
+function findEmailHtmlCommentEnd(raw: string, lt: number): number {
+  const len = raw.length;
+  if (lt + 4 < len && raw.charCodeAt(lt + 4) === 0x3e) return lt + 5; // <!-->
+  if (lt + 5 < len && raw.charCodeAt(lt + 4) === 0x2d && raw.charCodeAt(lt + 5) === 0x3e) return lt + 6; // <!--->
+  let cursor = lt + 4;
+  while (cursor < len) {
+    const dash = raw.indexOf("--", cursor);
+    if (dash === -1) return len;
+    if (dash + 2 < len && raw.charCodeAt(dash + 2) === 0x3e) return dash + 3; // -->
+    if (dash + 3 < len && raw.charCodeAt(dash + 2) === 0x21 && raw.charCodeAt(dash + 3) === 0x3e) return dash + 4; // --!>
+    cursor = dash + 1;
+  }
+  return len;
+}
+
+function isEmailAsciiWs(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d || code === 0x0c;
+}
+
+function isEmailAttrChar(code: number): boolean {
+  return (
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x30 && code <= 0x39) ||
+    code === 0x2d ||
+    code === 0x5f ||
+    code === 0x3a
+  );
+}
+
+function escapeEmailAttr(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function isSafeEmailUrl(val: string): boolean {
+  const lower = val.toLowerCase();
+  return (
+    lower.startsWith("https://") ||
+    lower.startsWith("http://") ||
+    lower.startsWith("mailto:") ||
+    lower.startsWith("cid:")
+  );
+}
+
+/**
+ * Linear-time email HTML sanitizer stripping active tags, event handlers, and
+ * dangerous URL schemes without backtracking regexes (OS1 ADR 0370 Wave 2 `167aa398`).
+ */
+export function sanitizeEmailHtml(html: string): string {
+  if (typeof html !== "string" || !html) return "";
+  const out: string[] = [];
+  const len = html.length;
+  let i = 0;
+
+  while (i < len) {
+    const lt = html.indexOf("<", i);
+    if (lt === -1) {
+      out.push(html.slice(i));
+      break;
+    }
+    if (lt > i) out.push(html.slice(i, lt));
+
+    if (html.startsWith("<!--", lt)) {
+      i = findEmailHtmlCommentEnd(html, lt);
+      continue;
+    }
+
+    const gt = html.indexOf(">", lt + 1);
+    if (gt === -1) break;
+
+    let pos = lt + 1;
+    while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+    const isClose = pos < gt && html.charCodeAt(pos) === 0x2f;
+    if (isClose) pos++;
+
+    const nameStart = pos;
+    while (pos < gt && isEmailAttrChar(html.charCodeAt(pos))) pos++;
+    const tagName = html.slice(nameStart, pos).toLowerCase();
+    if (!tagName) {
+      i = gt + 1;
+      continue;
+    }
+
+    if (EMAIL_BLOCKED_TAGS.has(tagName)) {
+      if (isClose || EMAIL_VOID_BLOCKED_TAGS.has(tagName)) {
+        i = gt + 1;
+        continue;
+      }
+      const closeNeedle = `</${tagName}`;
+      const relClose = html.slice(gt + 1).toLowerCase().indexOf(closeNeedle);
+      if (relClose !== -1) {
+        const closeEnd = html.indexOf(">", gt + 1 + relClose + closeNeedle.length);
+        i = closeEnd === -1 ? len : closeEnd + 1;
+      } else {
+        i = gt + 1;
+      }
+      continue;
+    }
+
+    if (isClose) {
+      out.push(`</${tagName}>`);
+      i = gt + 1;
+      continue;
+    }
+
+    const keptAttrs: string[] = [];
+    let selfClosing = false;
+    while (pos < gt) {
+      while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+      if (pos >= gt) break;
+      if (html.charCodeAt(pos) === 0x2f) {
+        selfClosing = true;
+        pos++;
+        continue;
+      }
+      const attrStart = pos;
+      while (pos < gt && isEmailAttrChar(html.charCodeAt(pos))) pos++;
+      const attrName = html.slice(attrStart, pos).toLowerCase();
+      if (!attrName) {
+        pos++;
+        continue;
+      }
+      while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+      let hasVal = false;
+      let attrVal = "";
+      if (pos < gt && html.charCodeAt(pos) === 0x3d) {
+        hasVal = true;
+        pos++;
+        while (pos < gt && isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+        if (pos < gt) {
+          const q = html.charCodeAt(pos);
+          if (q === 0x22 || q === 0x27) {
+            const closeQ = html.indexOf(html[pos]!, pos + 1);
+            if (closeQ !== -1 && closeQ < gt) {
+              attrVal = html.slice(pos + 1, closeQ);
+              pos = closeQ + 1;
+            } else {
+              attrVal = html.slice(pos + 1, gt);
+              pos = gt;
+            }
+          } else {
+            const valStart = pos;
+            while (pos < gt && !isEmailAsciiWs(html.charCodeAt(pos))) pos++;
+            attrVal = html.slice(valStart, pos);
+          }
+        }
+      }
+
+      if (
+        attrName.startsWith("on") ||
+        attrName === "srcdoc" ||
+        attrName === "formaction" ||
+        attrName === "xlink:href" ||
+        attrName === "srcset" ||
+        attrName === "poster" ||
+        attrName === "background" ||
+        attrName === "ping"
+      ) {
+        continue;
+      }
+      if (attrName === "href" || attrName === "src") {
+        const trimmed = attrVal.trim();
+        const safe = isSafeEmailUrl(trimmed) ? trimmed : "";
+        keptAttrs.push(`${attrName}="${escapeEmailAttr(safe)}"`);
+      } else if (hasVal) {
+        keptAttrs.push(`${attrName}="${escapeEmailAttr(attrVal)}"`);
+      } else {
+        keptAttrs.push(attrName);
+      }
+    }
+
+    const attrStr = keptAttrs.length > 0 ? ` ${keptAttrs.join(" ")}` : "";
+    out.push(`<${tagName}${attrStr}${selfClosing ? " /" : ""}>`);
+    i = gt + 1;
+  }
+
+  return out.join("");
+}
+
+/** Default strict CSP for email preview iframes: blocks remote tracking pixels (OS1 WKL-15). */
+export const EMAIL_PREVIEW_DEFAULT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:;";
+
+/** Opt-in CSP for email preview iframes after the person clicks "Load remote images" (OS1 WKL-15). */
+export const EMAIL_PREVIEW_REMOTE_IMAGES_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:;";
+
+/**
+ * Wrap sanitized email HTML in a full preview document that ALWAYS injects
+ * `<meta name="referrer" content="no-referrer">` and a strict CSP (defaulting
+ * to `img-src data:` so remote tracking pixels never auto-load; OS1 WKL-15/WKL-40).
+ */
+export function wrapEmailPreviewHtml(
+  html: string,
+  opts: { readonly allowRemoteImages?: boolean } = {},
+): string {
+  const clean = sanitizeEmailHtml(html);
+  const csp = opts.allowRemoteImages ? EMAIL_PREVIEW_REMOTE_IMAGES_CSP : EMAIL_PREVIEW_DEFAULT_CSP;
+  return [
+    "<!doctype html>",
+    "<html>",
+    "<head>",
+    `<meta charset="utf-8">`,
+    `<meta name="referrer" content="no-referrer">`,
+    `<meta http-equiv="Content-Security-Policy" content="${escapeEmailAttr(csp)}">`,
+    "</head>",
+    `<body>${clean}</body>`,
+    "</html>",
+  ].join("");
+}
+
+/**
+ * Enforce ADR 0370 Wave 2 send policy: agent tools are strictly **draft-only**
+ * and may never invoke direct Gmail send; human sends require an explicit
+ * `x-isocan-user-confirm-send: true` confirmation header.
+ */
+export function canSendGmailDirect(opts: {
+  readonly actorKind: "person" | "agent";
+  readonly confirmHeader?: string | null;
+}): boolean {
+  if (opts.actorKind !== "person") return false;
+  return (opts.confirmHeader ?? "").trim().toLowerCase() === "true";
+}
+
+/**
+ * Enforce ADR 0382 D8 stage-first send policy for Google Chat: agent tools may
+ * only stage a draft in the composer and must never direct-POST to
+ * `spaces/{space}/messages`; human sends require explicit confirmation.
+ */
+export function canSendChatDirect(opts: {
+  readonly actorKind: "person" | "agent";
+  readonly confirmHeader?: string | null;
+}): boolean {
+  if (opts.actorKind !== "person") return false;
+  return (opts.confirmHeader ?? "").trim().toLowerCase() === "true";
+}
+
+/**
+ * Detect whether sanitized email HTML references remote `http(s)://` images
+ * (handling HTML5 abrupt comments `<!-->`, `<!--->`, `--!>` per OS1 `e37a6af0` P1-1)
+ * so the preview can offer an explicit "Load remote images" toggle.
+ */
+export function hasRemoteEmailImages(html: string): boolean {
+  if (typeof html !== "string" || !html) return false;
+  const clean = sanitizeEmailHtml(html);
+  const len = clean.length;
+  let i = 0;
+  while (i < len) {
+    const lt = clean.indexOf("<", i);
+    if (lt === -1) break;
+    if (clean.startsWith("<!--", lt)) {
+      i = findEmailHtmlCommentEnd(clean, lt);
+      continue;
+    }
+    const gt = clean.indexOf(">", lt + 1);
+    if (gt === -1) break;
+    const tag = clean.slice(lt + 1, gt);
+    if (/^\s*img\b/i.test(tag) && /\bsrc\s*=\s*(?:"https?:\/\/|'https?:\/\/|https?:\/\/)/i.test(tag)) {
+      return true;
+    }
+    i = gt + 1;
+  }
+  return false;
+}
+
+/* -------------------------------------------------------------------------- */
+/* Bounded Drive visual image recall (OS1 ADR 0371 G4, `32dbb998`, `527b68cf`)*/
+/* -------------------------------------------------------------------------- */
+
+/** Maximum Drive image candidates fetched for multimodal ranking (ADR 0371 G4). */
+export const DRIVE_IMAGE_RECALL_CANDIDATE_CAP = 50;
+/** Maximum ranked Drive image matches returned to the picker (ADR 0371 G4). */
+export const DRIVE_IMAGE_RECALL_TOP_K = 4;
+
+/** Build a Drive v3 `q` query for image recall with escaped keywords and optional ISO time bounds. */
+export function buildDriveImageSearchQuery(opts: {
+  readonly keywords?: readonly string[];
+  readonly afterIso?: string;
+  readonly beforeIso?: string;
+}): string {
+  const clauses: string[] = ["trashed = false", "mimeType contains 'image/'"];
+  const escapeQ = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  if (opts.keywords && opts.keywords.length > 0) {
+    const terms = opts.keywords
+      .map((k) => k.trim())
+      .filter((k) => k.length > 0)
+      .slice(0, 6);
+    if (terms.length > 0) {
+      const termClauses = terms.map((t) => {
+        const esc = escapeQ(t);
+        return `(name contains '${esc}' or fullText contains '${esc}')`;
+      });
+      clauses.push(`(${termClauses.join(" or ")})`);
+    }
+  }
+  if (opts.afterIso && Number.isFinite(Date.parse(opts.afterIso))) {
+    clauses.push(`modifiedTime >= '${escapeQ(new Date(opts.afterIso).toISOString())}'`);
+  }
+  if (opts.beforeIso && Number.isFinite(Date.parse(opts.beforeIso))) {
+    clauses.push(`modifiedTime <= '${escapeQ(new Date(opts.beforeIso).toISOString())}'`);
+  }
+  return clauses.join(" and ");
+}
+
+/** Ranked Drive image candidate returned for picker selection (placed as an owned copy; `527b68cf`). */
+export interface RankedDriveImageCandidate {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly score: number;
+  readonly modifiedTime?: string;
+  readonly placementPolicy: "owned-copy";
+}
+
+/**
+ * Bound Drive image candidates to `DRIVE_IMAGE_RECALL_CANDIDATE_CAP` (50),
+ * rank by vision score (breaking ties by recency then id), and return at most
+ * `DRIVE_IMAGE_RECALL_TOP_K` (4) matches marked `placementPolicy: "owned-copy"`
+ * so chosen Drive images are copied into canvas blob storage (`527b68cf`).
+ */
+export function rankDriveImageCandidates(
+  candidates: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly mimeType: string;
+    readonly modifiedTime?: string;
+  }[],
+  scoresById: Readonly<Record<string, number>>,
+): RankedDriveImageCandidate[] {
+  const bounded = candidates.slice(0, DRIVE_IMAGE_RECALL_CANDIDATE_CAP);
+  return bounded
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      mimeType: c.mimeType,
+      score: Object.prototype.hasOwnProperty.call(scoresById, c.id) && Number.isFinite(scoresById[c.id])
+        ? scoresById[c.id]!
+        : 0,
+      ...(c.modifiedTime ? { modifiedTime: c.modifiedTime } : {}),
+      placementPolicy: "owned-copy" as const,
+    }))
+    .sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      const ma = a.modifiedTime ? Date.parse(a.modifiedTime) : 0;
+      const mb = b.modifiedTime ? Date.parse(b.modifiedTime) : 0;
+      if (mb !== ma) return mb - ma;
+      return a.id.localeCompare(b.id);
+    })
+    .slice(0, DRIVE_IMAGE_RECALL_TOP_K);
 }
 
 export const workspaceModule: CoreModule = {
