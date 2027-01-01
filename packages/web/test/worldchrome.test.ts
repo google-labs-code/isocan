@@ -219,31 +219,8 @@ describe("chrome inside the zoomed world", () => {
       `titlebar clears ${rowClear![1]}px above the top edge while the handle reaches ${-Number(handleTop![1])}px above`,
     ).toBeGreaterThanOrEqual(-Number(handleTop![1]));
 
-    // And ItemView actually renders `.version-badge` inside `.chrome-left`,
-    // right beside `.name`, stopping pointerdown so clicks fan out rather than
-    // dragging or starting a rename.
-    const itemView = readFileSync(
-      fileURLToPath(new URL("../src/components/ItemView.tsx", import.meta.url)),
-      "utf8",
-    );
-    const leftStart = itemView.indexOf('className="chrome-left"');
-    const workStart = itemView.indexOf('className="work-chip"');
-    expect(leftStart).toBeGreaterThan(-1);
-    expect(workStart).toBeGreaterThan(leftStart);
-    const chromeLeft = itemView.slice(leftStart, workStart);
-    expect(chromeLeft, ".version-badge must render inside .chrome-left").toContain('className="version-badge"');
-    expect(
-      chromeLeft.indexOf('className="version-badge"'),
-      ".version-badge must sit beside (after) the name",
-    ).toBeGreaterThan(chromeLeft.indexOf('className="name"'));
-    expect(itemView.slice(0, leftStart), "no standalone corner .version-badge above .item-titlebar").not.toContain(
-      'className="version-badge',
-    );
-    expect(itemView.slice(workStart), "no .version-badge after .chrome-left").not.toContain(
-      'className="version-badge',
-    );
-    expect(itemView, "onPointerDown ignores clicks on .version-badge").toContain('target.closest(".version-badge")');
-    expect(chromeLeft).toContain("onPointerDown={stop}");
+    // Rendered placement and click behavior, including groups' separate
+    // headers, are exercised in versionbadge.test.ts.
   });
 
   it("gives the outline a visible width at every zoom", () => {

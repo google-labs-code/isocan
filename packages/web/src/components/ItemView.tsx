@@ -1125,6 +1125,24 @@ function ItemViewInner({
     void sendEchoed(canvasId, actor, op);
   }
 
+  // Groups hide the ordinary titlebar; share its control with their visible header.
+  const versionBadge = item.versions.length > 1 && (isCanvasGroup || row.version) ? (
+    <button
+      type="button"
+      className="version-badge"
+      title={`${item.versions.length} versions — show them (S)`}
+      onPointerDown={stop}
+      onClick={(e) => {
+        e.stopPropagation();
+        const ui = useUiStore.getState();
+        ui.select(item.id);
+        ui.setFanned(ui.fannedItemId === item.id ? null : item.id);
+      }}
+    >
+      ×{item.versions.length}
+    </button>
+  ) : null;
+
   return (
     <div
       className={`item${selected ? " selected" : ""}${entered ? " entered" : ""}${drag ? " dragging" : ""}${lifted ? " lifted" : ""}${makeRoom ? " make-room-shifted" : ""}${isInk ? " ink" : ""}${isText ? " textnode" : ""}${paper ? ` paper paper-${paper}` : ""}${isAreaItem ? " area" : ""}${gisted ? " gisted" : ""}${isCanvasGroup ? ` canvas-group${floor ? "" : " pressable"}${stackBox ? " stacked" : ""}` : ""}${dropTarget ? " group-drop-target" : ""}${aimed}${tint ? ` paper-${tint}` : ""}${isMark ? " annotation" : ""}${renaming ? " renaming" : ""}${peeked ? " peeked" : ""}${colorResonant ? " color-resonant" : ""}${colorLensDelta === -1 && !isAreaItem ? " color-dimmed" : ""}${settling ? " settling" : ""}${reach !== null ? " reaching" : ""}${isSlide(item) ? " slide" : ""}${away ? " away" : ""}${arrived.current ? " arrived" : ""}`}
@@ -1239,14 +1257,14 @@ function ItemViewInner({
           style={{ height: isCanvasGroup ? (item.groupLayout?.titleHeight ?? 56) : AREA_TITLE_HEIGHT, fontSize: isCanvasGroup ? 24 : Math.round(AREA_TITLE_HEIGHT * 0.6) }}
           title={item.title}
         >
-          {item.title}{isCanvasGroup && <small className="group-member-count">{memberCount} items</small>}
+          {item.title}{isCanvasGroup && versionBadge}{isCanvasGroup && <small className="group-member-count">{memberCount} items</small>}
         </div>
       )}
       {gisted && gistEntry!.node}
       {isCanvasGroup && <>
         {dropTarget && <span className="group-drop-label" role="status">Add to {item.title}</span>}
         {dropOut && <span className="group-drop-label out" role="status">Out of {item.title}</span>}
-        <Suspense fallback={null}><GroupBand item={item} canvasId={canvasId} actor={actor} lifted={lifted} /></Suspense>
+        <Suspense fallback={null}><GroupBand item={item} canvasId={canvasId} actor={actor} lifted={lifted} versionBadge={versionBadge} /></Suspense>
         {!stackBox && <>
         <GroupGrid item={displayedGroup} />
         {["north", "south", "east", "west"].map((side) => <span key={side} className={`group-border ${side}`} />)}
@@ -1432,22 +1450,7 @@ function ItemViewInner({
             {item.title}
           </span>
         ) : null}
-        {item.versions.length > 1 && row.version && (
-          <button
-            type="button"
-            className="version-badge"
-            title={`${item.versions.length} versions — show them (S)`}
-            onPointerDown={stop}
-            onClick={(e) => {
-              e.stopPropagation();
-              const ui = useUiStore.getState();
-              ui.select(item.id);
-              ui.setFanned(ui.fannedItemId === item.id ? null : item.id);
-            }}
-          >
-            ×{item.versions.length}
-          </button>
-        )}
+        {!isCanvasGroup && versionBadge}
         {source && (
           /* Anything that points at something you can open — a canvas, and
              later a document — wears a ↗ on its strip. The href is the

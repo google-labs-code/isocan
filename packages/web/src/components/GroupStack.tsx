@@ -58,7 +58,7 @@ const fronts = new Map<string, number>();
 /** The event ← and → on a selected stack send (CanvasPage spells it, so the first paint carries none of this). */
 const STACK_FLIP = "isocan:stack-flip";
 
-export default function GroupStack({ item, canvasId, actor, lifted }: { item: Item; canvasId: string; actor: Actor; lifted: boolean }) {
+export default function GroupStack({ item, canvasId, actor, lifted, versionBadge }: { item: Item; canvasId: string; actor: Actor; lifted: boolean; versionBadge?: React.ReactNode }) {
   const canvas = useCanvasStore((s) => s.past?.canvas ?? s.canvas);
   const all = useMemo(() => (canvas?.items[item.id] ? groupStackMembers(canvas, item.id) : []), [canvas, item.id]);
   // ← and → flip which card is in front (8 Oct 2026): the members rotate,
@@ -133,6 +133,7 @@ export default function GroupStack({ item, canvasId, actor, lifted }: { item: It
     <div ref={ref} className="group-stack">
       <div className="stack-band" style={{ height: s.title }}>
         <span className="stack-title">{item.title}</span>
+        {versionBadge}
         <small className="group-member-count">
           {all.length > 1 ? `${(((front % all.length) + all.length) % all.length) + 1}/${all.length}` : `${members.length} ${members.length === 1 ? "item" : "items"}`}
         </small>

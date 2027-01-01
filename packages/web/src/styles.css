@@ -5306,6 +5306,7 @@ body:has(.module-page) .proposal-toast {
 .item.canvas-group.stacked .resize-handle, .item.canvas-group.stacked .item-hint.size { display: none; }
 /* Room at the band's right for the Stack button (`GroupBand`). */
 .item.canvas-group .area-title { padding-right: 112px; }
+.item.canvas-group .area-title > .version-badge { margin-left: 12px; }
 .item.canvas-group .group-border { position: absolute; pointer-events: auto; }
 .item.canvas-group .group-border.north, .item.canvas-group .group-border.south { left: 0; right: 0; height: calc(5px / var(--scale, 1)); }
 .item.canvas-group .group-border.north { top: 0; }

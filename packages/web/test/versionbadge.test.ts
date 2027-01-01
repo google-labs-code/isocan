@@ -168,6 +168,54 @@ describe("version count beside the name in ItemView", () => {
     expect(useUiStore.getState().renamingItemId).toBeNull();
   });
 
+  it.each(["spread", "stack"] as const)("keeps a group's version control in its visible %s header", async (display) => {
+    const group = makeItem("itm_group", 3, {
+      properties: { kind: "group" },
+      groupLayout: { display },
+    });
+    const single = makeItem("itm_single_group", 1, {
+      properties: { kind: "group" },
+      groupLayout: { display },
+      x: 640,
+    });
+    // Resolve the real lazy group header components before inspecting the DOM.
+    await act(async () => {
+      draw(group, single);
+      await import("../src/components/GroupBand.tsx");
+      await import("../src/components/GroupStack.tsx");
+    });
+    const groupEl = host.querySelector<HTMLElement>('[data-item-id="itm_group"]')!;
+    const header = display === "stack" ? ".stack-band" : ".area-title";
+    const inspect = () => {
+      const badge = groupEl.querySelector<HTMLButtonElement>(`${header} > .version-badge`)!;
+      expect(badge).not.toBeNull();
+      expect(badge.textContent).toBe("×3");
+      expect(groupEl.querySelectorAll(".version-badge")).toHaveLength(1);
+      expect(groupEl.querySelector(".item-titlebar .version-badge")).toBeNull();
+      expect(host.querySelector('[data-item-id="itm_single_group"] .version-badge')).toBeNull();
+      return badge;
+    };
+    inspect();
+    act(() => useUiStore.setState({ hoveredItemId: group.id }));
+    inspect();
+    act(() => useUiStore.setState({ selectedItemIds: [group.id] }));
+    inspect();
+    // Renaming reveals the ordinary titlebar, but must not duplicate the badge.
+    act(() => useUiStore.setState({ renamingItemId: group.id }));
+    inspect();
+    act(() => useUiStore.setState({ renamingItemId: null, selectedItemIds: [] }));
+    for (const expected of [group.id, null]) {
+      const badge = inspect();
+      act(() => {
+        badge.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+        badge.click();
+      });
+      expect(useUiStore.getState().selectedItemIds).toEqual([group.id]);
+      expect(useUiStore.getState().fannedItemId).toBe(expected);
+      expect(useUiStore.getState().renamingItemId).toBeNull();
+    }
+  });
+
   it("walks all four yield-ladder rungs as zoom shrinks, never dropping the name before the version count", () => {
     const stacked = makeItem("itm_zoom", 3, { width: 480, height: 320 });
     draw(stacked);
