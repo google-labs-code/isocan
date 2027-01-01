@@ -964,7 +964,8 @@ isocan fit <items...>                  # grow items to the size their content wa
 - **What this canvas has actually asked for.** `isocan evals corpus` is the
   same history read as a question about the WORK rather than the ops: every
   ask, whether it was answered, cancelled or met with silence, and the ops
-  attributed to it. `isocan evals pairs` is the other half — the version
+  attributed to it. It also counts every op an agent made here and how many
+  were undone. `isocan evals pairs` is the other half — the version
   stacks where somebody kept an earlier take over a later one, and the copy
   voice picks (`choose` on a copy variant, `words mix`, `wire voice --pick`)
   where a winning stance was kept over its siblings. The corpus

@@ -11,6 +11,7 @@
  *   node scripts/lift.mjs --skill isocan-collab [--tasks a,b,c] [--blind] [--runs 3] [--model m] [--max-turns 25] [--out dir] [--page docs/lift/x.md]
  *   node scripts/lift.mjs --skill sprint [--model m]
  *   node scripts/lift.mjs --skill isocan-collab --dry-run       # the plumbing, no model
+ *   node scripts/lift.mjs --skill isocan-collab --tasks all --only with --max-usd 25   # what the weekly golden page runs
  *
  * **How a run is held equal.** Every condition gets the same scratch canvas
  * shape (a fresh canvas at the home, the golden fixture placed as an item,
@@ -64,14 +65,27 @@ const blind = argv.includes("--blind");
 /** `--runs N`: every cell N times. A lift worth acting on is a delta that
  *  survives three; one run is an anecdote. */
 const runs = Math.max(1, Number(arg("--runs") ?? 1));
+/** `--only with|without`: one condition, for when the question is "how well
+ *  does it do this week" and not "does the skill help". Half the price. */
+const only = arg("--only");
+/** `--max-usd N`: start no further run once N is spent. The run in flight
+ *  finishes, so the overshoot is at most one run. A run that reports no cost
+ *  (a timeout) is charged UNREPORTED_USD, or the cap could be walked past. */
+const maxUsd = arg("--max-usd") === undefined ? null : Number(arg("--max-usd"));
+const UNREPORTED_USD = 2;
+let spent = 0;
+let capped = false;
+const overCap = () => { if (maxUsd !== null && spent >= maxUsd) capped = true; return capped; };
 const out = arg("--out") ?? mkdtempSync(path.join(tmpdir(), "lift-"));
 const page = arg("--page");
 const cli = path.join(repo, "packages/cli/bin/isocan.js");
 const golden = path.join(repo, "scripts/golden.mjs");
 const PILOT = ["revise-heading", "create-empty-state", "repair-contrast", "arrange-sections"];
 
-if (!["isocan-collab", "sprint"].includes(skill)) {
-  console.error("usage: lift.mjs --skill isocan-collab|sprint [--tasks a,b] [--model m] [--max-turns n] [--out dir] [--page file] [--dry-run]");
+const badOnly = argv.includes("--only") && !["with", "without"].includes(only);
+const badCap = argv.includes("--max-usd") && !(maxUsd > 0);
+if (!["isocan-collab", "sprint"].includes(skill) || badOnly || badCap) {
+  console.error("usage: lift.mjs --skill isocan-collab|sprint [--tasks a,b|all] [--only with|without] [--max-usd n] [--model m] [--max-turns n] [--out dir] [--page file] [--dry-run]");
   process.exit(2);
 }
 mkdirSync(out, { recursive: true });
@@ -118,13 +132,15 @@ const results = [];
 
 if (skill === "isocan-collab") {
   const suite = loadSuite();
-  const wanted = (arg("--tasks") ?? PILOT.join(",")).split(",").filter(Boolean);
+  const asked = arg("--tasks") ?? PILOT.join(",");
+  const wanted = asked === "all" ? suite.tasks.map((t) => t.id) : asked.split(",").filter(Boolean);
   const skillFile = path.join(repo, ".agents/skills/isocan-collab/SKILL.md");
   for (const id of wanted) {
     const task = suite.tasks.find((t) => t.id === id);
     if (!task) { console.error(`no golden task ${id}`); process.exit(2); }
     if (task.type === "markdown") { console.error(`${id}: a markdown task has no item to version — skipped`); continue; }
     for (const run of Array.from({ length: runs }, (_, i) => i + 1)) for (const cond of ["without", "with"]) {
+      if ((only && cond !== only) || overCap()) continue;
       const label = `${id} · ${cond}${runs > 1 ? ` · run ${run}` : ""}`;
       const { canvasId } = isoJson(["canvas", "create", `lift · ${id} · ${cond}${runs > 1 ? ` · ${run}` : ""}`]);
       const workdir = path.join(out, `${id}-${cond}${runs > 1 ? `-${run}` : ""}`);
@@ -148,6 +164,7 @@ if (skill === "isocan-collab") {
         `This is a one-shot job: when the new version is on the canvas and you have replied to the comment, stop — do not park or wait for further feedback.`;
       const before = Date.now();
       const agent = dry ? { turns: 0, tokens: 0, usd: 0, secs: 0, model: "dry-run", stop: "dry" } : runAgent(workdir, prompt, cond === "with" ? skillFile : null);
+      spent += agent.usd ?? UNREPORTED_USD;
       // Artifacts: the canvas's current version of the item, and the file.
       const snapshot = isoJson(["ls", "--canvas", canvasId]);
       const items = snapshot.items ?? snapshot;
@@ -178,6 +195,7 @@ if (skill === "sprint") {
   const withFile = path.join(out, "sprint-command.md");
   writeFileSync(withFile, commandText);
   for (const cond of ["without", "with"]) {
+    if ((only && cond !== only) || overCap()) continue;
     const { canvasId } = isoJson(["canvas", "create", `lift · sprint · ${cond}`]);
     const workdir = path.join(out, `sprint-${cond}`);
     mkdirSync(workdir, { recursive: true });
@@ -187,6 +205,7 @@ if (skill === "sprint") {
       : "A person on this canvas asked: set this canvas up for a five-day design sprint, so a team can start tomorrow morning.";
     const before = Date.now();
     const agent = dry ? { turns: 0, tokens: 0, usd: 0, secs: 0, model: "dry-run", stop: "dry" } : runAgent(workdir, prompt, cond === "with" ? withFile : null);
+    spent += agent.usd ?? UNREPORTED_USD;
     let areas = [];
     try { const a = isoJson(["area", "ls", "--canvas", canvasId]); areas = Array.isArray(a) ? a : a.areas ?? []; } catch {}
     let items = [];
@@ -239,6 +258,7 @@ lines.push(`| **costs** — mean turns | ${fmt(summary.without.meanTurns, 1)} | 
 lines.push(`| mean $ | ${fmt(summary.without.meanUsd)} | ${fmt(summary.with.meanUsd)} |`);
 lines.push(`| mean seconds | ${fmt(summary.without.meanSecs, 0)} | ${fmt(summary.with.meanSecs, 0)} |`);
 lines.push(`| model, as reported | ${summary.without.models.join(", ") || "—"} | ${summary.with.models.join(", ") || "—"} |`, "");
+if (capped) lines.push(`**Stopped at the $${maxUsd} cap**, $${spent.toFixed(2)} spent: the runs after it were never started.`, "");
 lines.push("## Every run", "");
 if (skill === "sprint") {
   lines.push("| condition | sheets | phases named | brief | pass | turns | $ | s | stop |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
@@ -250,7 +270,7 @@ if (skill === "sprint") {
   if (failed.length) lines.push("", "Checks the canvas version failed:", "", ...failed.map((f) => `- ${f}`));
 }
 const md = lines.join("\n") + "\n";
-writeFileSync(path.join(out, "lift.json"), JSON.stringify({ skill, blind, runs, model: model ?? null, maxTurns, summary, results }, null, 2));
+writeFileSync(path.join(out, "lift.json"), JSON.stringify({ skill, blind, runs, dry, model: model ?? null, maxTurns, maxUsd, spent, capped, summary, results }, null, 2));
 writeFileSync(path.join(out, "lift.md"), md);
 if (page) { mkdirSync(path.dirname(page), { recursive: true }); writeFileSync(page, md); }
 console.log(`\n${md}\nwritten to ${out}${page ? ` and ${page}` : ""}`);
