@@ -223,6 +223,13 @@ interface CorpusSummary {
   opsByAnchorOrReference: number;
   /** Attributed ops a person reversed. */
   opsUndone: number;
+  /** Every op an agent authored here, asked for or not, and how many of them
+   * stand undone. Each op is counted once, unlike `opsAttributed`, where one
+   * op can follow two asks. Undo is per-actor, so these are agents taking
+   * their own work back. Both are 0 when no agent is known here
+   * (`broadcastUnfiltered`), which means unknown, not "never undone". */
+  agentOps: number;
+  agentOpsUndone: number;
   /** Asks that opened with a slash command, by name, commonest first. */
   commands: { name: string; count: number }[];
   /** Asks by category, commonest first — the classifier's reading of every
@@ -429,6 +436,7 @@ export function buildCorpus(
   }
 
   const every = asks.flatMap((a) => a.produced);
+  const byAgents = work.filter((entry) => agents.has(entry.envelope.actor.id));
   return {
     summary: {
       asks: asks.length,
@@ -441,6 +449,8 @@ export function buildCorpus(
       opsAttributed: every.length,
       opsByAnchorOrReference: every.filter((o) => o.how !== "window").length,
       opsUndone: every.filter((o) => o.undone).length,
+      agentOps: byAgents.length,
+      agentOpsUndone: byAgents.filter((entry) => undone.has(entry.seq)).length,
       commands: [...commands]
         .map(([name, count]) => ({ name, count }))
         .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : 1)),

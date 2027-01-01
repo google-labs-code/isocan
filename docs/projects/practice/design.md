@@ -2,7 +2,7 @@
 status: partial
 since: 2026-10-02
 see: evals, personas, judge
-note: "phases 0 and 1 closed, phase 2 retired (superseded by dalmaer/practice 2.1.0 with Unison ws_7ea6df51 and the retired nightly practice page) — a nightly health page in docs/practice/ (since retired) and record checks (scripts/lib/records.mjs, status.sh, test/records.test.ts) holding research index, phase Status lines, front matter and docs/projects/README.md in agreement; phases 3–7 (queues with ages, gates, product and loop evals, prune) remain open"
+note: "phases 0 and 1 closed, phase 2 retired (superseded by dalmaer/practice 2.1.0 with Unison ws_7ea6df51 and the retired nightly practice page) — a nightly health page in docs/practice/ (since retired) and record checks (scripts/lib/records.mjs, status.sh, test/records.test.ts) holding research index, phase Status lines, front matter and docs/projects/README.md in agreement; phase 5's product-eval pages are built (scripts/product-evals.mjs) with the real nights and the paid golden week still owed; phases 3, 4, 6 and 7 (queues with ages, gates, loop evals, prune) remain open"
 ---
 
 # The practice: how isocan is built, and how that gets better

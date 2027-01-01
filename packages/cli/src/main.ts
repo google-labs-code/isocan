@@ -14671,6 +14671,10 @@ evals
         `${s.opsAttributed} ops attributed (${s.opsByAnchorOrReference} by anchor or reference, ` +
           `${s.opsAttributed - s.opsByAnchorOrReference} by window — a guess), ${s.opsUndone} later undone`,
       );
+      // Unknown is not zero: with no agent known here there is nothing to count.
+      if (!s.broadcastUnfiltered) {
+        console.log(`${s.agentOps} ops by agents, asked for or not — ${s.agentOpsUndone} undone`);
+      }
       if (s.commands.length > 0) {
         console.log(`commands: ${s.commands.map((c) => `/${c.name} ${c.count}`).join(", ")}`);
       }

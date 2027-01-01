@@ -65,6 +65,14 @@ describe("the lift harness holds the conditions equal", () => {
     expect(lift).toContain('const runs = Math.max(1, Number(arg("--runs") ?? 1));');
   });
 
+  it("stops starting runs at the dollar cap, and charges a run that reports no cost", () => {
+    expect(lift.match(/if \(\(only && cond !== only\) \|\| overCap\(\)\) continue;/g)).toHaveLength(2);
+    expect(lift.match(/spent \+= agent\.usd \?\? UNREPORTED_USD;/g)).toHaveLength(2);
+    expect(lift).toContain("if (maxUsd !== null && spent >= maxUsd) capped = true;");
+    // A cap that did not parse must refuse, not run uncapped.
+    expect(lift).toContain('argv.includes("--max-usd") && !(maxUsd > 0)');
+  });
+
   it("cleans up its scratch canvases and never touches the skills it measures", () => {
     expect(lift).toContain('iso(["canvas", "delete", canvasId, "--force"])');
     expect(lift).not.toMatch(/writeFileSync\([^)]*\.agents/);

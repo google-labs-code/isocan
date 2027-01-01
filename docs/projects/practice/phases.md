@@ -9,7 +9,7 @@ note: "the walk: the nightly practice page, records that can't disagree, issues 
 
 **2 October 2026.** Held to [design.md](design.md).
 
-**Where we are, 9 Dec 2026: phases 0 and 1 are CLOSED; phase 2 is RETIRED. Next: practice phase 3, queues with ages.**
+**Where we are, 31 Dec 2026: phases 0 and 1 are CLOSED; phase 2 is RETIRED; phase 5 is PART-DONE, its pages built and its real nights and golden week waiting on Dion. Next: practice phase 3, queues with ages.**
 
 Rules for every phase, on top of `AGENTS.md`:
 
@@ -104,7 +104,7 @@ trended on the page.
 
 ## Phase 5 — Evals of the product
 
-**Status: NOT STARTED.**
+**Status: PART-DONE, 31 December 2026.** `scripts/product-evals.mjs` writes both pages and `test/product-evals.test.ts` holds them, on synthetic data only: two nights with *was*, and a golden page from a made-up run. No real night and no real golden week has run, so the Proof has not held.
 
 **Outcome:**
 
@@ -113,7 +113,20 @@ trended on the page.
 - Grades pointed at real output.
 
 **Proof:** two nights of the corpus section with *was*, and one weekly golden
-page.
+page. Run on the machine where the canvases are:
+
+```sh
+npm run evals:corpus -- --all            # two different nights → docs/corpus/<day>.md
+npm run evals:golden -- --max-usd 25     # ⚑ spends money → docs/golden/<day>.md
+```
+
+### Trajectory
+
+- **2026-12-31** — The corpus section is its own page, `docs/corpus/`, because the nightly practice page it was to join is retired. The screens' grades sit on it, so grading reads real canvases instead of one unchanging page.
+- **2026-12-31** — The undo rate needed a new count. `opsUndone` covers only ops tied to an ask, and counts an op twice when it follows two. `evals corpus` now reports `agentOps` and `agentOpsUndone`, each op once.
+- **2026-12-31** — The weekly run asks one condition, with the skill, not both: a weekly page asks how good it is, not whether the skill helps, and that halves the price. `lift.mjs` gained `--only` and a `--max-usd` cap.
+- **2026-12-31** — Open: two real nights. Waits on Dion: which canvases may be read, whether their counts (no titles, names or words) may be committed to this public repository, and what runs it nightly on that machine.
+- **2026-12-31** — Open: ⚑ the weekly golden run. Waits on Dion's yes to recurring spend: about $20 a week, from 19 tasks at the $1.02 mean of four runs on 3 September. An estimate, not a quote.
 
 ## Phase 6 — Evals of the build loop
 

@@ -486,6 +486,42 @@ describe("attribution says how it knows", () => {
     expect(asks[0]!.produced[0]!.undone).toBe(true);
     expect(summary.opsUndone).toBe(1);
   });
+
+  it("counts every op an agent made once, asked for or not, and which stand undone", () => {
+    // Two asks anchored to one item, so `opsAttributed` counts the move twice.
+    const state = canvas({
+      items: { itm_a: item("itm_a", "Header", "2026-08-01T09:00:00.000Z") },
+      threads: {
+        t1: thread("t1", [ask], { anchorItemId: "itm_a" }),
+        t2: thread("t2", [ask], { anchorItemId: "itm_a" }),
+      },
+    });
+    const move = (itemId: string, at: string, actor = FABLE, over: Partial<LogEntry> = {}) =>
+      entry({ type: "item.move", itemId, x: 1, y: 1 }, at, actor, over);
+    const reverse = (kind: "undo" | "redo", target: LogEntry, actor = FABLE) =>
+      move("itm_b", "2026-08-01T11:00:00.000Z", actor, { cause: { kind, targetSeq: target.seq } });
+    const unasked = move("itm_b", "2026-08-01T08:00:00.000Z");
+    const redone = move("itm_b", "2026-08-01T08:01:00.000Z");
+    const byPerson = move("itm_b", "2026-08-01T08:02:00.000Z", DI);
+    const asked = move("itm_a", "2026-08-01T10:01:00.000Z");
+    const log = [
+      unasked,
+      redone,
+      byPerson,
+      asked,
+      reverse("undo", unasked),
+      reverse("undo", redone),
+      reverse("redo", redone),
+      reverse("undo", byPerson, DI),
+    ];
+    const { summary } = buildCorpus(state, log, [FABLE.id]);
+    expect(summary.opsAttributed).toBe(2);
+    expect(summary.agentOps).toBe(3);
+    expect(summary.agentOpsUndone).toBe(1);
+
+    // Nobody known to be an agent: nothing to count, and the summary says so.
+    expect(buildCorpus(state, log).summary).toMatchObject({ agentOps: 0, agentOpsUndone: 0, broadcastUnfiltered: true });
+  });
 });
 
 describe("the converge lane's landings, and whether people kept them", () => {
