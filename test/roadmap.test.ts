@@ -145,6 +145,82 @@ describe("the roadmap is derived, not written", () => {
     expect(missing, "a walk row whose link does not resolve from docs/").toEqual([]);
   });
 
+  it("shows each queue's oldest item, orders verify walks by owed_since, and lists open phases oldest-first", () => {
+    const page = readFileSync(`${repo}/docs/ROADMAP.md`, "utf8");
+    expect(page).toContain("**Queues (oldest item each):**");
+    expect(page).toMatch(/^\| Verify walks \| \d+ \| \d{4}-\d{2}-\d{2} \| \[[^\]]+\]\(verify\/[^)]+\) \|$/m);
+    expect(page).toMatch(/^\| Untriaged Loop findings \| \d+ \| \d{4}-\d{2}-\d{2} \| \[[^\]]+\]\(loop\/[^)]+\) \|$/m);
+    expect(page).toMatch(/^\| Open phases \| \d+ across \d+ projects \| \d{4}-\d{2}-\d{2} \| \[[^\]]+\]\(projects\/[^)]+\/phases\.md\) \|$/m);
+
+    // Every oldest-item link in the Queues summary must resolve from docs/.
+    const queueLinks = [
+      ...page.matchAll(/^\| (?:Verify walks|Untriaged Loop findings|Open phases) \|[^|]+\|[^|]+\| \[[^\]]+\]\(([^)]+)\) \|$/gm),
+    ].map((m) => m[1]!);
+    expect(queueLinks).toHaveLength(3);
+    for (const rel of queueLinks) {
+      expect(existsSync(path.join(repo, "docs", rel)), `missing queue link ${rel}`).toBe(true);
+    }
+
+    // Backfilled walks display `owed_since` (2026-09-02) rather than the page date (2026-10-01).
+    expect(page).toContain("| **unverified** | [Run one sprint for real](verify/2026-10-01-a-real-sprint.md)");
+    const sprintRow = page.split("\n").find((l) => l.includes("verify/2026-10-01-a-real-sprint.md") && l.startsWith("| **unverified**"));
+    expect(sprintRow).toContain("| 2026-09-02 |");
+
+    // Verify walks under `What needs a person` are ordered oldest `owed_since` first (among unverified rows).
+    const unverifiedDates = [
+      ...page.matchAll(/^\| \*\*unverified\*\* \|[^|]+\| (\d{4}-\d{2}-\d{2}) \|/gm),
+    ].map((m) => m[1]!);
+    expect(unverifiedDates.length).toBeGreaterThan(0);
+    expect(unverifiedDates).toEqual([...unverifiedDates].sort());
+
+    // Open phases section exists, links every project's phases.md, and sorts oldest-first.
+    expect(page).toMatch(/^## Open phases, oldest first <sub>\d+<\/sub>$/m);
+    const phaseRows = [...page.matchAll(/^\| \d+ \| \[[^\]]+\]\((projects\/[^)]+\/phases\.md)\) \| (\d{4}-\d{2}-\d{2}) \|/gm)];
+    expect(phaseRows.length).toBeGreaterThan(0);
+    for (const [, rel] of phaseRows) {
+      expect(existsSync(path.join(repo, "docs", rel!)), `missing phases link ${rel}`).toBe(true);
+    }
+    const phaseDates = phaseRows.map((m) => m[2]!);
+    expect(phaseDates).toEqual([...phaseDates].sort());
+  });
+
+  it("stays current when only the clock moves (lessons.md #49)", () => {
+    const clock = `const RealDate = Date;
+      globalThis.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : ["2040-01-01T00:00:00Z"])); }
+        static now() { return new RealDate("2040-01-01T00:00:00Z").getTime(); }
+      };`;
+    const out = execFileSync(
+      process.execPath,
+      ["--import", `data:text/javascript,${encodeURIComponent(clock)}`, `${repo}/scripts/roadmap.mjs`, "--check"],
+      { cwd: repo, encoding: "utf8", timeout: 60_000 },
+    );
+    expect(out).toContain("is current");
+  }, 120_000);
+
+  it("computes live queue ages and stale phases via --queues without touching ROADMAP.md", () => {
+    const before = readFileSync(`${repo}/docs/ROADMAP.md`, "utf8");
+    const raw = execFileSync("node", [`${repo}/scripts/roadmap.mjs`, "--queues", "--day", "2026-12-31", "--json"], {
+      cwd: repo,
+      encoding: "utf8",
+      timeout: 60_000,
+    });
+    expect(readFileSync(`${repo}/docs/ROADMAP.md`, "utf8")).toBe(before);
+    const data = JSON.parse(raw);
+    expect(data.day).toBe("2026-12-31");
+    expect(data.verify.count).toBeGreaterThan(0);
+    expect(data.verify.oldestDate).toBe("2026-09-02");
+    expect(data.verify.oldestAgeDays).toBe(120);
+    expect(data.verify.oldestItem.path).toBe("docs/verify/2026-10-01-a-real-sprint.md");
+    expect(data.loop.count).toBeGreaterThan(0);
+    expect(data.loop.oldestDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(data.loop.oldestAgeDays).toBeGreaterThan(0);
+    expect(data.phases.openCount).toBeGreaterThan(0);
+    expect(data.phases.staleCount).toBeGreaterThan(0);
+    expect(data.phases.oldestDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(data.phases.oldestAgeDays).toBeGreaterThan(14);
+  }, 120_000);
+
   it("a publish leaves the file alone — it runs detached, where a rewrite could stop a rebase", () => {
     const before = readFileSync(`${repo}/docs/ROADMAP.md`, "utf8");
     execFileSync("node", [`${repo}/scripts/roadmap.mjs`, "--publish", "--dry-run"], { cwd: repo, encoding: "utf8", timeout: 60_000 });

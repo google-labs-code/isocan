@@ -170,6 +170,9 @@ interface VerifyStatus {
   status: VerifyState;
   /** When the status was last true. */
   since?: string;
+  /** When the human verification debt actually began (`YYYY-MM-DD`), when
+   *  earlier than `since` (the day the walk page was written). */
+  owed_since?: string;
   /** What the person needs in hand: a microphone, a phone, three people. */
   needs?: string;
   /** What has never been exercised, in one line. */
@@ -188,6 +191,7 @@ export function verifyStatus(text: string): VerifyStatus {
   return {
     status: isVerifyState(raw) ? raw : "unverified",
     ...(kv.get("since") ? { since: kv.get("since")! } : {}),
+    ...(kv.get("owed_since") ? { owed_since: kv.get("owed_since")! } : {}),
     ...(kv.get("needs") ? { needs: kv.get("needs")! } : {}),
     ...(kv.get("never") ? { never: kv.get("never")! } : {}),
     ...issueOf(kv),
@@ -200,6 +204,13 @@ export function verifyProblems(walk: VerifyStatus): string[] {
   if (!walk.never) out.push("no `never:` — say what has never been exercised");
   if (!walk.needs) out.push("no `needs:` — say what the person needs in hand before they start");
   if (!walk.since) out.push("a status with no date is a status nobody can age");
+  if (walk.owed_since) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(walk.owed_since)) {
+      out.push("`owed_since:` must be YYYY-MM-DD — a date nobody can age");
+    } else if (walk.since && /^\d{4}-\d{2}-\d{2}$/.test(walk.since) && walk.owed_since > walk.since) {
+      out.push(`\`owed_since:\` (${walk.owed_since}) cannot be later than \`since:\` (${walk.since})`);
+    }
+  }
   if (walk.status === "broken" && !walk.issue) out.push("broken with no issue — a walk that found something links the bug");
   return out;
 }

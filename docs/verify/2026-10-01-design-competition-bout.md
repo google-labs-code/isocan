@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-01
+owed_since: 2026-09-13
 issue: 257
 never: "whether a designer pack makes an agent's work recognisably that designer's — design-competition phase 0, owed since 13 Sep"
 needs: "three people who know the Kare, Rams and Linear packs, about forty minutes each; someone (or an agent) to run three bouts beforehand"

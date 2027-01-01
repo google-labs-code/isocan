@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-01
+owed_since: 2026-09-13
 issue: 261
 never: "a whole design competition with real model-built entries — picked from the Chat, fought, voted from two browsers, the winner taken — on dev.isocan.io; design-competition phases 3–5.5, owed since 13 Sep"
 needs: "two people in two browsers, a laptop with the released CLI parked against dev.isocan.io, about forty minutes and some model spend"

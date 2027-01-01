@@ -36,9 +36,11 @@ it" into either `works` or an issue.
 
 ## Status words
 
-Each walk says its own status in front matter — `status`, `since`, `never`
-(what has never been exercised), `needs` (what the person needs in hand) and,
-when it has one, `issue`:
+Each walk says its own status in front matter — `status`, `since` (when the
+status or page was written), optional `owed_since` (`YYYY-MM-DD`, when the
+verification debt actually began if earlier than `since`; defaults to `since`),
+`never` (what has never been exercised), `needs` (what the person needs in hand)
+and, when it has one, `issue`:
 
 - `unverified` — built, shipped, nobody has run it.
 - `works` — somebody ran it, on a date, and it did what the page said.

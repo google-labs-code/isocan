@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-11-21
+owed_since: 2026-11-20
 never: Whether the Open Stitch shell (TopNav project tabs, HomeInbox, Hide-UI, calibrated sizing, and make-room feel) holds up in a real desktop browser, whether private memory pointers stay locked to collaborators and transition cleanly to Forgotten across two real browser profiles, and whether physical microphone voice choreography and co-listening feel natural with real speakers.
 needs: A desktop browser with a second browser profile (or incognito window) for two-user privacy checks, a physical microphone and speakers, a local isocan daemon on main with a Gemini key configured (`isocan keys set gemini`), and twenty-five minutes.
 ---

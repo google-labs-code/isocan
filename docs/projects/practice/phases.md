@@ -9,7 +9,7 @@ note: "the walk: the nightly practice page, records that can't disagree, issues 
 
 **2 October 2026.** Held to [design.md](design.md).
 
-**Where we are, 9 Dec 2026: phases 0 and 1 are CLOSED; phase 2 is RETIRED. Next: practice phase 3, queues with ages.**
+**Where we are, 31 Dec 2026: phases 0, 1 and 3 are CLOSED; phase 2 is RETIRED. Next: practice phase 4, gates that tell the truth.**
 
 Rules for every phase, on top of `AGENTS.md`:
 
@@ -77,13 +77,18 @@ page as Dion's.
 
 ## Phase 3 — Queues with ages
 
-**Status: NOT STARTED.**
+**Status: CLOSED, 31 December 2026.** `verifyStatus` and `verifyProblems` (`packages/core/src/docstatus.ts`) now read and validate `owed_since` on verify walks; backfilled `owed_since` on eight walks whose debt predated their page and added the missing walks for `design-lint` phase 5, `design-partner` phase 7, `hosted-sharing` phase 2, `first-minute` phase 6, and `judge` phases 1–2 (`docs/verify/2026-12-31-*.md`). `checkPartDoneWalks` (`scripts/lib/records.mjs`) guards that PART-DONE phases needing a person have a walk and no phases.md verify link dangles. Because the nightly `docs/practice/` health page was retired when leaving Plates (#621), `docs/ROADMAP.md` (via `scripts/lib/queues.mjs` and `scripts/roadmap.mjs`) now carries the live Queues summary table with each queue's oldest item (verify walks ordered by `owed_since`, untriaged Loop findings, and open phases oldest-first) using static dates (`lessons.md` #49), while `node scripts/roadmap.mjs --queues [--day YYYY-MM-DD] [--json]` computes live day ages and > 14-day stale phase counts. Proved by `packages/core/test/docstatus.test.ts`, `test/records.test.ts`, and `test/roadmap.test.ts` (including clock-advance-to-2040).
 
 **Outcome:** `owed_since` on verify walks. A PART-DONE phase that needs a
 person has a walk. Loop triage age and stale phases appear on the page and
 on ROADMAP.
 
 **Proof:** roadmap tests. The page shows each queue's oldest item.
+
+### Trajectory
+
+- **2026-12-31** — Unison practice adoption (#621/#1098) retired the nightly `docs/practice/` page, not `docs/verify/`, `docs/loop/`, or `docs/ROADMAP.md`, so `ROADMAP.md` holds the static oldest-item summary and `scripts/roadmap.mjs --queues` computes live day ages per `lessons.md` #49.
+- **2026-12-31** — Phase freshness reads the latest calendar date written in `phases.md` (falling back to primary `since:`) rather than `git log -1` so squash-merges and unrelated commits never break `roadmap.mjs --check`.
 
 ## Phase 4 — Gates that tell the truth
 

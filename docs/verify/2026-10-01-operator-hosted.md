@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-01
+owed_since: 2026-09-12
 issue: 77
 never: "the operator's six acts — look, take down, purge, end, revoke, refuse — done by a real operator on dev.isocan.io; operator phases 1–6, built 12–13 Sep and only proved locally"
 needs: "an operator email on dev's ISOCAN_OPERATORS, a second owner account, a third browser profile, the owner's phone and laptop, and two networks — about two hours"
