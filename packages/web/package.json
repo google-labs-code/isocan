@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "node --disable-warning=ExperimentalWarning ../../scripts/web-build.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

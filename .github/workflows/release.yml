@@ -116,6 +116,9 @@ jobs:
         with:
           stage: checks
       - run: npm run typecheck
+      # `pr.yml` has always linted; this file did not, so a commit pushed
+      # straight to main was never linted at all (practice phase 4).
+      - run: npm run lint
       # The graders grade themselves. `--selftest` runs every check in
       # scripts/grade.mjs against a page built to break all of them and fails
       # if any stays silent — which is exactly how that file shipped its first

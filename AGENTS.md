@@ -364,7 +364,8 @@ opinion about anything.
   default for the loop and the wrong thing to push on. Three times in one week
   a green subset hid a real failure here — every time in a file the change did
   not name, every time found by the whole suite after the push. A subset is
-  never the gate.
+  never the gate. `npm run hooks -- --deep` makes git run it before every push
+  from this clone (`--no-deep` stops it).
 - `npm run test:ci` is what both workflows run: the deep lane plus every
   anti-skip switch, so no suite in it can decide at runtime that it cannot run.
   It needs a 21+ JRE for the Firestore emulator and a built `packages/web/dist`

@@ -39,9 +39,47 @@ for pair in "docs/ROADMAP.md:scripts/roadmap.mjs"; do
   fi
 done
 
-[ -z "$stale" ] && exit 0
+if [ -n "$stale" ]; then
+  echo "isocan: a generated doc is out of date — regenerate before pushing:" >&2
+  for gen in $stale; do echo "  node $gen" >&2; done
+  echo "  (then amend or commit the result; \`git push --no-verify\` to skip)" >&2
+  exit 1
+fi
 
-echo "isocan: a generated doc is out of date — regenerate before pushing:" >&2
-for gen in $stale; do echo "  node $gen" >&2; done
-echo "  (then amend or commit the result; \`git push --no-verify\` to skip)" >&2
+# **The whole suite, for whoever asked for it** (practice phase 4).
+#
+# AGENTS.md says to run `npm run test:deep` before a push, and three times in
+# one week a green subset hid a real failure. Opt in with
+# `npm run hooks -- --deep`; it takes minutes, so nobody gets it by surprise.
+[ "$(git config --type=bool --get isocan.pushDeep 2>/dev/null)" = true ] || exit 0
+
+# The suite reads the working tree, and a push sends commits. When those differ
+# a green run is about something nobody is pushing: keys phase 2 went red on
+# main because half its files were never staged. So it refuses instead.
+head=$(git rev-parse HEAD)
+pushing=""
+while read -r _ref sha _rest; do
+  case "$sha" in *[!0]*) ;; *) continue ;; esac # deleting a ref pushes nothing
+  pushing=1
+  if [ "$(git rev-parse "$sha^{commit}" 2>/dev/null)" != "$head" ]; then
+    echo "isocan: this pushes a commit that is not checked out, so the suite cannot test it here." >&2
+    echo "  Check it out first, or \`git push --no-verify\` to skip." >&2
+    exit 1
+  fi
+done
+[ -n "$pushing" ] || exit 0
+if [ -n "$(git status --porcelain)" ]; then
+  echo "isocan: uncommitted changes, so the suite would not test what this pushes:" >&2
+  git status --short >&2
+  echo "  Commit or set them aside first, or \`git push --no-verify\` to skip." >&2
+  exit 1
+fi
+
+# Git hands a hook its own GIT_DIR, and a test that builds a fixture repository
+# would then write to this one.
+# shellcheck disable=SC2046
+unset $(git rev-parse --local-env-vars)
+echo "isocan: running npm run test:deep before this push (\`npm run hooks -- --no-deep\` turns this off)" >&2
+cd "$root" && npm run test:deep </dev/null >&2 && exit 0
+echo "isocan: test:deep failed, so nothing was pushed. \`git push --no-verify\` skips it." >&2
 exit 1

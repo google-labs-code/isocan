@@ -19,6 +19,7 @@ node_modules
 
 # Build artifacts — rebuilt inside the image, never imported into it.
 packages/web/dist
+packages/web/dist.lock
 dist
 **/*.tsbuildinfo
 coverage

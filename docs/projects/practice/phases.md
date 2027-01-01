@@ -9,7 +9,7 @@ note: "the walk: the nightly practice page, records that can't disagree, issues 
 
 **2 October 2026.** Held to [design.md](design.md).
 
-**Where we are, 9 Dec 2026: phases 0 and 1 are CLOSED; phase 2 is RETIRED. Next: practice phase 3, queues with ages.**
+**Where we are, 31 Dec 2026: phases 0, 1 and 4 are CLOSED; phase 2 is RETIRED. Next: practice phase 3, queues with ages.**
 
 Rules for every phase, on top of `AGENTS.md`:
 
@@ -87,7 +87,7 @@ on ROADMAP.
 
 ## Phase 4 — Gates that tell the truth
 
-**Status: NOT STARTED.**
+**Status: CLOSED, 31 December 2026.** The export ratchets, the dead-link count and six file-listing guards read tracked and new files alike (`test/untracked-ratchet.test.ts`). `release.yml` lints main, so `green` waits on it. `npm run hooks -- --deep` makes `pre-push` run `test:deep`, and refuse when the working tree is not what is being pushed (`test/pre-push.test.ts`). `npm run build` takes a lock on `packages/web/dist` (`scripts/web-build.mjs`, `test/build-lock.test.ts`). The review queue ages by HEAD's commit date. The bundle headroom decision was Dion's on 5 October 2026: measured entry plus 5,000 bytes, recorded in `scripts/bundle-ceiling.mjs`. Red main is trended weekly in [`docs/practice/red-main.md`](../../practice/red-main.md), written by `npm run red-main`. Smoke journeys before `green` are not built: they were conditional on Dion agreeing, and no answer is recorded.
 
 **Outcome:**
 
@@ -101,6 +101,12 @@ on ROADMAP.
 
 **Proof:** a ratchet test that adds an untracked fixture. The red-main rate is
 trended on the page.
+
+### Trajectory
+
+- **2026-12-31** — Adopting Unison retired the nightly page, not the gates, so this phase was built rather than retired. "The page" in its Proof is now `docs/practice/red-main.md`, one file with one row per week. Nothing schedules it: somebody runs `npm run red-main`.
+- **2026-12-31** — The first reading: 0 of the last 40 decided runs were red, against 12 of the 40 before. The audit's figure was 4 of 40.
+- **2026-12-31** — The dist lock is an exclusive SQLite transaction, not a pid file. The operating system drops it when a build is killed, so there is never a stale lock to judge.
 
 ## Phase 5 — Evals of the product
 

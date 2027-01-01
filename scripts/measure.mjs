@@ -27,7 +27,7 @@
  * selftest breaks it and checks the number moves.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,7 +35,8 @@ import { CEILING } from "./bundle-ceiling.mjs";
 import { operationMembers } from "./isomorphism.mjs";
 import { NO_READING, NO_READING_PREFIX } from "./lib/reading.mjs";
 
-const repo = fileURLToPath(new URL("..", import.meta.url));
+/** This checkout, or the tree `ISOCAN_REPO_ROOT` names — how `test/untracked-ratchet.test.ts` measures a fixture. */
+const repo = process.env.ISOCAN_REPO_ROOT ?? fileURLToPath(new URL("..", import.meta.url));
 /**
  * **The buffer is large because a full answer is not a broken instrument.**
  *
@@ -120,6 +121,19 @@ const run = (cmd, args, opts = {}) =>
     maxBuffer: 64 * 1024 * 1024,
     ...opts,
   });
+
+/**
+ * **The files in the tree as it stands**, tracked or new, under `pathspecs`.
+ *
+ * Plain `git ls-files` answers from the index, so a builder's ratchet read one
+ * number before `git add` and another after it, and the new export only counted
+ * once it was staged (practice phase 4). `--others --exclude-standard` adds
+ * what is new and not ignored; the `lstat` drops what the index still names
+ * but the tree has deleted, and symlinks, which are second names for a file.
+ */
+const treeFiles = (...pathspecs) => [
+  ...new Set(run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...pathspecs]).split("\0")),
+].filter((f) => f && lstatSync(path.join(repo, f), { throwIfNoEntry: false })?.isFile());
 
 /**
  * Each metric: what it counts, how, and — for the selftest — a mutation that
@@ -735,14 +749,10 @@ function entryChunk() {
  *   node scripts/measure.mjs unused-exports --names
  */
 function scanExports(names = false) {
-  const list = (glob) =>
-    execFileSync("git", ["ls-files", ...glob], { cwd: repo, encoding: "utf8" })
-      .split("\n")
-      .filter(Boolean);
-  const sources = list(["packages/core/src", "packages/server/src", "packages/web/src/lib"]).filter(
+  const sources = treeFiles("packages/core/src", "packages/server/src", "packages/web/src/lib").filter(
     (f) => /\.tsx?$/.test(f) && !f.endsWith("index.ts"),
   );
-  const everywhere = list(["packages", "test", "scripts"]).filter((f) => /\.(tsx?|mjs)$/.test(f));
+  const everywhere = treeFiles("packages", "test", "scripts").filter((f) => /\.(tsx?|mjs)$/.test(f));
   const bodies = new Map(everywhere.map((f) => [f, readFileSync(path.join(repo, f), "utf8")]));
 
   let unused = 0;
@@ -793,16 +803,10 @@ function scanExports(names = false) {
  *   a relative link read through one resolves from the wrong directory.
  */
 function deadDocLinks() {
-  const tracked = execFileSync("git", ["ls-files", "-s", "--", "*.md"], { cwd: repo, encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean)
-    // Mode 120000 is a symlink.
-    .filter((line) => !line.startsWith("120000"))
-    .map((line) => line.split("\t")[1])
-    .filter((f) => !f.startsWith("test/fixtures/"));
-  const everything = execFileSync("git", ["ls-files"], { cwd: repo, encoding: "utf8" }).split("\n").filter(Boolean);
+  const pages = treeFiles("*.md").filter((f) => !f.startsWith("test/fixtures/"));
+  const everything = treeFiles();
   /**
-   * Where a moved file might be now: the tracked paths sharing the LONGEST
+   * Where a moved file might be now: the paths sharing the LONGEST
    * tail with the dead target. `grades/README.md` should find
    * `docs/grades/README.md` and not every README in the tree, so the tail is
    * tried whole first and shortened a segment at a time.
@@ -817,9 +821,8 @@ function deadDocLinks() {
     return [];
   };
   const dead = [];
-  for (const file of tracked) {
+  for (const file of pages) {
     const abs = path.join(repo, file);
-    if (!existsSync(abs)) continue;
     const text = readFileSync(abs, "utf8")
       .replace(/```[\s\S]*?```/g, "")
       .replace(/`[^`\n]*`/g, "");

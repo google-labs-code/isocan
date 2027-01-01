@@ -81,6 +81,8 @@ out
 # Nuxt.js build / generate output
 .nuxt
 dist
+# Held while the web app builds (scripts/web-build.mjs); empty, and safe to leave.
+packages/web/dist.lock
 .output
 
 # Gatsby files

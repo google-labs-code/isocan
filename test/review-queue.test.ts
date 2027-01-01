@@ -15,11 +15,11 @@
  */
 
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error — a .mjs script with no types, imported for its parser on
 // purpose: a second copy of "what `unanswered` means" is the thing this guard
 // exists to prevent one level up.
-import { ANSWER_DAYS, REPEAT_FROM, WORSE_BY, askedAgain, findUnanswered, findingKey, reviewPages, trustRows } from "../scripts/reviews.mjs";
+import { ANSWER_DAYS, REPEAT_FROM, WORSE_BY, askedAgain, findUnanswered, findingKey, reviewPages, treeDate, trustRows } from "../scripts/reviews.mjs";
 
 /**
  * **The queue can fail.**
@@ -100,6 +100,18 @@ describe("no finding sits unanswered", () => {
     // unanswered" sends a person to grep, which is the friction that turns a
     // guard into something people disable.
     expect(late[0].what).toContain("past 1");
+  });
+
+  it("ages by the commit, so a tree nobody touched never turns red", () => {
+    const filed = treeDate().toISOString().slice(0, 10);
+    vi.useFakeTimers({ now: new Date("2040-01-01T00:00:00Z"), toFake: ["Date"] });
+    try {
+      expect(findUnanswered(page(filed, "unanswered"))).toEqual([]);
+      // And the bound still bites: the same finding, filed long before HEAD.
+      expect(findUnanswered(page("2026-09-01", "unanswered"))).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("leaves tonight's run alone", () => {
