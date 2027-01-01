@@ -24,7 +24,8 @@
  * browser: chrome holds its size (the caller counter-scales).
  *
  * **Where each thing sits, and why there.** The item's own facts ride the TOP
- * edge — its name at the left, its version count INSET at the right. What
+ * edge in one floating title row — its kind icon, its name, and its version
+ * count beside the name, with any working-agent chip at the far right end. What
  * people wore on it (the marks) sits under the bottom-left. What people SAID
  * about it hangs off the top-right CORNER, outside the item entirely, which
  * is where `anchorOffset` in core puts an anchored thread and why that
@@ -39,13 +40,11 @@
  * Outside the top-right corner they touch nothing: not the title, not the
  * content, not the marks.
  *
- * It is also what let the badge stop moving. The badge used to live at the
- * bottom-right and YIELD that corner to any pin dropped near it — a rule with
- * a real cost (a count that is somewhere else on some items is a count you
- * hunt for) paid because pins and the badge wanted one corner. They no longer
- * do, and not by luck: the badge is INSET 14px along the top edge while a
- * corner pin is nudged OUTSIDE it, so they share an end of one edge without
- * sharing any pixels. `badgeCorner` is gone rather than merely unused.
+ * Moving the version count into the title row beside the name deletes the
+ * corner-handle collision altogether: the row already sits 6 screen px above
+ * the card's top edge (clearing all four resize handles at every zoom) and
+ * counter-scales as one run, while `titleRow` below budgets the badge's width
+ * so it yields to the name rather than overlapping it.
  */
 import type { CSSProperties } from "react";
 import { holdsAtZoom, isTextItem, KIND_MARK_MIN, textDrawSize, textIsLegible, textMarkSize, TEXT_MARK_MAX, TEXT_MARK_RATIO, type Item } from "@isocan/core";
@@ -212,6 +211,17 @@ export const ROW_END_ROOM = 26;
  * happened once, to the star that used to sit at that far end.
  */
 export const ICON_ROOM = 19;
+/**
+ * Screen pixels the version count pill keeps beside the name — measured on the
+ * rendered row (`×3` is 27.3px, double-digit `×12` is 31.4px at 10px bold +
+ * `3px 7px` padding) plus `.chrome-left`'s 6px gap (= 37.4px), rounded up to
+ * 40 so a two-digit count never tips a row the budget said fits.
+ *
+ * Budgeted here for the exact reason `ICON_ROOM` is: anything inside
+ * `.chrome-left` that is not subtracted gets squeezed into the name or pushes
+ * the run into the work chip at the row's far end.
+ */
+export const VERSION_ROOM = 40;
 /** Under this many screen pixels a name says nothing, so it is not shown. */
 export const MIN_NAME_ROOM = 48;
 /**
@@ -236,6 +246,7 @@ export const CHROME_INSET = 0;
 interface TitleRow {
   icon: boolean;
   name: boolean;
+  version: boolean;
   /** Screen pixels the name may claim. Meaningless when `name` is false. */
   nameRoom: number;
 }
@@ -251,36 +262,50 @@ interface TitleRow {
  * width where a name says anything the name is DROPPED rather than squeezed:
  * "H…" is a smudge.
  *
- * **The icon yields to the name, and then outlives it.** Three sizes, and the
- * order is the point:
+ * **The icon yields first, then the version count yields to the name, and the
+ * icon outlives the name.** Four rungs (three on a single-version item), and
+ * the order is the point:
  *
- * 1. Room for everything — icon, name, and the row's far end.
- * 2. Not enough for all three: the ICON goes first. Of the two, the name is
- *    the more specific answer — "which one is this" beats "what kind is this"
- *    — so the kind mark must never be the reason a name disappeared. This is
- *    also what keeps the name's threshold exactly where it was before the
- *    glyph existed, rather than 3 points of zoom worse.
- * 3. Not enough for a name either: the name goes, and the icon comes BACK.
+ * 1. Room for everything — icon, name, version count (when multi-version), and
+ *    the row's far end.
+ * 2. Tighter on a multi-version item: the ICON goes first, keeping name +
+ *    version count. The version pill is an interactive control carrying a count
+ *    the card face cannot tell you, while the kind icon is decorative.
+ * 3. Tighter still: the VERSION COUNT yields to the name (and on a 1-version
+ *    item, the icon yields here). "Which one is this" beats "how many versions"
+ *    — the 0.5D stack plies behind the card still say it is a stack, and `S`
+ *    still fans them out — so adding the version badge to the title row never
+ *    makes a name disappear earlier than it did without one.
+ * 4. Not enough for a name either: the name goes, and the icon comes BACK.
  *    A shape still reads at a size where text does not. This band used to
  *    show a bare star and nothing else, which said the least of any state
  *    the row has ever had: that an item exists, which you could already see.
  */
-export function titleRow(width: number, scale: number): TitleRow {
+export function titleRow(width: number, scale: number, hasVersions = false): TitleRow {
   const available = width * scale - ROW_END_ROOM - CHROME_INSET * 2;
-  const withIcon = available - ICON_ROOM;
-  if (withIcon >= MIN_NAME_ROOM) return { icon: true, name: true, nameRoom: withIcon };
-  if (available >= MIN_NAME_ROOM) return { icon: false, name: true, nameRoom: available };
-  return { icon: available >= ICON_ROOM, name: false, nameRoom: available };
+  const versionRoom = hasVersions ? VERSION_ROOM : 0;
+  const withBoth = available - ICON_ROOM - versionRoom;
+  if (withBoth >= MIN_NAME_ROOM) {
+    return { icon: true, name: true, version: hasVersions, nameRoom: withBoth };
+  }
+  const withVersion = available - versionRoom;
+  if (hasVersions && withVersion >= MIN_NAME_ROOM) {
+    return { icon: false, name: true, version: true, nameRoom: withVersion };
+  }
+  if (available >= MIN_NAME_ROOM) {
+    return { icon: false, name: true, version: false, nameRoom: available };
+  }
+  return { icon: available >= ICON_ROOM, name: false, version: false, nameRoom: available };
 }
 
 /** Screen pixels available to an item's name — see `titleRow`. */
-export function nameRoom(width: number, scale: number): number {
-  return titleRow(width, scale).nameRoom;
+export function nameRoom(width: number, scale: number, hasVersions = false): number {
+  return titleRow(width, scale, hasVersions).nameRoom;
 }
 
 /** Is there enough room to say the name at all? */
-export function nameFits(width: number, scale: number): boolean {
-  return titleRow(width, scale).name;
+export function nameFits(width: number, scale: number, hasVersions = false): boolean {
+  return titleRow(width, scale, hasVersions).name;
 }
 
 /**
@@ -362,9 +387,11 @@ export const Z_SPELL = 16;
 export const Z_MARK = 32;
 /** Bit: a group's or an area's members are too small to read (`textIsLegible` of their median type size, `memberPx`), so its Semantic Zoom summary card shows. */
 export const Z_GIST = 64;
+/** Bit: `titleRow(...).version` — the version count keeps its place beside the name. */
+export const Z_VERSION = 128;
 /** The decisions above for one item at one zoom, each rule handed its last answer in `held`. `memberPx` is only ever handed over by Semantic Zoom's chunk, for a group or an area it has a summary for. */
 export function zoomDecisions(item: Item, width: number, height: number, scale: number, held: ZoomHeld, memberPx?: number): number {
-  const row = titleRow(width, scale);
+  const row = titleRow(width, scale, (item.versions?.length ?? 0) > 1);
   const legible = !isTextItem(item) || textIsLegible(textDrawSize(item), scale, held.t);
   return (
     (hasRoomForChrome(width, height, scale, held.r) ? Z_ROOMY : 0) |
@@ -373,7 +400,8 @@ export function zoomDecisions(item: Item, width: number, height: number, scale: 
     (legible ? Z_LEGIBLE : 0) |
     (underRowSpellsItOut(width, scale, Object.keys(item.reactions ?? {}).length, held.s) ? Z_SPELL : 0) |
     (textMarkSize(width, height, scale) >= KIND_MARK_MIN ? Z_MARK : 0) |
-    (memberPx && !textIsLegible(memberPx, scale, held.g) ? Z_GIST : 0)
+    (memberPx && !textIsLegible(memberPx, scale, held.g) ? Z_GIST : 0) |
+    (row.version ? Z_VERSION : 0)
   );
 }
 
@@ -383,7 +411,14 @@ export const COUNTER_SCALED_CSS: CSSProperties = { transform: "scale(calc(1 / va
 export const UNDER_ROW_CSS: CSSProperties = { ...COUNTER_SCALED_CSS, width: "calc(var(--w) * var(--scale) * 1px)" };
 /** `textMarkSize(w, h, scale) / scale`: the mark's screen size, clamped, in world units. */
 export const TEXT_MARK_CSS = `calc(clamp(1px, min(var(--w), var(--h)) * var(--scale) * ${TEXT_MARK_RATIO}px, ${TEXT_MARK_MAX}px) / var(--scale))`;
-/** `titleRow(...).nameRoom`: the screen width left for the name after the star, the inset and — when both show — the icon. */
-export function nameRoomCss(row: { icon: boolean; name: boolean }): string {
-  return `calc(var(--w) * var(--scale) * 1px - ${ROW_END_ROOM + CHROME_INSET * 2 + (row.icon && row.name ? ICON_ROOM : 0)}px)`;
+/** Screen width `.chrome-left` may claim before the title row's far end (icon + name + version pill together). */
+export const CHROME_LEFT_ROOM_CSS = `calc(var(--w) * var(--scale) * 1px - ${ROW_END_ROOM + CHROME_INSET * 2}px)`;
+/** `titleRow(...).nameRoom`: the screen width left for the name after the far end, the inset, and whichever of the icon and version count are shown. */
+export function nameRoomCss(row: { icon: boolean; name: boolean; version?: boolean }): string {
+  return `calc(var(--w) * var(--scale) * 1px - ${
+    ROW_END_ROOM +
+    CHROME_INSET * 2 +
+    (row.icon && row.name ? ICON_ROOM : 0) +
+    (row.version && row.name ? VERSION_ROOM : 0)
+  }px)`;
 }

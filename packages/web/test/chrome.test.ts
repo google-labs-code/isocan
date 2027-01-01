@@ -21,6 +21,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   CHROME_INSET,
+  CHROME_LEFT_ROOM_CSS,
   FULL_LABEL_ROOM,
   ICON_ROOM,
   MARK_ROOM,
@@ -28,6 +29,7 @@ import {
   PIN_NUDGE,
   ROW_END_ROOM,
   UNDER_ROW_PAD,
+  VERSION_ROOM,
   hasRoomForChrome,
   nameFits,
   nameRoom,
@@ -342,8 +344,124 @@ describe("what a card says as it shrinks", () => {
   it("shows all three the moment there is room for all three", () => {
     const scale = (MIN_NAME_ROOM + ROW_END_ROOM + ICON_ROOM + CHROME_INSET * 2) / WIDTH;
     const row = titleRow(WIDTH, scale);
-    expect(row).toMatchObject({ icon: true, name: true });
+    expect(row).toMatchObject({ icon: true, name: true, version: false });
     expect(row.nameRoom).toBeCloseTo(MIN_NAME_ROOM, 6);
+  });
+});
+
+/**
+ * **The version count yields to the name, and the icon yields to both**
+ * (ui-refresh phase 5).
+ *
+ * Moving the version pill beside the name puts a third item in `.chrome-left`.
+ * Four rungs on a multi-version item, monotonic as the card grows on screen:
+ *   1. Very small (`available < MIN_NAME_ROOM`): icon only (shape reads when text doesn't).
+ *   2. Tight (`MIN_NAME_ROOM <= available < MIN_NAME_ROOM + VERSION_ROOM`): name alone.
+ *      The version badge NEVER makes a name disappear earlier than on a 1-version item.
+ *   3. Medium (`MIN_NAME_ROOM + VERSION_ROOM <= available < MIN_NAME_ROOM + VERSION_ROOM + ICON_ROOM`):
+ *      name + version badge (the decorative icon yields before the interactive count).
+ *   4. Roomy (`available >= MIN_NAME_ROOM + VERSION_ROOM + ICON_ROOM`): icon + name + version.
+ */
+describe("the version count in the title row's yield ladder", () => {
+  const WIDTH = 480;
+  const SCALES = [0.05, 0.1, 0.13, 0.16, 0.2, 0.25, 0.3, 0.5, 1, 2];
+  const WIDTHS = [60, 100, 140, 200, 480, 1200];
+
+  it("brackets VERSION_ROOM to hold a double-digit count plus gap", () => {
+    // Measured: `×3` is ~28px, `×12` is ~34px, plus 6px `.chrome-left` gap.
+    expect(VERSION_ROOM).toBeGreaterThanOrEqual(34);
+    expect(VERSION_ROOM).toBeLessThan(64);
+  });
+
+  it("never shows a version slot on a single-version item", () => {
+    for (const scale of SCALES) {
+      for (const width of WIDTHS) {
+        expect(titleRow(width, scale, false).version).toBe(false);
+      }
+    }
+  });
+
+  it("walks the four rungs in order on a multi-version item", () => {
+    const at = (available: number) => titleRow(available + ROW_END_ROOM + CHROME_INSET * 2, 1, true);
+    // Rung 1: below MIN_NAME_ROOM -> icon only, no name, no version
+    expect(at(ICON_ROOM)).toMatchObject({ icon: true, name: false, version: false });
+    // Rung 2: MIN_NAME_ROOM -> name only, version yielded
+    expect(at(MIN_NAME_ROOM)).toMatchObject({ icon: false, name: true, version: false });
+    expect(at(MIN_NAME_ROOM).nameRoom).toBeCloseTo(MIN_NAME_ROOM, 6);
+    // Rung 3: MIN_NAME_ROOM + VERSION_ROOM -> name + version, icon yielded
+    expect(at(MIN_NAME_ROOM + VERSION_ROOM)).toMatchObject({ icon: false, name: true, version: true });
+    expect(at(MIN_NAME_ROOM + VERSION_ROOM).nameRoom).toBeCloseTo(MIN_NAME_ROOM, 6);
+    // Rung 4: MIN_NAME_ROOM + VERSION_ROOM + ICON_ROOM -> all three
+    expect(at(MIN_NAME_ROOM + VERSION_ROOM + ICON_ROOM)).toMatchObject({
+      icon: true,
+      name: true,
+      version: true,
+    });
+    expect(at(MIN_NAME_ROOM + VERSION_ROOM + ICON_ROOM).nameRoom).toBeCloseTo(MIN_NAME_ROOM, 6);
+  });
+
+  it("never claims more of the item than is left after icon, version and far end", () => {
+    for (const scale of SCALES) {
+      for (const width of WIDTHS) {
+        const row = titleRow(width, scale, true);
+        if (!row.name) continue;
+        expect(
+          row.nameRoom,
+          `${width} @ ${scale} overflows when version=${row.version} icon=${row.icon}`,
+        ).toBeLessThanOrEqual(
+          width * scale -
+            ROW_END_ROOM -
+            (row.icon ? ICON_ROOM : 0) -
+            (row.version ? VERSION_ROOM : 0) -
+            CHROME_INSET * 2 +
+            1e-9,
+        );
+      }
+    }
+  });
+
+  it("never makes the name disappear earlier than on a single-version item", () => {
+    for (const scale of SCALES) {
+      for (const width of WIDTHS) {
+        expect(
+          titleRow(width, scale, true).name,
+          `${width} @ ${scale}: version count cost the name its visibility`,
+        ).toBe(titleRow(width, scale, false).name);
+      }
+    }
+  });
+
+  it("costs the name at most VERSION_ROOM when the version count arrives, and at most ICON_ROOM when the icon arrives", () => {
+    for (const scale of [0.1, 0.2, 0.5, 1]) {
+      for (let width = 40; width < 2000; width += 1) {
+        const before = titleRow(width, scale, true);
+        const after = titleRow(width + 1, scale, true);
+        if (!before.version && after.version) {
+          expect(after.name).toBe(true);
+          expect(after.nameRoom).toBeGreaterThanOrEqual(MIN_NAME_ROOM);
+          if (before.name) {
+            expect(before.nameRoom - after.nameRoom).toBeLessThanOrEqual(VERSION_ROOM + 1e-9);
+          }
+        }
+        if (before.name && !before.icon && after.icon && after.name) {
+          expect(after.nameRoom).toBeGreaterThanOrEqual(MIN_NAME_ROOM);
+          expect(before.nameRoom - after.nameRoom).toBeLessThanOrEqual(ICON_ROOM + 1e-9);
+        }
+      }
+    }
+  });
+
+  it("always says something while chrome is shown, and brings the icon back when the name drops", () => {
+    for (let pct = 1; pct <= 300; pct += 1) {
+      const scale = pct / 100;
+      if (!hasRoomForChrome(WIDTH, WIDTH, scale)) continue;
+      const row = titleRow(WIDTH, scale, true);
+      expect(row.icon || row.name, `empty title row at ${pct}%`).toBe(true);
+      if (!row.name) {
+        expect(row.icon, `icon missing below name threshold at ${pct}%`).toBe(true);
+        expect(row.version, `version shown without name at ${pct}%`).toBe(false);
+      }
+    }
   });
 });
 
@@ -529,8 +647,9 @@ describe("the reaction add button", () => {
 
 
 /**
- * The two ends of the top edge, shared without touching: the version count is
- * INSET along it, an anchored thread hangs OUTSIDE the corner past it.
+ * The top-right corner stays clear of the corner handle: an anchored thread
+ * hangs OUTSIDE the corner past the handle's reach, while the marks row clears
+ * the bottom handles.
  */
 describe("where an item's chrome and its conversation sit", () => {
   it("anchors an item's threads at its top-right CORNER, both surfaces", () => {
@@ -813,10 +932,24 @@ describe("the chrome's CSS forms compute what the functions did", async () => {
     }
   });
 
-  it("gives the name the room titleRow gave it, icon or not", () => {
+  it("gives the name the room titleRow gave it, icon or version or neither", () => {
+    for (const hasVersions of [false, true]) {
+      for (const w of widths) for (const scale of zooms) {
+        const row = chrome.titleRow(w, scale, hasVersions);
+        expect(evaluate(chrome.nameRoomCss(row), w, 0, scale), `${w} at ${scale} (v=${hasVersions})`).toBeCloseTo(
+          row.nameRoom,
+          9,
+        );
+      }
+    }
+  });
+
+  it("caps .chrome-left to the item's screen width minus the far end", () => {
     for (const w of widths) for (const scale of zooms) {
-      const row = chrome.titleRow(w, scale);
-      expect(evaluate(chrome.nameRoomCss(row), w, 0, scale), `${w} at ${scale}`).toBeCloseTo(row.nameRoom, 9);
+      expect(evaluate(CHROME_LEFT_ROOM_CSS, w, 0, scale), `${w} at ${scale}`).toBeCloseTo(
+        w * scale - ROW_END_ROOM - CHROME_INSET * 2,
+        9,
+      );
     }
   });
 
@@ -828,6 +961,7 @@ describe("the chrome's CSS forms compute what the functions did", async () => {
 
   it("packs the same decisions the rules make, hysteresis included", () => {
     const note = { id: "itm_acme", properties: {}, reactions: { "👍": ["usr_a"] } } as unknown as Item;
+    const stacked = { ...note, versions: [{ id: "v1" }, { id: "v2" }] } as unknown as Item;
     for (const w of widths) for (const h of [10, 60, 300]) for (const scale of zooms) {
       for (const was of [undefined, true, false]) {
         // No previous answer is an absent field, not an explicit `undefined`.
@@ -837,8 +971,14 @@ describe("the chrome's CSS forms compute what the functions did", async () => {
         expect(!!(bits & chrome.Z_ROOMY)).toBe(chrome.hasRoomForChrome(w, h, scale, was));
         expect(!!(bits & chrome.Z_ICON)).toBe(row.icon);
         expect(!!(bits & chrome.Z_NAME)).toBe(row.name);
+        expect(!!(bits & chrome.Z_VERSION)).toBe(false);
         expect(!!(bits & chrome.Z_SPELL)).toBe(chrome.underRowSpellsItOut(w, scale, 1, was));
         expect(!!(bits & chrome.Z_MARK)).toBe(core.textMarkSize(w, h, scale) >= core.KIND_MARK_MIN);
+        const stackedBits = chrome.zoomDecisions(stacked, w, h, scale, held);
+        const stackedRow = chrome.titleRow(w, scale, true);
+        expect(!!(stackedBits & chrome.Z_ICON)).toBe(stackedRow.icon);
+        expect(!!(stackedBits & chrome.Z_NAME)).toBe(stackedRow.name);
+        expect(!!(stackedBits & chrome.Z_VERSION)).toBe(stackedRow.version);
         // Semantic Zoom's card: only with a members' type size, and only where it cannot be read.
         expect(bits & chrome.Z_GIST).toBe(0);
         const gisted = chrome.zoomDecisions(note, w, h, scale, was === undefined ? {} : { g: was }, 16);

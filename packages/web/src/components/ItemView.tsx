@@ -92,7 +92,7 @@ import { useGistStore } from "../stores/gistStore.ts";
 import { publishDrag, sendEchoed, setNotice, useCanvasStore } from "../stores/canvasStore.ts";
 import { actorColorIn, useActorColors } from "../lib/colors.ts";
 import { prepareSnapTargets, snapBox, unionBox } from "../lib/snap.ts";
-import { COUNTER_SCALED_CSS, nameRoomCss, TEXT_MARK_CSS, UNDER_ROW_CSS, underSlotFor, Z_GIST, Z_ICON, Z_LEGIBLE, Z_MARK, Z_NAME, Z_ROOMY, Z_SPELL, zoomDecisions, type ZoomHeld } from "../lib/chrome.ts";
+import { CHROME_LEFT_ROOM_CSS, COUNTER_SCALED_CSS, nameRoomCss, TEXT_MARK_CSS, UNDER_ROW_CSS, underSlotFor, Z_GIST, Z_ICON, Z_LEGIBLE, Z_MARK, Z_NAME, Z_ROOMY, Z_SPELL, Z_VERSION, zoomDecisions, type ZoomHeld } from "../lib/chrome.ts";
 import { useNavigate } from "react-router-dom";
 import { itemPath, nodeCapabilitiesFor, workbenchItemPath } from "@isocan/core";
 /**
@@ -388,11 +388,15 @@ function ItemViewInner({
   // The members cannot be read: the summary card shows inside the frame, and
   // the frame rises over them (`.gisted`). Never for a stacked group's card.
   const gisted = !stackBox && !(held.g = (zoom & Z_GIST) === 0);
-  // Which of the icon and the name the title row keeps. The rule lives in
-  // lib/chrome.ts (`titleRow`) so a test can reach it without a browser — there
-  // is no floor, and chrome.test.ts is where that is held. The ROOM the name
-  // gets is CSS, from `--w` and `--scale` (`nameRoomCss`).
-  const row = { icon: (zoom & Z_ICON) !== 0, name: (zoom & Z_NAME) !== 0 };
+  // Which of the icon, name, and version count the title row keeps. The rule
+  // lives in lib/chrome.ts (`titleRow`) so a test can reach it without a
+  // browser — there is no floor, and chrome.test.ts is where that is held. The
+  // ROOM the name gets is CSS, from `--w` and `--scale` (`nameRoomCss`).
+  const row = {
+    icon: (zoom & Z_ICON) !== 0,
+    name: (zoom & Z_NAME) !== 0,
+    version: (zoom & Z_VERSION) !== 0,
+  };
 
   /**
    * **A hovered name reaches into the empty space beside it.**
@@ -1121,6 +1125,24 @@ function ItemViewInner({
     void sendEchoed(canvasId, actor, op);
   }
 
+  // Groups hide the ordinary titlebar; share its control with their visible header.
+  const versionBadge = item.versions.length > 1 && (isCanvasGroup || row.version) ? (
+    <button
+      type="button"
+      className="version-badge"
+      title={`${item.versions.length} versions — show them (S)`}
+      onPointerDown={stop}
+      onClick={(e) => {
+        e.stopPropagation();
+        const ui = useUiStore.getState();
+        ui.select(item.id);
+        ui.setFanned(ui.fannedItemId === item.id ? null : item.id);
+      }}
+    >
+      ×{item.versions.length}
+    </button>
+  ) : null;
+
   return (
     <div
       className={`item${selected ? " selected" : ""}${entered ? " entered" : ""}${drag ? " dragging" : ""}${lifted ? " lifted" : ""}${makeRoom ? " make-room-shifted" : ""}${isInk ? " ink" : ""}${isText ? " textnode" : ""}${paper ? ` paper paper-${paper}` : ""}${isAreaItem ? " area" : ""}${gisted ? " gisted" : ""}${isCanvasGroup ? ` canvas-group${floor ? "" : " pressable"}${stackBox ? " stacked" : ""}` : ""}${dropTarget ? " group-drop-target" : ""}${aimed}${tint ? ` paper-${tint}` : ""}${isMark ? " annotation" : ""}${renaming ? " renaming" : ""}${peeked ? " peeked" : ""}${colorResonant ? " color-resonant" : ""}${colorLensDelta === -1 && !isAreaItem ? " color-dimmed" : ""}${settling ? " settling" : ""}${reach !== null ? " reaching" : ""}${isSlide(item) ? " slide" : ""}${away ? " away" : ""}${arrived.current ? " arrived" : ""}`}
@@ -1186,21 +1208,6 @@ function ItemViewInner({
       {/* The look and the offset live in CSS (`.ply-1`, `.ply-2`): both depend on the zoom and on selection. */}
       {stackDepth >= 1 && <span className="ply ply-1" />}
       {stackDepth >= 2 && <span className="ply ply-2" />}
-      {item.versions.length > 1 && roomy && (
-        <button
-          className="version-badge version-badge-ne"
-          style={{ ...chrome, transformOrigin: "top right" }}
-          title={`${item.versions.length} versions — show them (S)`}
-          onClick={(e) => {
-            e.stopPropagation();
-            const ui = useUiStore.getState();
-            ui.select(item.id);
-            ui.setFanned(ui.fannedItemId === item.id ? null : item.id);
-          }}
-        >
-          ×{item.versions.length}
-        </button>
-      )}
       {isAreaItem && !isCanvasGroup && grid && (
         /* The grid (sprint phase 5): guides between cells and a name per row
            and column, in world units inside the sheet's inner region — the
@@ -1250,14 +1257,14 @@ function ItemViewInner({
           style={{ height: isCanvasGroup ? (item.groupLayout?.titleHeight ?? 56) : AREA_TITLE_HEIGHT, fontSize: isCanvasGroup ? 24 : Math.round(AREA_TITLE_HEIGHT * 0.6) }}
           title={item.title}
         >
-          {item.title}{isCanvasGroup && <small className="group-member-count">{memberCount} items</small>}
+          {item.title}{isCanvasGroup && versionBadge}{isCanvasGroup && <small className="group-member-count">{memberCount} items</small>}
         </div>
       )}
       {gisted && gistEntry!.node}
       {isCanvasGroup && <>
         {dropTarget && <span className="group-drop-label" role="status">Add to {item.title}</span>}
         {dropOut && <span className="group-drop-label out" role="status">Out of {item.title}</span>}
-        <Suspense fallback={null}><GroupBand item={item} canvasId={canvasId} actor={actor} lifted={lifted} /></Suspense>
+        <Suspense fallback={null}><GroupBand item={item} canvasId={canvasId} actor={actor} lifted={lifted} versionBadge={versionBadge} /></Suspense>
         {!stackBox && <>
         <GroupGrid item={displayedGroup} />
         {["north", "south", "east", "west"].map((side) => <span key={side} className={`group-border ${side}`} />)}
@@ -1376,28 +1383,28 @@ function ItemViewInner({
             ...chrome,
             transformOrigin: "left bottom",
             // The item's width in the label's own units — screen pixels, since
-            // the label is counter-scaled — less the room the star needs at the
-            // other end and the row's inset. The name stretches to here and
-            // stops.
+            // the label run is counter-scaled — less the room the far end needs
+            // and the row's inset. `.chrome-left` holds icon + name + version
+            // count up to here; `.name` gets `nameRoomCss(row)` inside it.
             //
             // NO FLOOR, and `nameRoom` in lib/chrome.ts is where that is
             // argued and tested. Below the width where a name says anything
-            // the name is dropped instead, and the star stays.
+            // the name is dropped instead.
             /* The reach, in the label's own units — the label is
                counter-scaled, so world room has to be converted. Never below
-               `nameRoom`: hovering must not shrink a label. */
+               the card's own room: hovering must not shrink a label. */
             maxWidth:
               reach === null
-                ? nameRoomCss(row)
+                ? CHROME_LEFT_ROOM_CSS
                 : /* Nothing in the way: no limit, said as `none` rather than
                      as a very large pixel count. */
                   Number.isFinite(reach)
-                  ? `max(${nameRoomCss(row)}, calc(${reach}px * var(--scale)))`
+                  ? `max(${CHROME_LEFT_ROOM_CSS}, calc(${reach}px * var(--scale)))`
                   : "none",
-            // The row is here if anything in it is. Which of the icon and the
-            // name survive at this size is `titleRow`'s call, and they do NOT
-            // fall together: hiding the pair is what left a bare star between
-            // 12% and 19% zoom on a 480-unit item.
+            // The row is here if anything in it is. Which of the icon, name,
+            // and version count survive at this size is `titleRow`'s call, and
+            // they do NOT fall together: hiding the pair is what left a bare
+            // star between 12% and 19% zoom on a 480-unit item.
             ...(row.icon || row.name || renaming ? null : { display: "none" }),
           }}
         >
@@ -1433,6 +1440,7 @@ function ItemViewInner({
         ) : row.name ? (
           <span
             className="name"
+            style={reach === null ? { maxWidth: nameRoomCss(row) } : undefined}
             // Under a sprint's vote curtain the byline goes too: not knowing
             // who drew what while you vote is the method (core/sprint.ts).
             title={`${item.title} (${current.filename}) — ${kindNoun(kind)} · double-click to rename${
@@ -1442,6 +1450,7 @@ function ItemViewInner({
             {item.title}
           </span>
         ) : null}
+        {!isCanvasGroup && versionBadge}
         {source && (
           /* Anything that points at something you can open — a canvas, and
              later a document — wears a ↗ on its strip. The href is the

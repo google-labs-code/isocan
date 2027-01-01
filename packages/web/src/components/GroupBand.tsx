@@ -31,9 +31,9 @@ const GroupStack = lazy(() => import("./GroupStack.tsx"));
  * `lazy()` and no button: the band's toggle arrives with the first group a
  * canvas draws, and the pile only with the first stacked one.
  */
-export default function GroupBand({ item, canvasId, actor, lifted }: { item: Item; canvasId: string; actor: Actor; lifted: boolean }) {
+export default function GroupBand({ item, canvasId, actor, lifted, versionBadge }: { item: Item; canvasId: string; actor: Actor; lifted: boolean; versionBadge?: React.ReactNode }) {
   const canEdit = useCanEdit();
-  if (item.groupLayout?.display === "stack") return <Suspense fallback={null}><GroupStack item={item} canvasId={canvasId} actor={actor} lifted={lifted} /></Suspense>;
+  if (item.groupLayout?.display === "stack") return <Suspense fallback={null}><GroupStack item={item} canvasId={canvasId} actor={actor} lifted={lifted} versionBadge={versionBadge} /></Suspense>;
   if (!canEdit) return null;
   return (
     <button

@@ -1714,57 +1714,21 @@ img { height: auto; }
 .item .ply-2 { --ply-n: 2; --ply-mix: 45%; }
 /* Selected, the ring is the edge: see `.item.selected`. */
 .item.selected > .ply { display: none; }
-/* The version count is chrome, so it holds its size as the canvas zooms
-   (ItemView counter-scales it). It no longer moves: see the position rule
-   below for why the corner-yielding rule was retired with the corner. */
+/* The version count sits beside the name inside `.item-titlebar > .chrome-left`
+   (ui-refresh phase 5). Living in the title row rather than pinned to the
+   top-right corner deletes the resize-handle overlap altogether: the titlebar
+   already sits 6 screen px above the top edge and `.chrome-left` already
+   counter-scales its children, while `titleRow` budgets the pill's width so it
+   yields to the name before squeezing it. */
 .version-badge {
-  position: absolute; z-index: 3;
-  /* Chrome, not text. It sits OUTSIDE .item-content, so the rule that makes an
-     item's contents unselectable never covered it: you could select "×6", and
-     dragging a selection is a native drag — which is where the browser's copy
-     cursor came from. */
+  flex: none;
+  /* Chrome, not text. Keep it unselectable so dragging past the row never
+     starts a native text drag with a copy cursor. */
   user-select: none; -webkit-user-select: none; -webkit-user-drag: none;
   background: var(--accent); color: var(--accent-ink);
   font-size: 10px; font-weight: 700; border-radius: 999px; padding: 3px 7px;
-  line-height: 1; border: none;
+  line-height: 1; border: none; cursor: pointer;
 }
-/* The TOP-right edge, on every item, always — one place to learn.
-
-   It used to live at the bottom-right and step up to here whenever a comment
-   pin took that corner. Both halves of that are gone: item-anchored threads
-   land at the bottom-LEFT now (core's `anchorOffset`), so nothing contends
-   for this corner, and a count that moves is a count you hunt for. The bottom
-   edge is the item's attachment column — marks, then conversation; the top
-   edge is what the item IS, its name at one end and its version count at the
-   other.
-
-   It sits along the right EDGE rather than on the corner itself: every corner
-   belongs to a resize handle once the item is selected.
-
-   Both offsets are SCREEN-measured, for the reason `.item-titlebar` is:
-   ItemView counter-scales this badge, so its SIZE is already constant on
-   screen — 27.7x16 at every zoom — while these offsets were world lengths.
-   The gap past the card ran 11.93 screen px at 149% down to 1.60 at 20%, and
-   `right: 14px` reached only 14*scale screen px in, so below 43% (6 > 14*s)
-   the badge slid UNDER the corner handle and a press near it resized the
-   item instead: the handle is z-index 4 to the badge's 3, and `onPointerDown`
-   returns early on `.resize-handle`.
-
-   The handles offset from the same padding box this does, so the item's
-   border cancels between them and the clearance is one subtraction: the
-   handle reaches 6 screen px inside the edge, the badge's right edge sits 14
-   screen px in, and the 8px between them no longer depends on the zoom. The
-   numbers are the ones the bottom badge held, moved intact — the position
-   changed, the reasoning did not.
-
-   POSITION lives in its own class, apart from the size rule above, and that
-   split is load-bearing rather than tidy: `worldchrome.test.ts` watches the
-   position of every element inside the zoomed world and must NOT watch this
-   badge's `padding: 3px 7px`, which is screen pixels already by the
-   counter-scale. One class for what it is, one for where it sits, and only
-   the second is on that list. `-ne` names the corner it sits in; there is
-   only the one now, and if a second is ever needed the pattern is here. */
-.version-badge-ne { top: calc(-9px / var(--scale, 1)); right: calc(14px / var(--scale, 1)); }
 .version-badge:hover { background: var(--accent-hover); }
 
 /* renderers */
@@ -2173,10 +2137,10 @@ img { height: auto; }
 
    Positioned in its own `-nw` class so `worldchrome.test.ts` watches the
    screen-measured placement (`bottom: calc(100% + 1px + 26px / var(--scale, 1))`)
-   separately from the counter-scaled strip's own inner pixel padding (the same
-   split `.version-badge` and `.version-badge-ne` use). Sitting 26 screen px
-   above the top edge clears both the 6px corner resize handle and the 16px
-   `.item-titlebar` below it without moving `.item-titlebar` on selection. */
+   separately from the counter-scaled strip's own inner pixel padding. Sitting
+   26 screen px above the top edge clears both the 6px corner resize handle and
+   the 16px `.item-titlebar` below it without moving `.item-titlebar` on
+   selection. */
 .item-focus-strip {
   position: absolute; z-index: 5;
   display: inline-flex; align-items: center; gap: 4px;
@@ -5342,6 +5306,7 @@ body:has(.module-page) .proposal-toast {
 .item.canvas-group.stacked .resize-handle, .item.canvas-group.stacked .item-hint.size { display: none; }
 /* Room at the band's right for the Stack button (`GroupBand`). */
 .item.canvas-group .area-title { padding-right: 112px; }
+.item.canvas-group .area-title > .version-badge { margin-left: 12px; }
 .item.canvas-group .group-border { position: absolute; pointer-events: auto; }
 .item.canvas-group .group-border.north, .item.canvas-group .group-border.south { left: 0; right: 0; height: calc(5px / var(--scale, 1)); }
 .item.canvas-group .group-border.north { top: 0; }
@@ -5388,8 +5353,7 @@ body:has(.module-page) .proposal-toast {
 /* Workspace detail is ephemeral; selection, discussion and work stay native. */
 .item[data-presentation] > .item-titlebar,
 .item[data-presentation] > .item-under,
-.item[data-presentation] > .ply,
-.item[data-presentation] > .version-badge { display: none; }
+.item[data-presentation] > .ply { display: none; }
 .item[data-presentation] { border-radius: 14px; }
 .item[data-presentation="marker"] { border-radius: 50%; background: var(--card); }
 .item[data-presentation] .item-content { inset: 0; }
