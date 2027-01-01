@@ -185,6 +185,35 @@ describe("scripts/hooks/prepare-commit-msg", () => {
     ).toBe("feat: crlf\r\n\r\nTAG=agy\r\nCONV=conv_4.a\r\n");
   });
 
+  it("appends TAG=agy directly to conductor trailer blocks without splitting them", () => {
+    const input = [
+      "acme phase 1: synthetic slice",
+      "",
+      "Verify-Rounds: 2",
+      "Claims-Held: 5/6",
+      "Wall: 24m",
+      "Cost: $1.85",
+      "",
+    ].join("\n");
+    expect(
+      runHook(input, {
+        env: { ANTIGRAVITY_AGENT: "1", ANTIGRAVITY_CONVERSATION_ID: "conv-phase" },
+      }),
+    ).toBe(
+      [
+        "acme phase 1: synthetic slice",
+        "",
+        "Verify-Rounds: 2",
+        "Claims-Held: 5/6",
+        "Wall: 24m",
+        "Cost: $1.85",
+        "TAG=agy",
+        "CONV=conv-phase",
+        "",
+      ].join("\n"),
+    );
+  });
+
   it("runs cleanly through a real git commit and is listed by install-hooks.mjs", () => {
     const work = path.join(tmp, `repo-${++seq}`);
     fs.mkdirSync(work, { recursive: true });

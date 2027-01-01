@@ -129,7 +129,7 @@ try {
     }
   }
   const trailerLinePattern =
-    /^(?:(?:BUG|FIXED|TAG|AGENT|CONV|CONVERSATION|AGENT_SESSION|ORIGINAL_AUTHOR)=\s*\S.*|(?:Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Reported-by|Tested-by|Suggested-by|Helped-by|Change-Id|Fixes|Closes|Resolves|Refs|Cc):\s*\S.*)$/i;
+    /^(?:(?:BUG|FIXED|TAG|AGENT|CONV|CONVERSATION|AGENT_SESSION|ORIGINAL_AUTHOR)=\s*\S.*|(?:Co-authored-by|Signed-off-by|Reviewed-by|Acked-by|Reported-by|Tested-by|Suggested-by|Helped-by|Change-Id|Fixes|Closes|Resolves|Refs|Cc|Verify-Rounds|Claims-Held|Wall|Cost):\s*\S.*)$/i;
   const lastParagraph =
     lastBlankIdx === -1
       ? []
