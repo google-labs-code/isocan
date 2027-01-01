@@ -381,3 +381,32 @@ describe("the persona run's self-merge", () => {
     expect(admits([".agents/personas/acme.md"])).toBe(false);
   });
 });
+
+/**
+ * **Weekly flake detection keeps its bounds** (practice phase 6).
+ *
+ * `flakes.yml` runs `scripts/flakes.mjs` weekly, retains the JSON report as an
+ * artifact for `scripts/build-loop.mjs --flakes`, stays read-only, checks out
+ * full history so git-reading tests like `changelog.test.ts` pass, and exits
+ * non-zero when anything flaked so failures are never laundered into green.
+ */
+describe("flakes.yml keeps its bounds", () => {
+  const workflow = read("flakes.yml");
+  const code = workflow.replace(/^\s*#.*$/gm, "");
+
+  it("runs weekly, read-only, with full history and .nvmrc", () => {
+    expect(code).toMatch(/cron:\s*["'][^"']+ 0["']/);
+    expect(code).toMatch(/permissions:\s+contents: read/);
+    expect(code).not.toMatch(/contents: write|pull-requests: write/);
+    expect(code).toMatch(/fetch-depth:\s*0/);
+    expect(code).toMatch(/node-version-file:\s*\.nvmrc/);
+  });
+
+  it("preserves flakes.mjs's exit code and uploads the JSON report even on failure", () => {
+    expect(code).toContain("node scripts/flakes.mjs");
+    expect(code).toContain("--json");
+    expect(code).toContain('exit "$status"');
+    expect(code).toMatch(/name: Keep flake report\s+if: always\(\)/);
+    expect(code).toContain("name: flakes-report");
+  });
+});

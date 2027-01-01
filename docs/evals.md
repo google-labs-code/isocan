@@ -35,6 +35,7 @@ kept as a test that runs, not a note that gets skimmed.
 | **Journeys** | `scripts/journeys.mjs`, `journeys.yml` | Whether the app still works when a browser drives it — the checks the suite structurally cannot make. | Weekly |
 | **The suite as a guard rail** | `vitest`, ~3,000 tests | Not evals, but where evals' findings end up: every entry in `lessons.md` names the test that would have caught it. Several are structural — the agent guide must name every CLI verb; a feature must reach both surfaces; a coordinate placement must say `chosen` or say why not; every `see:` must name a project. | Every push; CI moves `green` only when it passes |
 | **The changelog and the board** | `changelog.yml`, `scripts/canvas-board.mjs` | The day's record, written by a bot as a pull request; the repo's own numbers as panels on a canvas. | Nightly; on commit |
+| **Build loop evals** | `scripts/build-loop.mjs`, `scripts/lib/build-loop.mjs`, `flakes.yml` | Conductor trailers (`Verify-Rounds`, `Claims-Held`, `Wall`, `Cost`), 7-day phase rework, fix/left-behind/revert churn, `lessons.md` recurrence, `release.yml` red-main and push → `green` minutes, and weekly suite flakes, rendered as dated pages in `docs/build-loop/` with *was*. | On demand (`npm run evals:build-loop`); `flakes.yml` weekly |
 
 Three rules hold all of it together, and each was paid for:
 

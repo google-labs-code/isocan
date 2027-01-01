@@ -9,7 +9,7 @@ note: "the walk: the nightly practice page, records that can't disagree, issues 
 
 **2 October 2026.** Held to [design.md](design.md).
 
-**Where we are, 9 Dec 2026: phases 0 and 1 are CLOSED; phase 2 is RETIRED. Next: practice phase 3, queues with ages.**
+**Where we are, 1 Jan 2027: phases 0 and 1 are CLOSED; phase 2 is RETIRED; phase 6 is PART-DONE, its build-loop evaluator and weekly flakes workflow built, and the `.claude/skills/spin/SKILL.md` trailer edit plus a week of conducted phases waiting on Dion. Next: practice phase 3, queues with ages.**
 
 Rules for every phase, on top of `AGENTS.md`:
 
@@ -117,14 +117,24 @@ page.
 
 ## Phase 6 — Evals of the build loop
 
-**Status: NOT STARTED.**
+**Status: PART-DONE, 1 January 2027.** `scripts/build-loop.mjs` (`npm run evals:build-loop`, pure logic in `scripts/lib/build-loop.mjs`) writes dated build-loop pages to `docs/build-loop/` reading conductor trailers (`Verify-Rounds`, `Claims-Held`, `Wall`, `Cost`), 7-day phase rework, fix/left-behind/revert commits, `lessons.md` recurrence, `release.yml` red-main rate and push → `green` minutes, `scripts/flakes.mjs --json` reports, and `*was*`. `.github/workflows/flakes.yml` schedules `scripts/flakes.mjs` weekly, `scripts/hooks/prepare-commit-msg` keeps conductor trailers contiguous with `TAG=agy`, and `test/build-loop.test.ts` holds every check against a synthetic week of phases with trailers. No live conducted phases emit the trailers yet, so the Proof awaits Dion's approval of the `.claude/skills/spin/SKILL.md` edit and a week of phases.
 
 **Outcome:**
 
 - Conductor commit trailers (`Verify-Rounds`, `Claims-Held`, `Wall`, `Cost`), once Dion approves the skill edit.
 - The page reads the trailers, rework, red main, time to green and flakes.
 
-**Proof:** a week of phases with trailers, read back as numbers.
+**Proof:** a week of phases with trailers, read back as numbers:
+
+```sh
+npm run evals:build-loop -- --days 7 --print
+```
+
+### Trajectory
+
+- **2027-01-01** — Build-loop evals write dated pages to `docs/build-loop/` (`docs/build-loop/README.md`) because the nightly `docs/practice/` health page was retired (#621). Signals not collected on a run (`--offline`, no trailers yet, no `--flakes` report) render as `—` and stay out of front matter (lesson #8).
+- **2027-01-01** — The conductor skill moved from `.claude/skills/conduct/SKILL.md` (now a thin forwarding alias enforced by `test/skills.test.ts`) to `.claude/skills/spin/SKILL.md`, so the proposed trailer format targets `.claude/skills/spin/SKILL.md` (`## 4. Commit`).
+- **2027-01-01** — Open: approve adding `Verify-Rounds:`, `Claims-Held: n/m`, `Wall:`, and `Cost:` commit trailers to `.claude/skills/spin/SKILL.md` (format in `docs/build-loop/README.md`), then run `npm run evals:build-loop -- --days 7` after a week of conducted phases. Waits on Dion (outward `.claude/` and practice-change gate).
 
 ## Phase 7 — Prune
 
