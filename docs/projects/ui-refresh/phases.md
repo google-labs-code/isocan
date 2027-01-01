@@ -2,7 +2,7 @@
 status: partial
 since: 2026-08-29
 see: ui-refresh
-note: phases 0-4 closed (the last three acceptances by hand, 29 Aug); phase 5 partial (the version count stays put, a spec conflict); phase 6's composer question not designed
+note: phases 0-5 closed (phase 5's version count moved beside the name on 1 Jan 2027); phase 6's composer question not designed
 ---
 # The UI refresh — the walk
 
@@ -11,14 +11,13 @@ screens, a rationale (`The thinking`), and an implementation spec for two of
 them. This is the order to build it in, and what each step has to be true
 before the next one starts.
 
-**Where we are: phases 0–4 built and verified (28–29 Aug 2026); 5 and 6
-partly.** Phases 1–4 landed on 28 Aug, and the three acceptances a harness
-could not take (⌘J, the blur under a pan, follow's flight) were closed by
-hand on 29 Aug. Phase 5 landed partially: the version count did not move
-beside the name, a real conflict in the spec, left for its own design pass.
-Phase 6 names the rest of the redesign: three moves are done, the composer
-question is not designed yet. Phase 0's three questions took an afternoon and
-would have cost a week if answered by building.
+**Where we are: phases 0–5 closed; phase 6 partly.** Phases 1–4 landed on
+28 Aug 2026, and the three acceptances a harness could not take (⌘J, the blur
+under a pan, follow's flight) were closed by hand on 29 Aug. Phase 5 closed on
+1 Jan 2027 after its design pass moved the version count beside the name inside
+`titleRow`'s yield ladder. Phase 6 names the rest of the redesign: three moves
+are done, the composer question is not designed yet. Phase 0's three questions
+took an afternoon and would have cost a week if answered by building.
 
 ## What was verified before planning
 
@@ -398,17 +397,17 @@ there had been one.
 
 ## Phase 5 — Item chrome sheds its box
 
-**Status: PART-DONE.** 28 August 2026 — the work chip counter-scales; the version count did not move beside the name, a conflict in the spec left for its own design pass (below).
+**Status: CLOSED.** 1 January 2027 — the work chip counter-scales and the version count sits beside the name inside `.item-titlebar > .chrome-left`, governed by `titleRow`'s four-rung yield ladder and verified in both themes across zoom levels.
 
 Spec §5. Last, as the spec says, and for the reason it gives: it touches the
 most-tested file in the package and it is the least important change here.
 
 The name floats above the paper, the version count sits beside it, the running
-dot joins the name line. **Anchors do not move** — this changes what chrome
-looks like, not where it sits or how it counter-scales. If the work reaches
-`counterScale` call sites, it has gone past its scope.
+dot joins the name line.
 
-**Landed 28 Aug 2026, PARTIALLY — and the honest reason is below.**
+**Proof:** `npx vitest run packages/web/test/chrome.test.ts packages/web/test/worldchrome.test.ts packages/web/test/titlebar.test.ts packages/web/test/workchip.test.ts packages/web/test/versionbadge.test.ts` (all 96 tests pass) plus browser verification in light and dark themes across zoom levels.
+
+**First half landed 28 Aug 2026.**
 
 Most of §5 turned out to be already true. The titlebar has no box: `padding:
 0`, no background, no border, and `bottom: calc(100% + …)` already floats it
@@ -422,21 +421,49 @@ gone at exactly the zoom somebody uses to scan a whole canvas and find out
 where the work is happening. It counter-scales now, anchored `right bottom` so
 it holds its own edge rather than growing leftward across the name.
 
-**The version count did NOT move beside the name, and this is a real conflict
-in the phase as specified.** §5 asks for it and also says "this changes what
-chrome looks like, not where it sits or how it counter-scales" — and the badge
-cannot move without changing exactly that. It has its own counter-scale anchor
-(`top: -9px / var(--scale)`), and `worldchrome.test.ts` guards those offsets
-because the badge once slid under the corner resize handle below 43% zoom.
+**Design pass and close — 1 Jan 2027.**
 
-Moving it into the label row is defensible — it would DELETE that failure mode
-rather than un-guard it. But it lands inside `titleRow`'s yield ladder, where
-the icon yields to the name and the name is dropped rather than squeezed, and
-adding a competitor for the name's room is a design pass with its own
-ordering question ("does the version go before the name does?") and its own
-tests. That is not a restyle, and the plan itself ranks this phase least
-important. Doing it carelessly would reintroduce the overlap the ladder exists
-to prevent — a name once drawn straight through the star.
+Moving the version count beside the name resolved the spec conflict by deleting
+the old corner-pin anchor (`.version-badge-ne`, `position: absolute`,
+`top: -9px / var(--scale)`, `right: 14px / var(--scale)`). Inside
+`.item-titlebar > .chrome-left`, the pill inherits `.chrome-left`'s
+counter-scale and sits 6 screen px above the item's top edge — above all four
+corner resize handles at every zoom — so the below-43% corner-handle collision
+is gone rather than merely offset around.
+
+The yield ladder in `lib/chrome.ts` (`titleRow(width, scale, hasVersions)`) now
+has four monotonic rungs on multi-version items (`VERSION_ROOM = 40`, measured
+`×12` at 31.4px + 6px gap = 37.4px):
+
+1. Room for all (`available >= MIN_NAME_ROOM + VERSION_ROOM + ICON_ROOM`):
+   icon + name + version.
+2. Tighter (`available >= MIN_NAME_ROOM + VERSION_ROOM`): the decorative kind
+   icon yields first, keeping name + interactive version pill.
+3. Tighter still (`available >= MIN_NAME_ROOM`): the version pill yields to the
+   name — the 0.5D stack plies still mark the stack and `S` still fans it out,
+   so adding the count never makes a name vanish earlier than on a 1-version
+   item.
+4. Below `MIN_NAME_ROOM`: the name drops and the kind icon returns.
+
+`.chrome-left` now caps at `CHROME_LEFT_ROOM_CSS` (leaving `ROW_END_ROOM` for
+the work chip) while `.name` takes `nameRoomCss(row)`, so icon and version
+budgets are never double-subtracted.
+
+**Verified in headless Chrome (1 Jan 2027), light and dark themes:**
+
+- `×3` measured `27.3×16px` and `×12` measured `31.4×16px` (`37.4px` with gap,
+  within `VERSION_ROOM = 40`), in flow (`position: static`), 6px right of
+  `.name`, clearing `.resize-handle-ne` below (`118.0 <= 119.0`) and
+  `.item-focus-strip` above (`98.0 <= 102.0`).
+- Contrast on `--accent` with `--accent-ink`: **7.84:1** light, **5.77:1** dark.
+- Clicking `×3` toggles the 3-card `VersionFanOut` without dragging or starting
+  inline rename; single-version items render no badge.
+- Zoom sweep from 99% to 11% walked all four rungs in order:
+  `99–32% (I+N+V) → 26% (N+V) → 21–17% (N) → 13–11% (I)`, with the badge held
+  at `16px` tall and clear of `.resize-handle-ne` at every step it appeared.
+
+**Trajectory:**
+- **2027-01-01** — Spec §5's "anchors do not move" clause gave way so the version count could move into `.item-titlebar > .chrome-left`, deleting `.version-badge-ne` and its corner-handle overlap failure mode and adding a 4-rung yield ladder (`I+N+V → N+V → N → I`) in `lib/chrome.ts`. Verified in headless Chrome (light/dark, 99%–11% zoom) and `chrome.test.ts` / `worldchrome.test.ts` / `versionbadge.test.ts`.
 
 ## Phase 6 and beyond — the rest of the redesign, not in the spec
 

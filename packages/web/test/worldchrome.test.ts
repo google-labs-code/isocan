@@ -135,21 +135,6 @@ describe("chrome inside the zoomed world", () => {
     ".item.selected",
     ".item.peeked",
     ".item-titlebar",
-    /* The badge's POSITION rule — one corner now (top-right on every item),
-       where there were two while it yielded the bottom-right to comment pins.
-       Its size comes from the other `.version-badge` rule; the bug was in the
-       position, which is why the position is what this list watches.
-
-       This is the titlebar's bug in the sibling beside it, found the run
-       after. ItemView counter-scales both of these elements; the titlebar had
-       been moved to screen units and the badge had not, so its gap past the
-       card ran 11.93 screen px at 149% and 1.60 at 20% and it slid under the
-       corner handle below 43% zoom. The offsets survived the move to the top
-       edge unchanged, and this guard came with them. `.version-badge` itself
-       is deliberately NOT on this list — its `padding: 3px 7px` is screen
-       pixels already, by the counter-scale, exactly as the titlebar's two
-       ends are. */
-    ".version-badge-ne",
     ".item-focus-strip-nw",
   ];
 
@@ -203,37 +188,62 @@ describe("chrome inside the zoomed world", () => {
   });
 
   /**
-   * The badge clears the corner handle by a distance that does not shrink.
+   * The version count rides inside the title row beside the name, deleting the
+   * corner-handle overlap failure mode altogether (ui-refresh phase 5).
    *
-   * "Both are screen-measured" is not the invariant — two screen-measured
-   * numbers can still overlap. The rule is that the badge's right edge sits
-   * FURTHER in than the handle reaches, and the handles offset from the same
-   * padding box the badge does, so the item's border cancels and this is one
-   * comparison rather than a box-model argument.
-   *
-   * Stated as the inequality rather than as `14` and `6`, so moving either
-   * number is allowed and closing the gap is not.
+   * It used to be absolutely positioned at the top-right edge (`.version-badge-ne`),
+   * where it once slid under `.resize-handle-ne` below 43% zoom. Sitting inside
+   * `.item-titlebar > .chrome-left`, it inherits the counter-scale and sits
+   * above the item's top edge by `.item-titlebar`'s `bottom` clearance — at
+   * least as far up as the corner handle reaches — so a press on the badge can
+   * never hit the resize handle at any zoom.
    */
-  it("keeps the badge clear of the corner handle at every zoom", () => {
-    const screenPx = (body: string, property: string): number => {
-      const found = body.match(
-        new RegExp(`(?:^|[;{\\s])${property}\\s*:\\s*calc\\(\\s*(-?[\\d.]+)px\\s*/\\s*var\\(--scale`),
-      );
-      expect(found, `${property} is not a screen-measured length`).not.toBeNull();
-      return Number(found![1]);
-    };
+  it("places the version badge inside the title row, above the corner handle at every zoom", () => {
+    const badgeRule = ownRule(".version-badge");
+    expect(badgeRule, "no .version-badge rule").not.toBeNull();
+    expect(badgeRule, "the badge must live in flow inside .chrome-left, not pinned to a corner").not.toMatch(
+      /position:\s*absolute/,
+    );
+    expect(ownRule(".version-badge-ne"), ".version-badge-ne was retired with the corner pin").toBeNull();
 
-    const badgeIn = screenPx(ownRule(".version-badge-ne") ?? "", "right");
-    // The handle hangs OUTSIDE the corner, so its offset is negative and the
-    // distance it reaches back inside the edge is its width plus that offset.
-    const handleOut = -screenPx(ownRule(".resize-handle-ne") ?? "", "right");
-    const handleSize = screenPx(ownRule(".resize-handle") ?? "", "width");
-    const handleIn = handleSize - handleOut;
-
+    // `.item-titlebar` clears the corner handle's upward reach at every zoom.
+    const titlebar = ownRule(".item-titlebar") ?? "";
+    const rowClear = titlebar.match(/bottom\s*:\s*calc\([^)]*\+\s*([\d.]+)px\s*\/\s*var\(--scale/);
+    expect(rowClear, ".item-titlebar bottom clearance is not screen-measured").not.toBeNull();
+    const handleTop = (ownRule(".resize-handle-ne") ?? "").match(
+      /(?:^|[;{\s])top\s*:\s*calc\(\s*(-?[\d.]+)px\s*\/\s*var\(--scale/,
+    );
+    expect(handleTop, ".resize-handle-ne top is not screen-measured").not.toBeNull();
     expect(
-      badgeIn,
-      `the badge's right edge is ${badgeIn}px in and the handle reaches ${handleIn}px in — a press near the badge resizes`,
-    ).toBeGreaterThan(handleIn);
+      Number(rowClear![1]),
+      `titlebar clears ${rowClear![1]}px above the top edge while the handle reaches ${-Number(handleTop![1])}px above`,
+    ).toBeGreaterThanOrEqual(-Number(handleTop![1]));
+
+    // And ItemView actually renders `.version-badge` inside `.chrome-left`,
+    // right beside `.name`, stopping pointerdown so clicks fan out rather than
+    // dragging or starting a rename.
+    const itemView = readFileSync(
+      fileURLToPath(new URL("../src/components/ItemView.tsx", import.meta.url)),
+      "utf8",
+    );
+    const leftStart = itemView.indexOf('className="chrome-left"');
+    const workStart = itemView.indexOf('className="work-chip"');
+    expect(leftStart).toBeGreaterThan(-1);
+    expect(workStart).toBeGreaterThan(leftStart);
+    const chromeLeft = itemView.slice(leftStart, workStart);
+    expect(chromeLeft, ".version-badge must render inside .chrome-left").toContain('className="version-badge"');
+    expect(
+      chromeLeft.indexOf('className="version-badge"'),
+      ".version-badge must sit beside (after) the name",
+    ).toBeGreaterThan(chromeLeft.indexOf('className="name"'));
+    expect(itemView.slice(0, leftStart), "no standalone corner .version-badge above .item-titlebar").not.toContain(
+      'className="version-badge',
+    );
+    expect(itemView.slice(workStart), "no .version-badge after .chrome-left").not.toContain(
+      'className="version-badge',
+    );
+    expect(itemView, "onPointerDown ignores clicks on .version-badge").toContain('target.closest(".version-badge")');
+    expect(chromeLeft).toContain("onPointerDown={stop}");
   });
 
   it("gives the outline a visible width at every zoom", () => {
