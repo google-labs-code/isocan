@@ -809,15 +809,15 @@ describe("the installer", () => {
 });
 
 describe("public naming guard", () => {
-  it("keeps the retired internal host codename out of tracked file paths and contents", () => {
+  it("keeps the retired internal host codename out of file paths and contents", () => {
     const retired = String.fromCharCode(106, 101, 116, 115, 107, 105);
     const re = new RegExp(retired, "i");
-    const paths = execFileSync("git", ["ls-files"], { cwd: repo, encoding: "utf8", timeout: 10_000 }).split("\n").filter(Boolean);
+    const paths = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: repo, encoding: "utf8", timeout: 10_000 }).split("\n").filter(Boolean);
     expect(paths.filter((p) => re.test(p))).toEqual([]);
 
     let grepMatches = "";
     try {
-      grepMatches = execFileSync("git", ["grep", "-i", "-n", retired], { cwd: repo, encoding: "utf8", timeout: 10_000 }).trim();
+      grepMatches = execFileSync("git", ["grep", "--untracked", "-i", "-n", retired], { cwd: repo, encoding: "utf8", timeout: 10_000 }).trim();
     } catch (err: unknown) {
       if ((err as { status?: number }).status !== 1) throw err;
     }

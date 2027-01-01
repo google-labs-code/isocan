@@ -73,7 +73,7 @@ function patterns(): string[] {
 describe(".dockerignore", () => {
   it("excludes every package's scripts/, the modules' included", () => {
     const dirs = new Set(
-      execFileSync("git", ["ls-files", "packages"], { cwd: repo, encoding: "utf8", timeout: 20_000 })
+      execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "packages"], { cwd: repo, encoding: "utf8", timeout: 20_000 })
         .split("\n")
         .map((file) => /^(packages\/.*?\/scripts)\//.exec(file)?.[1])
         .filter((dir): dir is string => Boolean(dir)),

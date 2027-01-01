@@ -49,8 +49,8 @@ const SHAPES: [string, RegExp][] = [
 ];
 
 describe("no file in the repository holds a credential-shaped string", () => {
-  it("every tracked text file is free of real key shapes", () => {
-    const files = execFileSync("git", ["ls-files", "-z"], { cwd: repo, encoding: "utf8", timeout: 30_000 })
+  it("every text file, tracked or new, is free of real key shapes", () => {
+    const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "-z"], { cwd: repo, encoding: "utf8", timeout: 30_000 })
       .split("\0")
       .filter(Boolean)
       // Lockfiles carry integrity hashes, not keys; binaries are not text.

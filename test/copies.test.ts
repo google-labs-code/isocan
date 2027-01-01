@@ -69,7 +69,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("the declared copies are all held here", () => {
   it("every `COPY of` header under packages/ names a pair this file holds", () => {
-    const tracked = execFileSync("git", ["ls-files", "packages"], { cwd: root, encoding: "utf8", timeout: 10_000 })
+    const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "packages"], { cwd: root, encoding: "utf8", timeout: 10_000 })
       .split("\n")
       .filter((f) => /\.(tsx?|mjs|js)$/.test(f));
     const declared: string[] = [];
@@ -253,7 +253,7 @@ describe("a title becomes a filename by one rule", () => {
   };
 
   it("is spelled nowhere outside core, apart from the one line that finds a pre-rule directory", () => {
-    const tracked = execFileSync("git", ["ls-files", "packages"], { cwd: root, encoding: "utf8", timeout: 10_000 })
+    const tracked = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "packages"], { cwd: root, encoding: "utf8", timeout: 10_000 })
       .split("\n")
       .filter((f) => /\.(tsx?|mjs|js)$/.test(f) && !f.includes("/test/") && f !== "packages/core/src/filenames.ts");
     const found: string[] = [];

@@ -10,3 +10,7 @@ by `scripts/practice.mjs` before it was retired. The nightly health-page series
 that followed is no longer produced in this repository; git history keeps it.
 The rows isocan still holds itself, like the bundle ceiling and the export
 ratchets, are its own tests.
+
+[`red-main.md`](red-main.md) is the one page still written here: how often
+`release.yml` is red on main, week by week. `npm run red-main` rewrites it from
+GitHub; nothing runs that on a schedule, so read its date first.

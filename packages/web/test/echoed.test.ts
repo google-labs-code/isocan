@@ -34,7 +34,7 @@ import { describe, expect, it } from "vitest";
  * be argued for HERE, by name, with a reason.
  */
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
-const files = execFileSync("git", ["ls-files", "packages/web/src"], {
+const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "packages/web/src"], {
   cwd: repo,
   encoding: "utf8",
   timeout: 30_000,

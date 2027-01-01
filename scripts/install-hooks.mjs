@@ -5,6 +5,12 @@
  *   node scripts/install-hooks.mjs          # install
  *   node scripts/install-hooks.mjs --status # what is installed, and to what
  *   node scripts/install-hooks.mjs --remove # take them back out
+ *   node scripts/install-hooks.mjs --deep   # install, and run test:deep before each push
+ *   node scripts/install-hooks.mjs --no-deep # stop doing that
+ *
+ * **`--deep` is asked for, never assumed.** The suite takes minutes, so it is
+ * git config (`isocan.pushDeep`) the `pre-push` hook reads. Hooks and config
+ * are both shared by every worktree of a clone, so it is one answer per clone.
  *
  * **A symlink per hook, not `core.hooksPath`.** Pointing `core.hooksPath` at a
  * directory takes over EVERY hook at once, including ones this repo does not
@@ -16,7 +22,7 @@
  * it aside helpfully.
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, symlinkSync, unlinkSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +47,10 @@ const ours = (p) => {
   }
 };
 
+const DEEP_KEY = "isocan.pushDeep";
+const git = (...args) => spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+const deepOn = () => git("config", "--type=bool", "--get", DEEP_KEY).stdout.trim() === "true";
+
 if (argv.includes("--status")) {
   for (const hook of hooks) {
     const at = path.join(dest, hook);
@@ -48,6 +58,13 @@ if (argv.includes("--status")) {
       `${hook.padEnd(14)} ${!existsSync(at) && !ours(at) ? "not installed" : ours(at) ? "installed" : "occupied by something else"}`,
     );
   }
+  console.log(`test:deep before a push: ${deepOn() ? "on" : "off (--deep turns it on)"}`);
+  process.exit(0);
+}
+
+if (argv.includes("--no-deep")) {
+  git("config", "--unset-all", DEEP_KEY);
+  console.log("test:deep before a push: off");
   process.exit(0);
 }
 
@@ -77,4 +94,17 @@ for (const hook of hooks) {
   }
   symlinkSync(path.relative(dest, path.join(src, hook)), at);
   console.log(`linked   ${path.relative(repo, at)} → scripts/hooks/${hook}`);
+}
+
+if (argv.includes("--remove")) {
+  git("config", "--unset-all", DEEP_KEY);
+} else if (argv.includes("--deep")) {
+  if (!ours(path.join(dest, "pre-push"))) {
+    console.error("test:deep before a push: still off — the pre-push hook above is not ours to run it from");
+    process.exitCode = 1;
+  } else {
+    const set = git("config", DEEP_KEY, "true");
+    if (set.status !== 0) throw new Error(`git config ${DEEP_KEY} failed: ${set.stderr.trim()}`);
+    console.log("test:deep before a push: on");
+  }
 }

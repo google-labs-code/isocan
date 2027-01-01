@@ -148,6 +148,15 @@ describe("the sharded gate covers the whole suite", () => {
     });
   });
 
+  it.each(["npm run typecheck", "npm run lint"])("runs `%s` on main as well as on a pull request", (command) => {
+    // Lint ran on pull requests only, so a commit pushed straight to main was
+    // never linted by anything (practice phase 4).
+    for (const workflow of runsGate) {
+      const checks = read(workflow).split("\n  checks:")[1]?.split("\n  publish:")[0] ?? "";
+      expect(checks.split("\n").map((line) => line.trim()), workflow).toContain(`- run: ${command}`);
+    }
+  });
+
   it("moves the refs only after every shard and every check", () => {
     // `needs` is the whole gate now. Without it the publish job races the
     // suite and `green` means nothing at all.

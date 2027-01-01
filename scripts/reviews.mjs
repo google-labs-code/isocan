@@ -30,6 +30,7 @@
  * could reconstruct and none should overwrite. They keep their own table below
  * the generated one; this only owns what it can derive.
  */
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -323,9 +324,24 @@ export function trustRows(pages = reviewPages()) {
 }
 
 /**
+ * **The day this tree is from: when HEAD was committed.**
+ *
+ * The queue was aged by the clock, so a commit that passed on Monday failed on
+ * Friday with nothing changed (practice phase 4; the shape `lessons.md` #49
+ * warns about). Aged by the commit, one tree always gives one answer, and a
+ * finding goes overdue on the first commit past its bound — which is when
+ * somebody is there to answer it.
+ */
+export function treeDate(cwd = repo) {
+  return new Date(
+    execFileSync("git", ["log", "-1", "--format=%cI"], { cwd, encoding: "utf8", timeout: 10_000 }).trim(),
+  );
+}
+
+/**
  * The findings that have gone past their answer-by date.
  *
- * Pure, and takes `today`, so the guard can be shown to actually catch
+ * Takes `today` (the commit's day unless told otherwise), so the guard can be shown to actually catch
  * something — a test that only ever asserts "the real queue is empty" would
  * pass just as happily if this function always returned nothing, which is the
  * vacuous guard this repo has already deleted two of.
@@ -335,7 +351,7 @@ export function trustRows(pages = reviewPages()) {
  * the Missed column already said — but 6 September's unanswered pile was
  * mostly bound rows, so excluding them here would exempt the exact case.
  */
-export function findUnanswered(pages, days = ANSWER_DAYS, today = new Date()) {
+export function findUnanswered(pages, days = ANSWER_DAYS, today = treeDate()) {
   /**
    * Every answered bound-finding, by identity AND by the number it was
    * measured against, remembering the SMALLEST value anybody said yes to.

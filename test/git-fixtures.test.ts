@@ -30,7 +30,7 @@ import path from "node:path";
  */
 const root = path.resolve(import.meta.dirname, "..");
 
-const testFiles = execFileSync("git", ["ls-files", "--", "*.test.ts"], { cwd: root, encoding: "utf8", timeout: 10_000 })
+const testFiles = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.test.ts"], { cwd: root, encoding: "utf8", timeout: 10_000 })
   .split("\n")
   .filter((f) => f && !f.includes("node_modules"));
 
