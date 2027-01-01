@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-17
+owed_since: 2026-10-16
 never: Whether real Nano Banana 2.1 images feel evocative (≥ 8/9 non-UI across three briefs), whether keeping and branching tiles into a Mood board feels natural, and whether deriving DESIGN.md and critiquing a screen with Board works end to end by hand.
 needs: A Gemini API key on a project with billing enabled (`isocan keys set gemini`), a desktop browser, and `isocan rc` parked on the canvas — about twenty minutes and ~$0.75 of image spend.
 ---

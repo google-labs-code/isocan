@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-01
+owed_since: 2026-09-13
 issue: 263
 never: "a teammate's own designer pack, published from their git repo, showing up as a tenth fighter and fighting — design-competition phase 6, owed since 13 Sep"
 needs: "a second person with their own GitHub repo and a DESIGN.md they like; thirty minutes, both of you at a terminal"

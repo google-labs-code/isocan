@@ -39,6 +39,7 @@ export function phaseSections(text) {
         heading,
         word: null,
         status: "unknown",
+        statusText: "",
         line: i + 1,
       };
       out.push(current);
@@ -52,6 +53,12 @@ export function phaseSections(text) {
     if (s) {
       current.word = s[1];
       current.status = PHASE_WORDS[current.word] ?? "unknown";
+      const para = [lines[i]];
+      for (let j = i + 1; j < lines.length; j++) {
+        if (lines[j].trim() === "" || /^## /.test(lines[j])) break;
+        para.push(lines[j]);
+      }
+      current.statusText = para.join(" ");
     }
   }
   return out;
@@ -539,8 +546,62 @@ export function checkProjectsIndex(projects, indexText) {
   return out;
 }
 
+const NEEDS_PERSON_RE =
+  /\b(?:person['’]s walk|human walk|human intent|human rating|blind human|physical phone|native selector gesture|run with people|real-key hand run|real-key proof|real room['’]s bout|live fighter walk|dev\/prod bout|teammate['’]s actual pack|participant sessions|waits on a person|needs a person|human voice walks|microphone walk|person['’]s rows)\b/i;
+
+const VERIFY_LINK_RE = /(?:docs\/verify\/|\.\.\/\.\.\/verify\/)([a-z0-9][a-z0-9-]*\.md)\b/g;
+
 /**
- * Read project and research records from `root` using core's `docStatus` reader.
+ * Every PART-DONE phase whose Status paragraph says human verification is owed
+ * must be covered by an existing walk in `docs/verify/`, and any verify walk
+ * linked from a `phases.md` must exist.
+ */
+export function checkPartDoneWalks(projects, walks) {
+  const out = [];
+  const walkFiles = new Set(walks.map((w) => w.file));
+  const walkTexts = walks.map((w) => ({ file: w.file, text: `${w.file}\n${w.text ?? ""}` }));
+
+  for (const p of projects) {
+    if (!p.phases?.length || !p.phasesPath) continue;
+    const phasesText = String(p.phasesText ?? "");
+
+    // Any verify walk explicitly linked from phases.md must exist on disk.
+    const linked = new Set();
+    for (const m of phasesText.matchAll(VERIFY_LINK_RE)) {
+      const file = m[1];
+      if (file === "README.md") continue;
+      linked.add(file);
+      if (!walkFiles.has(file)) {
+        out.push({
+          rule: "part-done-walk-missing",
+          path: p.phasesPath,
+          detail: `${p.phasesPath} links missing verify walk docs/verify/${file}`,
+        });
+      }
+    }
+
+    const nameRe = new RegExp(`(?<![a-z0-9-])${p.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9-])`, "i");
+    const hasWalkForProject =
+      [...linked].some((file) => walkFiles.has(file)) || walkTexts.some((w) => nameRe.test(w.text));
+
+    for (const phase of p.phases) {
+      if (phase.word !== "PART-DONE") continue;
+      if (!NEEDS_PERSON_RE.test(phase.statusText ?? "")) continue;
+      if (!hasWalkForProject) {
+        out.push({
+          rule: "part-done-needs-walk",
+          path: `${p.phasesPath}:${phase.line}`,
+          detail: `${p.name} phase ${phase.id} is PART-DONE waiting on a person but has no walk in docs/verify/`,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Read project, research, and verify walk records from `root` using core's
+ * `docStatus` reader.
  */
 export function readRepoRecords(root, docStatus) {
   const rdir = path.join(root, "docs/research");
@@ -552,6 +613,14 @@ export function readRepoRecords(root, docStatus) {
   const researchIndex = existsSync(path.join(rdir, "README.md"))
     ? readFileSync(path.join(rdir, "README.md"), "utf8")
     : "";
+
+  const vdir = path.join(root, "docs/verify");
+  const walks = existsSync(vdir)
+    ? readdirSync(vdir)
+        .filter((f) => f.endsWith(".md") && f !== "README.md")
+        .sort()
+        .map((file) => ({ file, text: readFileSync(path.join(vdir, file), "utf8") }))
+    : [];
 
   const pdir = path.join(root, "docs/projects");
   const projects = [];
@@ -565,13 +634,16 @@ export function readRepoRecords(root, docStatus) {
       const fm = docStatus(readFileSync(path.join(root, primaryRel), "utf8"));
       const phasesRel = `docs/projects/${d.name}/phases.md`;
       const phasesFull = path.join(root, phasesRel);
-      const phases = existsSync(phasesFull) ? phaseSections(readFileSync(phasesFull, "utf8")) : null;
+      const phasesText = existsSync(phasesFull) ? readFileSync(phasesFull, "utf8") : null;
+      const phases = phasesText !== null ? phaseSections(phasesText) : null;
       projects.push({
         name: d.name,
         primary: primaryRel,
         status: fm.status ?? null,
+        since: fm.since ?? null,
         note: fm.note ?? null,
         phasesPath: phases ? phasesRel : null,
+        phasesText,
         phases,
       });
     }
@@ -580,18 +652,19 @@ export function readRepoRecords(root, docStatus) {
     ? readFileSync(path.join(pdir, "README.md"), "utf8")
     : "";
 
-  return { researchFiles, researchIndex, projects, projectsIndex };
+  return { researchFiles, researchIndex, projects, projectsIndex, walks };
 }
 
 /**
- * Run all four record checks on `root` using core's `docStatus` reader.
+ * Run all record checks on `root` using core's `docStatus` reader.
  */
 export function checkRepoRecords(root, docStatus) {
-  const { researchFiles, researchIndex, projects, projectsIndex } = readRepoRecords(root, docStatus);
+  const { researchFiles, researchIndex, projects, projectsIndex, walks } = readRepoRecords(root, docStatus);
   return [
     ...checkResearchIndex(researchFiles, researchIndex),
     ...checkPhaseStatuses(projects),
     ...checkFrontMatterVsPhases(projects),
     ...checkProjectsIndex(projects, projectsIndex),
+    ...checkPartDoneWalks(projects, walks),
   ];
 }

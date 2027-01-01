@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-01
+owed_since: 2026-09-02
 never: "a design sprint run for real with `/sprint` — people who have not read the design, a real problem, the board from start to finish; sprint phase 6, owed since 2 Sep"
 needs: "three people who have not read docs/projects/sprint, two agents on someone's rc, a real problem worth a day, and that day — on dev.isocan.io"
 ---

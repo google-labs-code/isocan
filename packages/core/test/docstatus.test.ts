@@ -196,6 +196,30 @@ describe("what a walk says needs a person", () => {
     expect(verifyProblems(walk)).toEqual([]);
   });
 
+  it("reads owed_since when the verification debt predates the walk page and rejects bad dates", () => {
+    const walk = verifyStatus(
+      fm('status: unverified\nsince: 2026-10-01\nowed_since: 2026-09-02\nnever: "a real sprint"\nneeds: "three people"'),
+    );
+    expect(walk.owed_since).toBe("2026-09-02");
+    expect(verifyProblems(walk)).toEqual([]);
+
+    expect(
+      verifyProblems(
+        verifyStatus(
+          fm('status: unverified\nsince: 2026-10-01\nowed_since: 2 Sep\nnever: "a real sprint"\nneeds: "three people"'),
+        ),
+      ).join(" "),
+    ).toContain("YYYY-MM-DD");
+
+    expect(
+      verifyProblems(
+        verifyStatus(
+          fm('status: unverified\nsince: 2026-10-01\nowed_since: 2026-10-05\nnever: "a real sprint"\nneeds: "three people"'),
+        ),
+      ).join(" "),
+    ).toContain("cannot be later than");
+  });
+
   it("a typo or no front matter never takes a walk off the list", () => {
     expect(verifyStatus("# A walk\n").status).toBe("unverified");
     expect(verifyStatus(fm("status: workz")).status).toBe("unverified");

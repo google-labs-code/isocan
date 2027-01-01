@@ -18,6 +18,7 @@
  *
  *   node scripts/roadmap.mjs           # write docs/ROADMAP.md
  *   node scripts/roadmap.mjs --check   # fail if it is out of date, for CI
+ *   node scripts/roadmap.mjs --queues  # print live queue counts and ages in days
  */
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, writeFileSync, existsSync, mkdtempSync } from "node:fs";
@@ -26,7 +27,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { register as registerLoader } from "node:module";
 import { register } from "tsx/esm/api";
-import { checkRepoRecords } from "./lib/records.mjs";
+import { checkRepoRecords, readRepoRecords } from "./lib/records.mjs";
+import { loopUntriagedQueue, openPhasesQueue, summarizeQueues, verifyQueue } from "./lib/queues.mjs";
 
 const repo = process.env.ISOCAN_REPO_ROOT ?? fileURLToPath(new URL("..", import.meta.url));
 
@@ -129,13 +131,48 @@ function walks() {
  * accepted as its work, so the one page that says where things stand says this
  * too, and it cannot disagree with `docs/LOOP.md` because both are derived.
  */
+/**
+ * First git-added calendar date (`YYYY-MM-DD`) for every file under `docs/loop/`,
+ * in one `git log` call. Used only when an untriaged finding carries no `since:`
+ * in front matter; falls back cleanly to an empty map outside git repos.
+ */
+function loopAddedDates() {
+  const dates = new Map();
+  try {
+    const out = execFileSync("git", ["log", "--diff-filter=A", "--name-only", "--format=DATE:%cs", "--", "docs/loop"], {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    let current = null;
+    for (const raw of out.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.startsWith("DATE:")) {
+        current = line.slice(5);
+      } else if (current && line.startsWith("docs/loop/")) {
+        // `git log` walks newest-first; keep the earliest addition if a path was re-added.
+        dates.set(line, current);
+      }
+    }
+  } catch {
+    // Non-git synthetic trees (e.g. unit test fixtures) carry no git history.
+  }
+  return dates;
+}
+
 function loopFindings() {
   const dir = path.join(repo, "docs/loop");
   if (!existsSync(dir)) return [];
+  const addedDates = loopAddedDates();
   return readdirSync(dir)
     .filter((n) => n.endsWith(".md") && n !== "README.md")
     .sort()
-    .map((n) => parseFinding(readFileSync(path.join(dir, n), "utf8"), n.replace(/\.md$/, "")));
+    .map((n) => {
+      const rel = `docs/loop/${n}`;
+      const f = parseFinding(readFileSync(path.join(dir, n), "utf8"), n.replace(/\.md$/, ""));
+      return { ...f, added: f.since ?? addedDates.get(rel) ?? null };
+    });
 }
 const findings = loopFindings();
 const perProject = projectCounts(findings);
@@ -148,8 +185,21 @@ const loopNote = (d) => {
 
 const docs = collect();
 const queue = walks();
-const owed = queue.filter((w) => w.status !== "works");
+const owed = verifyQueue(queue);
 const done = queue.filter((w) => w.status === "works");
+const oldestWalk = [...owed].sort((a, b) => {
+  if (a.owedSince && b.owedSince) return a.owedSince.localeCompare(b.owedSince) || a.rel.localeCompare(b.rel);
+  if (a.owedSince) return -1;
+  if (b.owedSince) return 1;
+  return a.rel.localeCompare(b.rel);
+})[0] ?? null;
+const untriagedLoop = loopUntriagedQueue(findings);
+const oldestLoop = untriagedLoop[0] ?? null;
+const repoRecords = readRepoRecords(repo, docStatus);
+const openPhases = openPhasesQueue(repoRecords.projects);
+const totalOpenPhases = openPhases.reduce((n, p) => n + p.openCount, 0);
+const oldestPhase = openPhases[0] ?? null;
+
 const byState = {};
 for (const d of docs) (byState[d.status] ??= []).push(d);
 const count = (s) => (byState[s] ?? []).length;
@@ -192,18 +242,31 @@ const lines = [
   "",
   ...(findings.length
     ? [
-        `**[Loop findings](LOOP.md): ${loopSummary(findings)}.** Stitch Loop mines the code; a`,
+        `**[Loop findings](LOOP.md): ${loopSummary(findings)}.**` +
+          (oldestLoop
+            ? ` Oldest untriaged${oldestLoop.filedSince ? ` since ${oldestLoop.filedSince}` : ""}: [${oldestLoop.title}](loop/${oldestLoop.slug}.md).`
+            : "") +
+          " Stitch Loop mines the code; a",
         "finding is its claim, checked against the code, ranked by us. Each project row",
         "below counts the findings that name it.",
         "",
       ]
     : []),
+  "**Queues (oldest item each):** live day ages via `node scripts/roadmap.mjs --queues`.",
+  "",
+  "| Queue | Open | Oldest since | Oldest item |",
+  "| --- | --- | --- | --- |",
+  `| Verify walks | ${owed.length} | ${oldestWalk?.owedSince ?? "—"} | ${oldestWalk ? `[${oldestWalk.title}](${href(oldestWalk.rel)})` : "—"} |`,
+  `| Untriaged Loop findings | ${untriagedLoop.length} | ${oldestLoop?.filedSince ?? "—"} | ${oldestLoop ? `[${oldestLoop.title}](loop/${oldestLoop.slug}.md)` : "—"} |`,
+  `| Open phases | ${totalOpenPhases} across ${openPhases.length} projects | ${oldestPhase?.lastUpdated ?? "—"} | ${oldestPhase ? `[${oldestPhase.name}](${href(oldestPhase.phasesPath)})` : "—"} |`,
+  "",
 ];
 
 /*
  * Four columns, like every other table here, so the board on the canvas
  * (`scripts/canvas-board.mjs`) reads this section with the parser it already
- * has. Broken first — a walk that found a bug outranks one nobody has run.
+ * has. Broken first — a walk that found a bug outranks one nobody has run —
+ * then oldest `owed_since ?? since` first.
  */
 lines.push(
   `## What needs a person <sub>${owed.length}</sub>`,
@@ -211,14 +274,17 @@ lines.push(
   "Built and shipped, and never once exercised by a human being — the part no",
   "commit can do. Each is a walk in [`verify/`](verify/README.md), written by",
   "whoever built the thing for somebody who knows nothing about it.",
+  ...(oldestWalk
+    ? [`Oldest owed: [${oldestWalk.title}](${href(oldestWalk.rel)})${oldestWalk.owedSince ? ` (since ${oldestWalk.owedSince})` : ""}.`]
+    : []),
   ...(done.length ? [`${done.length} more ${done.length === 1 ? "has" : "have"} been walked and worked.`] : []),
   "",
-  "| | What has never been exercised | Since | What you need |",
+  "| | What has never been exercised | Owed since | What you need |",
   "| --- | --- | --- | --- |",
 );
-for (const w of [...owed].sort((a, b) => (a.status === b.status ? a.rel.localeCompare(b.rel) : a.status === "broken" ? -1 : 1))) {
+for (const w of owed) {
   const issue = w.issue ? ` · [#${w.issue}](https://github.com/google-labs-code/isocan/issues/${w.issue})` : "";
-  lines.push(`| **${w.status}** | [${w.title}](${href(w.rel)}) — ${w.never ?? ""} | ${w.since ?? "—"} | ${w.needs ?? ""}${issue} |`);
+  lines.push(`| **${w.status}** | [${w.title}](${href(w.rel)}) — ${w.never ?? ""} | ${w.owedSince ?? "—"} | ${w.needs ?? ""}${issue} |`);
 }
 lines.push("");
 
@@ -240,6 +306,27 @@ for (const state of ["blocked", "partial", "designed", "open", "built", "noted",
   lines.push("");
 }
 
+if (openPhases.length) {
+  lines.push(
+    `## Open phases, oldest first <sub>${openPhases.length}</sub>`,
+    "",
+    "Projects with `NOT STARTED` or `PART-DONE` phases in `phases.md`, sorted by",
+    "the latest date recorded in their phase walk (live day ages and > 14 day",
+    "stale counts: `node scripts/roadmap.mjs --queues`).",
+    "",
+    "| Open | Project | Last updated | Breakdown |",
+    "| --- | --- | --- | --- |",
+  );
+  for (const p of openPhases) {
+    const parts = [
+      p.partDone && `${p.partDone} PART-DONE`,
+      p.notStarted && `${p.notStarted} NOT STARTED`,
+    ].filter(Boolean);
+    lines.push(`| ${p.openCount} | [${p.name}](${href(p.phasesPath)}) | ${p.lastUpdated ?? "—"} | ${parts.join(", ")} |`);
+  }
+  lines.push("");
+}
+
 const page = lines.join("\n");
 const out = path.join(repo, "docs/ROADMAP.md");
 
@@ -253,6 +340,41 @@ const recordProblems = checkRepoRecords(repo, docStatus);
 if (recordProblems.length) {
   for (const p of recordProblems) console.error(p.detail);
   process.exit(1);
+}
+
+if (process.argv.includes("--queues")) {
+  const dayIdx = process.argv.indexOf("--day");
+  const day =
+    dayIdx >= 0 && process.argv[dayIdx + 1]
+      ? process.argv[dayIdx + 1]
+      : new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit" }).format(
+          new Date(),
+        );
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    console.error(`not a date: ${day}`);
+    process.exit(2);
+  }
+  const summary = summarizeQueues({ walks: queue, findings, projects: repoRecords.projects, day });
+  if (process.argv.includes("--json")) {
+    console.log(JSON.stringify(summary, null, 2));
+  } else {
+    const ageText = (d) => (d === null ? "no date" : `${d}d`);
+    console.log(`Queues as of ${summary.day}:`);
+    console.log(
+      `  verify: ${summary.verify.count} owed · oldest ${ageText(summary.verify.oldestAgeDays)}` +
+        (summary.verify.oldestItem ? ` (${summary.verify.oldestDate} — ${summary.verify.oldestItem.path})` : ""),
+    );
+    console.log(
+      `  loop:   ${summary.loop.count} untriaged · oldest ${ageText(summary.loop.oldestAgeDays)}` +
+        (summary.loop.oldestItem ? ` (${summary.loop.oldestDate} — ${summary.loop.oldestItem.path})` : ""),
+    );
+    console.log(
+      `  phases: ${summary.phases.staleCount} stale (>${summary.staleDays}d) across ${summary.phases.staleProjects} projects` +
+        ` (${summary.phases.openCount} open across ${summary.phases.openProjects}) · oldest ${ageText(summary.phases.oldestAgeDays)}` +
+        (summary.phases.oldestItem ? ` (${summary.phases.oldestDate} — ${summary.phases.oldestItem.path})` : ""),
+    );
+  }
+  process.exit(0);
 }
 
 if (process.argv.includes("--check")) {

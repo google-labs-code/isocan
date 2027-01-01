@@ -22,7 +22,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { docStatus } from "@isocan/core";
 // @ts-expect-error — a .mjs script with no types, shared with scripts/roadmap.mjs.
-import { checkFrontMatterVsPhases, checkPhaseStatuses, checkProjectsIndex, checkRepoRecords, checkResearchIndex, phaseSections } from "../scripts/lib/records.mjs";
+import { checkFrontMatterVsPhases, checkPartDoneWalks, checkPhaseStatuses, checkProjectsIndex, checkRepoRecords, checkResearchIndex, phaseSections } from "../scripts/lib/records.mjs";
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const statusSh = path.join(repo, ".claude/skills/spin/status.sh");
@@ -34,6 +34,7 @@ interface SyntheticProject {
   status: string | null;
   note: string | null;
   phasesPath: string | null;
+  phasesText: string | null;
   phases: ReturnType<typeof phaseSections> | null;
 }
 
@@ -52,6 +53,7 @@ function makeProject(
     status: opts.status ?? "built",
     note: opts.note ?? null,
     phasesPath: phases ? `docs/projects/${name}/phases.md` : null,
+    phasesText: opts.phasesMd ?? null,
     phases,
   };
 }
@@ -297,6 +299,55 @@ describe("records cannot disagree", () => {
       expect(problems[0].detail).toContain("acme-open: 1 phase open");
       expect(problems[1].detail).toContain("acme-partial: every phase closed or retired");
       expect(problems[2].detail).toContain("acme-designed: every phase closed or retired");
+    });
+  });
+
+  describe("(f) PART-DONE phases needing a person must have a verify walk", () => {
+    it("fails when a PART-DONE phase waiting on a person has no walk in docs/verify/", () => {
+      const needsWalk = makeProject("acme-voice", {
+        status: "partial",
+        phasesMd: [
+          "## Phase 1 — Live mic",
+          "**Status: PART-DONE.** 2026-09-20 — built and proved locally; a person's walk is owed.",
+        ].join("\n"),
+      });
+      const codeOnly = makeProject("acme-frame", {
+        status: "partial",
+        phasesMd: [
+          "## Phase 1 — Frame sandbox",
+          "**Status: PART-DONE.** 2026-09-12 — agent half built; browser half stays gated behind extensions.",
+        ].join("\n"),
+      });
+
+      // A walk for `other-acme-voice` must not satisfy `acme-voice` (hyphen boundary).
+      const unrelatedWalk = [{ file: "2026-10-01-other.md", text: "never: other-acme-voice phase 1" }];
+      const problems = checkPartDoneWalks([needsWalk, codeOnly], unrelatedWalk);
+      expect(problems).toEqual([
+        expect.objectContaining({
+          rule: "part-done-needs-walk",
+          detail: expect.stringContaining("acme-voice phase 1"),
+        }),
+      ]);
+
+      // Adding a real walk covering `acme-voice` clears the problem.
+      const matchingWalk = [{ file: "2026-10-01-acme-voice.md", text: "never: acme-voice phase 1 by ear" }];
+      expect(checkPartDoneWalks([needsWalk, codeOnly], matchingWalk)).toEqual([]);
+    });
+
+    it("fails when phases.md links a verify walk file that does not exist", () => {
+      const broken = makeProject("acme-link", {
+        status: "partial",
+        phasesMd: [
+          "## Phase 1 — Eyes",
+          "**Status: PART-DONE.** 2026-10-19 — see [walk](../../verify/2026-10-19-missing-walk.md).",
+        ].join("\n"),
+      });
+      expect(checkPartDoneWalks([broken], [])).toEqual([
+        expect.objectContaining({
+          rule: "part-done-walk-missing",
+          detail: expect.stringContaining("docs/verify/2026-10-19-missing-walk.md"),
+        }),
+      ]);
     });
   });
 

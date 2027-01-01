@@ -1,6 +1,7 @@
 ---
 status: unverified
 since: 2026-10-01
+owed_since: 2026-09-13
 issue: 182
 never: "isocan on a physical phone — the on-screen keyboard over the Chat, Safari's toolbar coming and going, and whether pinch, pan and swipe feel right; mobile phases 0–2, owed since 13 Sep"
 needs: "an iPhone with Safari (an Android phone too, if you have one), a canvas with a few cards and a short deck on it — twenty minutes"
